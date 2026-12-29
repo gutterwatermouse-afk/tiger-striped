@@ -6,6 +6,7 @@
 //
 // Run it on its own:            node scripts/load-test.mjs
 // With more people:             node scripts/load-test.mjs --users 50 --rounds 24
+// Ten times the office (C6):    node scripts/load-test.mjs --users 300 --rounds 24
 // Against a running office:     node scripts/load-test.mjs --target https://...
 //                               (the accounts must already exist there)
 //
@@ -103,14 +104,17 @@ const buildOffice = async () => {
   return { accounts, jobs };
 };
 
+let SERVER_LOG = '';
+
 const startOffice = async ({ accounts, jobs }) => {
   const server = spawn(process.execPath, ['server/index.mjs'], {
     env: { ...process.env, PORT: String(PORT), TSF_DATA_FILE: FILE },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
-  server.stdout.on('data', (d) => { log += d; });
-  server.stderr.on('data', (d) => { log += d; });
+  const keep = (d) => { log += d; SERVER_LOG = log; };
+  server.stdout.on('data', keep);
+  server.stderr.on('data', keep);
   for (let i = 0; i < 80; i += 1) {
     try {
       if ((await fetch(BASE)).ok) return { server, accounts, jobs };
@@ -120,7 +124,7 @@ const startOffice = async ({ accounts, jobs }) => {
   throw new Error(`the test office did not start: ${log.slice(0, 400)}`);
 };
 
-const stats = { requests: 0, ok: 0, conflicts: 0, forbidden: 0, refused: 0, errors: 0, times: [], statuses: {}, conflictsSeen: 0 };
+const stats = { requests: 0, ok: 0, conflicts: 0, forbidden: 0, refused: 0, errors: 0, times: [], statuses: {}, conflictsSeen: 0, errorSamples: [] };
 
 const timed = async (url, init = {}) => {
   const started = Date.now();
@@ -130,7 +134,13 @@ const timed = async (url, init = {}) => {
     const ms = Date.now() - started;
     stats.times.push(ms);
     stats.statuses[res.status] = (stats.statuses[res.status] || 0) + 1;
-    if (res.status >= 500) stats.errors += 1;
+    if (res.status >= 500) {
+      stats.errors += 1;
+      if (stats.errorSamples.length < 5) {
+        const body = await res.clone().text().catch(() => '');
+        stats.errorSamples.push({ route: String(url).replace(BASE, '/'), status: res.status, body: body.slice(0, 200) });
+      }
+    }
     else if (res.status === 200) stats.ok += 1;
     else if (res.status === 403) stats.forbidden += 1;
     else stats.refused += 1;
@@ -138,6 +148,10 @@ const timed = async (url, init = {}) => {
   } catch (err) {
     stats.errors += 1;
     stats.times.push(Date.now() - started);
+    if (stats.errorSamples.length < 8) {
+      const why = (err && err.cause && (err.cause.code || err.cause.message)) || (err && err.message) || String(err);
+      stats.errorSamples.push({ route: String(url).replace(BASE, '/'), error: String(why).slice(0, 160) });
+    }
     return null;
   }
 };
@@ -182,7 +196,11 @@ const person = async ({ email, index, jobs, rounds }) => {
     /* Open the office and read a page the way a screen does. */
     await session.send(`${BASE}api/rows?collection=documents&limit=200`);
     if (!isCrew) {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      /* At 300 people a busy save can collide many rounds in a row. A patient
+         person reads again, waits a breath and puts the change on top; ten
+         tries keeps an honest edit from being dropped by a crowd. */
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        let threadIncluded = false;
         const openRes = await session.send(`${BASE}api/state`);
         const opened = await json(openRes);
         if (!opened || !opened.ok) break;
@@ -213,7 +231,7 @@ const person = async ({ email, index, jobs, rounds }) => {
             by: email,
             text: 'Day check from load',
           }];
-          spoke = true;
+          threadIncluded = true;
         }
         const saveRes = await session.send(`${BASE}api/state`, {
           method: 'PUT',
@@ -223,6 +241,7 @@ const person = async ({ email, index, jobs, rounds }) => {
         const savedBody = await json(saveRes);
         if (saveRes && saveRes.status === 200 && savedBody && savedBody.ok) {
           saved += 1;
+          if (threadIncluded) spoke = true;
           if (Array.isArray(savedBody.conflicts) && savedBody.conflicts.length) stats.conflictsSeen += savedBody.conflicts.length;
           break;
         }
@@ -230,6 +249,7 @@ const person = async ({ email, index, jobs, rounds }) => {
            exactly as a patient person would. */
         if (saveRes && saveRes.status === 409) {
           stats.conflicts += 1;
+          await new Promise((r) => setTimeout(r, 15 + Math.round(Math.random() * 35)));
           continue;
         }
         break;
@@ -253,6 +273,7 @@ const person = async ({ email, index, jobs, rounds }) => {
 const main = async () => {
   let server = null;
   let office = null;
+  try {
   if (!GIVEN_TARGET) {
     office = await buildOffice();
     const started = await startOffice(office);
@@ -309,6 +330,7 @@ const main = async () => {
   console.log(`  requests sent           ${stats.requests}`);
   console.log(`  answers                 ${JSON.stringify(stats.statuses)}`);
   console.log(`  server errors (5xx)     ${stats.errors}`);
+  if (stats.errorSamples.length) console.log(`  error samples           ${JSON.stringify(stats.errorSamples)}`);
   console.log(`  saves refused as stale  ${stats.conflicts}`);
   console.log(`  records kept as another's ${stats.conflictsSeen}`);
   console.log(`  saved rows checked      ${kept} of ${reports.filter((r) => r.mine).length} still carry their last change`);
@@ -331,15 +353,23 @@ const main = async () => {
   assert.equal(stats.errors, 0, `${stats.errors} requests failed with a server error`);
   assert.equal(kept, reports.filter((r) => r.mine).length, 'a saved change was lost');
   assert.equal(spoken, spoke, 'a message written during the day was lost');
+  const unexpected = Object.keys(stats.statuses).filter((code) => !['200', '403', '409'].includes(code));
+  assert.equal(unexpected.length, 0, `unexpected answers: ${unexpected.map((code) => `${code} x ${stats.statuses[code]}`).join(', ')}`);
 
-  if (server) server.kill();
   console.log('');
-  console.log('load test passed: every person signed in, every save stayed, no server error');
+  console.log('load test passed: every person signed in, every save stayed, no server error, no rate limit refused');
+  } finally {
+    if (server) {
+      try { server.kill('SIGKILL'); } catch { /* already gone */ }
+    }
+  }
 };
 
 try {
   await main();
 } catch (err) {
   console.error('load test failed:', err && err.message ? err.message : err);
+  if (stats.errorSamples.length) console.error('error samples:', JSON.stringify(stats.errorSamples));
+  if (SERVER_LOG) console.error('server log tail:', SERVER_LOG.slice(-1200));
   process.exitCode = 1;
 }

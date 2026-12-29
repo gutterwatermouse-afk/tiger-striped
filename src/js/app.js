@@ -1883,11 +1883,23 @@
     var pad = 2;
     var blocked = new Array(dots.length).fill(false);
     var anyLeft = function () { return blocked.some(function (b) { return !b; }); };
+    /* tb899: measure in the panel's own layout pixels, not the animated
+       pixels. A popup scales in while the first bolts are placed; without
+       this correction the word boxes look smaller than they are and bolts
+       land on the writing. Translation cancels between the two boxes; the
+       scale is the drawn width over the layout width. */
     var panelRect = host.getBoundingClientRect();
+    var layoutW = host.offsetWidth || w;
+    var layoutH = host.offsetHeight || h;
+    var scaleX = layoutW > 0 && panelRect.width > 0 ? panelRect.width / layoutW : 1;
+    var scaleY = layoutH > 0 && panelRect.height > 0 ? panelRect.height / layoutH : 1;
+    var originX = panelRect.left + (host.clientLeft || 0) * scaleX;
+    var originY = panelRect.top + (host.clientTop || 0) * scaleY;
     var localRect = function (rc) {
       if (!rc || rc.width < 0.5 || rc.height < 0.5) return null;
-      var l = rc.left - panelRect.left, t = rc.top - panelRect.top, r = rc.right - panelRect.left, b = rc.bottom - panelRect.top;
-      if (r < 0 || b < 0 || l > panelRect.width || t > panelRect.height) return null;
+      var l = (rc.left - originX) / scaleX, t = (rc.top - originY) / scaleY;
+      var r = (rc.right - originX) / scaleX, b = (rc.bottom - originY) / scaleY;
+      if (r < 0 || b < 0 || l > w || t > h) return null;
       return [l, t, r, b];
     };
     var blockRect = function (lr) {

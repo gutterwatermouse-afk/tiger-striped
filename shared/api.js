@@ -17,6 +17,7 @@ import { RETENTION_TYPES, cleanRetentionInput, retentionMetaOf, planRetention, a
 import { findCustomerRecords } from './erasure.js';
 import { DPA_STATUS, DPA_VERSION, DPA_UPDATED, DPA_SECTIONS, SUBPROCESSORS, dpaText } from './dpa.js';
 import { LOCATION_STATUS, LOCATION_VERSION, LOCATION_UPDATED, LOCATION_FACTS, LOCATION_SECTIONS, LOCATION_DECISIONS, locationText } from './location.js';
+import { clientIp as adTrackIp, publicDoorClass, officeDoorClass, doorLimit } from './rate-limit.js';
 
 export { sweepRetention };
 
@@ -6270,11 +6271,6 @@ export async function sweepReviewRequests({ store, email = null, sms = null, row
   const last = await store.read().catch(() => null);
   return { asked, map: reviewAskOf(last) };
 }
-const adTrackIp = (request) => {
-  const raw = request.headers.get('cf-connecting-ip') || request.headers.get('x-tsf-client-ip') || '';
-  const clean = String(raw || '').trim().replace(/[^A-Za-z0-9:._-]/g, '').slice(0, 64);
-  return clean || 'unknown';
-};
 const adTrackPrune = (map, now, maxAgeMs, maxKeys) => {
   if (!map || typeof map !== 'object') return;
   for (const key of Object.keys(map)) {
@@ -7576,8 +7572,15 @@ export async function handleApi({ request, url, store, auth, shares, email, real
      from a network the owner has not allowed. A blocked administrator is treated
      as signed out on every office route, so an open session from another place
      does not keep administrator access. */
+  /* Who the session cookie belongs to, read once per request. The rate limit
+     knows the account from this, and the route reuses the same answer. */
+  let personPromise = null;
+  const personOfCookie = () => {
+    if (!personPromise) personPromise = auth.currentPerson(cookies);
+    return personPromise;
+  };
   const signedIn = async () => {
-    const who = await auth.currentPerson(cookies);
+    const who = await personOfCookie();
     if (!who) return null;
     if (who.role === 'admin') {
       const held = await store.read().catch(() => null);
@@ -7585,6 +7588,25 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     }
     return who;
   };
+  /* Every door has a budget. Public doors count by network address; signed-in
+     work counts by account, so one office network can hold many people without
+     one person's work holding back the rest. */
+  const doorIp = adTrackIp(request);
+  const publicDoor = publicDoorClass(first, second, third, method);
+  let gate;
+  if (publicDoor) {
+    gate = doorLimit({ cls: publicDoor, key: `ip:${doorIp}` });
+  } else {
+    const caller = await personOfCookie();
+    gate = caller
+      ? doorLimit({ cls: officeDoorClass(first, second, method), key: `account:${lower(caller.email)}` })
+      : doorLimit({ cls: 'publicDefault', key: `ip:${doorIp}` });
+  }
+  if (!gate.ok) {
+    const limited = json(429, { ok: false, error: 'Too many requests. Try again shortly.', retryAfter: gate.retryAfter });
+    limited.headers.set('retry-after', String(gate.retryAfter));
+    return limited;
+  }
   /* The office can require two-factor from everyone. The setting lives in the
      office record, so it travels with the office and is read where the office is
      read. A read is not counted against the plan's write allowance. */

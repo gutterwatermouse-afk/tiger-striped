@@ -56,7 +56,7 @@ try {
   console.log('a signed-out visitor reads the whole page');
 
   /* 2. The things it says are true of this build. */
-  for (const fact of ['PBKDF2', '12 hours', '15 minutes', '24 months', 'Stripe', 'HTTPS', 'AES-GCM', 'fingerprint', 'SAQ A', 'no card number', 'Deletion with a receipt', 'every erasure gets a receipt', 'Custom roles the office enforces', 'Office manager', 'office networks', 'past the rule', 'Find every record shows every job, document, invoice and photo file', 'Run a restore drill takes a fresh copy', 'Undo one change card on Import & bulk edit', 'Record change undone', 'A draft data agreement lists every outside service', "draft for the customer's lawyer to review", 'Where the data sits (draft note)', 'No setting in this build pins a country or region']) {
+  for (const fact of ['PBKDF2', '12 hours', '15 minutes', '24 months', 'Stripe', 'HTTPS', 'AES-GCM', 'fingerprint', 'SAQ A', 'no card number', 'Deletion with a receipt', 'every erasure gets a receipt', 'Custom roles the office enforces', 'Office manager', 'office networks', 'past the rule', 'Find every record shows every job, document, invoice and photo file', 'Run a restore drill takes a fresh copy', 'Undo one change card on Import & bulk edit', 'Record change undone', 'A draft data agreement lists every outside service', "draft for the customer's lawyer to review", 'Where the data sits (draft note)', 'No setting in this build pins a country or region', 'Every request to the server has a rate limit', '429', 'Retry-After', 'held in memory on each running copy']) {
     assert.ok(lower.includes(fact.toLowerCase()), `the page does not mention ${fact}`);
   }
   console.log('the page names the protections this build really has');

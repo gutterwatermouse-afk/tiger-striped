@@ -15,6 +15,7 @@ import { createStorePayments } from '../shared/store-payments.js';
 import { createSms } from '../shared/sms.js';
 import nodemailer from 'nodemailer';
 import { handleApi, sweepBookingReminders, sweepReviewRequests, sweepRetention } from '../shared/api.js';
+import { specialDoorLimit } from '../shared/rate-limit.js';
 import { note as noteUsage, takeFold } from '../shared/usage.js';
 import { handleRenoAi, handleRenoAction, handleStoreAi, handleRenoSweep, handleRenoInsights, handleRenoSat, handleRenoStatus, handleRenoChoices } from '../shared/reno-ai.js';
 import { handleAtlasAi } from '../shared/atlas-ai.js';
@@ -381,6 +382,19 @@ const server = http.createServer(async (req, res) => {
   res.on('close', countUsageOnce);
   try {
     if (url.pathname.startsWith('/api/')) {
+      /* The doors answered outside the main handler get the same gate, using the
+         socket address, never a header the caller types. */
+      const gateReq = { headers: { get: (name) => (String(name).toLowerCase() === 'x-tsf-client-ip' ? String((req.socket && req.socket.remoteAddress) || 'local') : '') } };
+      const special = specialDoorLimit(gateReq, url.pathname);
+      if (!special.ok) {
+        res.writeHead(429, {
+          'content-type': 'application/json; charset=utf-8',
+          'retry-after': String(special.retryAfter),
+          'cache-control': 'no-store',
+        });
+        res.end(JSON.stringify({ ok: false, error: 'Too many requests. Try again shortly.', retryAfter: special.retryAfter }));
+        return;
+      }
       // The same edge check the deployed Worker answers, so the local preview and the
       // laptop server show the same page.
       if (url.pathname.startsWith('/api/photo/')) {
@@ -525,6 +539,12 @@ server.on('upgrade', (req, socket) => {
   if (!room) return socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
   if (live.acceptUpgrade(req, socket)) live.attach(socket, room.room, req);
 });
+
+/* A busy load test can leave a reused connection idle for a few minutes while
+   the office works through saves. Keep the socket open longer than the client
+   pool, so a request is not reset by the 5-second default. */
+server.keepAliveTimeout = 600000;
+server.headersTimeout = 601000;
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Tiger Striped office server on http://0.0.0.0:${PORT} · mail: ${email.mode()}`);

@@ -3,6 +3,28 @@
      each card keeps only what changed and which build shipped it. */
   var WHATS_NEW_BUILDS = [
   {
+    id: "tb899",
+    date: "Dec 29",
+    title: "300 people at once proven, and metal bolts stay off writing",
+    summary: "A test office now carries 300 people through a full day of saves and message threads without losing work. The decorative bolts on panel corners, including the Tiger Market Raise floor popup, no longer cover writing or buttons.",
+    points: [
+      "The 300-person test runs 24 rounds per person: sign in, open the office, save a job change, write a message thread, ask for live updates and upload a small photo now and then. When a save runs into a conflict, it retries up to 10 times with a short random wait. The test stops its own test server on both pass and fail, and it fails on an unexpected answer such as 429.",
+      "The test showed a local-server limit at 300 people: reused connections were closed after 5 seconds while saves waited. The local office server now keeps them open for 10 minutes. The test runs with npm run test:load:300 against the local file office, not the live hosted office. A full 24-round day for 200 saving people makes about 18,240 storage calls (365% of the free plan's 5,000 a day), so 300 people saving all day need the paid plan.",
+      "The bolts on panel corners are placed only where no word, number or button sits. The old check measured the panel while it was still growing in the pop-in animation, so some bolts landed on text. The new check uses the panel's own layout size. A new audit (npm run test:bolts) checks every screen for every role at desktop and phone widths plus the Raise floor popup at four sizes while opening and after scrolling: 0 overlaps."
+    ]
+  },
+  {
+    id: "tb898",
+    date: "Dec 29",
+    title: "Rate limits on every server door: no one can flood the office",
+    summary: "Every server request now counts against a door budget. Public doors are limited by network address and signed-in work is limited per account, with a 429 answer and Retry-After when a caller goes over.",
+    points: [
+      "Public doors are counted by network address: fault reports, account doors such as signup and password reset, bookings and public writes have small budgets; sign-in has room for a busy office morning (400 a minute) and public reads and health checks have steady budgets.",
+      "Signed-in work is counted per account, not per address, so one office network can hold many people without one person's work holding back the rest. State saves have their own budget (240 a minute), team changes, backups, exports, erasure and status writes have a smaller one, and outbound office email stops at 30 a minute. Exports, backups and erasures are in the same smaller office budget.",
+      "Over budget, the server answers 429 with Retry-After and \"Too many requests. Try again shortly.\" The limits live in memory on each running copy of the server, so they reset on restart and are not shared across copies; booking, ad tracking and AI helpers keep their existing longer rules. The Security page says all of this plainly."
+    ]
+  },
+  {
     id: "tb897",
     date: "Dec 29",
     title: "Error tracking, finished: every crash caught, and a weekly summary on the Errors screen",

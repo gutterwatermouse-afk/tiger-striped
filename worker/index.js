@@ -13,6 +13,7 @@ import { note as noteUsage, schedule as scheduleUsage, takeFold } from '../share
 import { createSms } from '../shared/sms.js';
 import { WorkerMailer } from 'worker-mailer';
 import { handleApi, sweepBookingReminders, sweepReviewRequests, sweepRetention } from '../shared/api.js';
+import { specialDoorLimit } from '../shared/rate-limit.js';
 import { handleRenoAi, handleRenoAction, handleStoreAi, handleRenoSweep, handleRenoInsights, handleRenoSat, handleRenoStatus, handleRenoChoices } from '../shared/reno-ai.js';
 import { handleAtlasAi } from '../shared/atlas-ai.js';
 import { handleRenoVideo } from '../shared/reno-video.js';
@@ -408,6 +409,15 @@ export default {
     usageDays = env.FILES ? usageDaysFor(env.FILES) : null;
 
     if (url.pathname.startsWith('/api/')) {
+      /* Edge location, photos, AI helpers and the Jobber link are answered
+         outside the main handler; they get the same door gate, by address. */
+      const special = specialDoorLimit(request, url.pathname);
+      if (!special.ok) {
+        return new Response(JSON.stringify({ ok: false, error: 'Too many requests. Try again shortly.', retryAfter: special.retryAfter }), {
+          status: 429,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'retry-after': String(special.retryAfter), 'cache-control': 'no-store' },
+        });
+      }
       // Where this request actually landed. Answered by the edge itself, with no
       // storage read, so the app can show the nearest city and the round trip even
       // when the record store is unreachable.
