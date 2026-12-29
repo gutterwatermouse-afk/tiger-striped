@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#070707" />
+<!-- Already a dark page: tell the phone's dark/black theme and any "darken sites"
+     setting to leave our own blue, silver and cards alone. -->
+<meta name="color-scheme" content="dark only" />
+<meta name="application-name" content="Tiger Striped" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Tiger Striped" />
+<title>Tiger Striped · Alberta</title>
+<meta name="description" content="Tiger Striped — Alberta roofing, solar and fourteen more trades. Quotes, jobs, bids, books and a portal for every customer." />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Tiger Striped" />
+<meta property="og:title" content="Tiger Striped · Alberta" />
+<meta property="og:description" content="Roofing, solar and fourteen more trades across Alberta. One job file from quote to receipt." />
+<meta property="og:url" content="https://site-c8ee1cee2a2f44579b47351950e181d9.freebuff.page/" />
+<meta property="og:image" content="https://site-c8ee1cee2a2f44579b47351950e181d9.freebuff.page/icons/share-card.png?v=ts3" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Tiger Striped — Alberta trades, one job file from quote to receipt" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Tiger Striped · Alberta" />
+<meta name="twitter:description" content="Roofing, solar and fourteen more trades across Alberta. One job file from quote to receipt." />
+<meta name="twitter:image" content="https://site-c8ee1cee2a2f44579b47351950e181d9.freebuff.page/icons/share-card.png?v=ts3" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon-logo.png?v=ts3" />
+<link rel="preload" as="script" href="./js/app.tb896.bundle.js" fetchpriority="high" />
+<link rel="preload" as="style" href="./styles.tb896.css" />
+<link rel="stylesheet" href="./styles.tb896.css" />
+<link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png?v=ts3" />
+<script>
+  /* The browser hands over its install prompt once, and early. Keep it here, before
+     the app boots, so a slow first paint can never miss the chance to offer it. */
+  window.__tsfInstallPrompt = null;
+  window.addEventListener('beforeinstallprompt', function (event) {
+    event.preventDefault();
+    window.__tsfInstallPrompt = event;
+    window.dispatchEvent(new Event('tsf-install-prompt-ready'));
+  });
+</script>
+<style>
+  /* The splash is written here rather than in the stylesheet on purpose: it has to
+     paint with the very first byte of the page, before any other file is fetched,
+     so the installed app opens on tiger fur instead of a blank screen. It is only
+     used when the app is running from the home screen — an ordinary browser tab
+     never sees it. */
+  #tsf-splash { display: none; }
+  html.tsf-standalone #tsf-splash {
+    display: grid; position: fixed; inset: 0; z-index: 9999; place-items: center;
+    overflow: hidden; padding: calc(26px + env(safe-area-inset-top, 0px)) 26px calc(26px + env(safe-area-inset-bottom, 0px));
+    background: #050505; opacity: 1; transition: opacity .38s ease;
+  }
+  /* Black tiger, orange stripes: the opening screen is the brand itself. */
+  html.tsf-standalone #tsf-splash::before {
+    content: ''; position: absolute; inset: 0;
+    background: repeating-linear-gradient(114deg, #e2953f 0 26px, rgba(255, 138, 31, 0) 26px 118px);
+  }
+  html.tsf-standalone #tsf-splash::after {
+    content: ''; position: absolute; inset: 0;
+    /* A pool of black behind the lockup, so the copper mark reads against the
+       orange stripes instead of fighting them. */
+    background:
+      radial-gradient(56% 40% at 50% 44%, rgba(0, 0, 0, .93), rgba(0, 0, 0, .66) 58%, rgba(0, 0, 0, 0) 86%),
+      radial-gradient(124% 100% at 50% 38%, rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, .55) 82%, rgba(0, 0, 0, .72) 100%);
+  }
+  html.tsf-splash-done #tsf-splash { opacity: 0; pointer-events: none; }
+  .tsf-splash-inner { position: relative; z-index: 1; display: grid; justify-items: center; gap: 12px; text-align: center; }
+  .tsf-splash-logo {
+    width: clamp(132px, 34vw, 176px); height: auto; display: block; margin-bottom: 6px;
+    filter: drop-shadow(0 20px 38px rgba(0, 0, 0, .75)) drop-shadow(0 0 28px rgba(255, 138, 31, .28));
+    animation: tsf-logo-in .55s cubic-bezier(.2,.7,.3,1) both, ts-logo-hover 12s ease-in-out .6s infinite;
+  }
+  @keyframes tsf-logo-in { from { opacity: 0; transform: scale(.88) translateY(8px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .tsf-splash-logo { animation: none; } }
+  .tsf-splash-mark {
+    font-size: clamp(19px, 5.6vw, 25px); font-weight: 800; letter-spacing: .2em; text-transform: uppercase;
+    color: #fff; text-shadow: 0 1px 0 #0a0a0a, 0 0 2px #0a0a0a, 0 6px 18px rgba(0, 0, 0, .8), 0 14px 40px rgba(0, 0, 0, .7);
+  }
+  .tsf-splash-sub { font-size: 11.5px; letter-spacing: .34em; text-transform: uppercase; color: rgba(255, 255, 255, .92); text-shadow: 0 1px 0 #0a0a0a, 0 0 2px #0a0a0a, 0 4px 14px rgba(0, 0, 0, .75); }
+  .tsf-splash-bar { width: 156px; height: 3px; border-radius: 99px; background: rgba(8, 8, 8, .55); overflow: hidden; margin-top: 16px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); }
+  .tsf-splash-bar i {
+    display: block; width: 44%; height: 100%; border-radius: 99px;
+    background: linear-gradient(90deg, #ffb765, #fff1d6);
+    box-shadow: 0 0 12px rgba(255, 220, 170, .7);
+    animation: tsf-splash-sweep 1.15s ease-in-out infinite;
+  }
+  @keyframes tsf-splash-sweep { 0% { transform: translateX(-105%); } 100% { transform: translateX(255%); } }
+  @media (prefers-reduced-motion: reduce) { .tsf-splash-bar i { animation: none; width: 100%; } }
+
+  /* The closing screen: almost black, with a copper pool behind the mark that dims
+     to nothing over four seconds. It is written here, like the splash, so it paints
+     without waiting for another file. */
+  #tsf-shutdown { display: none; }
+  #tsf-shutdown.run {
+    display: grid; position: fixed; inset: 0; z-index: 10000; place-items: center;
+    overflow: hidden; background: #050505;
+  }
+  #tsf-shutdown .sd-glow {
+    position: absolute; inset: -12%; pointer-events: none;
+    background:
+      radial-gradient(56% 40% at 50% 46%, rgba(214, 132, 64, .46), rgba(150, 80, 30, .2) 52%, rgba(0, 0, 0, 0) 78%),
+      radial-gradient(90% 70% at 50% 62%, rgba(255, 190, 120, .12), rgba(0, 0, 0, 0) 70%);
+    opacity: .9;
+  }
+  #tsf-shutdown.run .sd-glow { animation: sd-glow 4s cubic-bezier(.32, .62, .2, 1) forwards; }
+  @keyframes sd-glow { 0% { opacity: .9; } 45% { opacity: .48; } 100% { opacity: 0; } }
+  #tsf-shutdown .sd-inner { position: relative; display: grid; justify-items: center; gap: 20px; }
+  #tsf-shutdown img {
+    width: clamp(128px, 37vw, 188px); height: auto; display: block;
+    filter: drop-shadow(0 16px 34px rgba(0, 0, 0, .82)) drop-shadow(0 0 26px rgba(226, 149, 63, .3));
+  }
+  #tsf-shutdown.run img { animation: sd-logo 4s ease-out forwards; }
+  @keyframes sd-logo { 0% { opacity: 1; transform: scale(1); } 68% { opacity: .92; } 100% { opacity: 0; transform: scale(.986); } }
+  #tsf-shutdown .sd-line {
+    width: 152px; height: 2px; border-radius: 99px;
+    background: linear-gradient(90deg, rgba(226, 149, 63, 0), #e2953f, rgba(226, 149, 63, 0));
+    opacity: .85;
+  }
+  #tsf-shutdown.run .sd-line { animation: sd-line 4s ease-out forwards; }
+  @keyframes sd-line { 0% { opacity: .85; width: 152px; } 100% { opacity: 0; width: 58px; } }
+  #tsf-shutdown.run { animation: sd-veil 4s linear forwards; }
+  @keyframes sd-veil { 0%, 84% { background-color: #050505; } 100% { background-color: #000; } }
+</style>
+<script>
+  (function () {
+    var root = document.documentElement;
+    var standalone = false;
+    try {
+      standalone = window.matchMedia('(display-mode: standalone)').matches
+        || window.matchMedia('(display-mode: fullscreen)').matches
+        || window.matchMedia('(display-mode: minimal-ui)').matches
+        || window.navigator.standalone === true;
+    } catch (err) { standalone = false; }
+    if (!standalone) return;
+    root.className += ' tsf-standalone';
+    window.__tsfSplashAt = Date.now();
+    /* If the bundle never finishes booting, the splash still lifts on its own so
+       the app can never be trapped behind it. */
+    window.__tsfSplashFallback = setTimeout(function () {
+      root.className += ' tsf-splash-done';
+      var el = document.getElementById('tsf-splash');
+      if (el) setTimeout(function () { el.remove(); }, 600);
+    }, 3500);
+  })();
+</script>
+</head>
+<body>
+  <div id="tsf-splash" role="status" aria-label="Tiger Striped is opening">
+    <div class="tsf-splash-inner">
+      <img class="tsf-splash-logo" src="./icons/logo-ts.png?v=ts3" alt="" width="148" height="148" />
+      <div class="tsf-splash-mark">Tiger Striped</div>
+      <div class="tsf-splash-sub">Alberta · Sixteen trades</div>
+      <div class="tsf-splash-bar"><i></i></div>
+    </div>
+  </div>
+  <div id="tsf-shutdown" role="status" aria-label="The office is closing">
+    <div class="sd-glow" aria-hidden="true"></div>
+    <div class="sd-inner">
+      <img src="./icons/logo-ts.png?v=ts3" alt="Tiger Striped" width="188" height="188" />
+      <div class="sd-line" aria-hidden="true"></div>
+    </div>
+  </div>
+  <div id="app" class="app-root"></div>
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+  <div id="modal-root"></div>
+  <script src="./js/app.tb896.bundle.js" fetchpriority="high"></script>
+</body>
+</html>

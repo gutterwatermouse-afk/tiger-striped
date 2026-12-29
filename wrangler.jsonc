@@ -1,0 +1,20 @@
+// Local Workers preview only. Deployment uses sites.manifest.json, where Sites
+// provides the R2 bucket and the realtime rooms.
+{
+  "name": "tiger-striped-local",
+  "main": "dist/worker.js",
+  "compatibility_date": "2026-05-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "not_found_handling": "single-page-application" },
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "tiger-striped-local" }],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME",
+        "class_name": "FreebuffRealtime",
+        "script_name": "freebuff-sites-realtime-local"
+      }
+    ]
+  },
+  "vars": { "APP_ORIGIN": "http://localhost:8787" },
+  "triggers": { "crons": ["*/10 * * * *"] }
+}

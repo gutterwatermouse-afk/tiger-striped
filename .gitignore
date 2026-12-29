@@ -1,0 +1,10 @@
+.data/
+.env
+node_modules/
+.wrangler/
+public/
+dist/
+.local-test/
+tmp/
+files/
+artifacts/
