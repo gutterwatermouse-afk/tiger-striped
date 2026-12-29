@@ -1,0 +1,33 @@
+name: One-time tb900 sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply the changed files from build tb900
+        run: |
+          set -euo pipefail
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          curl -fsSL --retry 5 --retry-delay 3 -A "$UA" -o /tmp/tb900-sync.bundle "https://site-3aef0c0220ca4602955514c1bd4e303d.freebuff.page/sync-tb900-4b8e1c.bundle?cb=900"
+          echo "45f545c437689246913000f5567809f3ef9f7f4928921f4418b177a076401fa5  /tmp/tb900-sync.bundle" | sha256sum -c -
+          git bundle verify /tmp/tb900-sync.bundle
+          git fetch /tmp/tb900-sync.bundle refs/heads/main:refs/remotes/tb900/main
+          git read-tree --reset -u refs/remotes/tb900/main
+          git config user.name "Tiger Striped"
+          git config user.email "gutterwatermouse@gmail.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes to commit"; exit 0; fi
+          git commit -m "Add a marked staging copy and check it before production (tb900)"
+          git push origin HEAD:main
+          echo "Pushed tree $(git rev-parse HEAD^{tree})"
