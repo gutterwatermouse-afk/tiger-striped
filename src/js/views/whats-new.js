@@ -3,6 +3,17 @@
      each card keeps only what changed and which build shipped it. */
   var WHATS_NEW_BUILDS = [
   {
+    id: "tb901",
+    date: "Dec 29",
+    title: "Rollback in one step: put the last good build back fast",
+    summary: "A saved snapshot and one command now put the last good build files back. A live drill rolled tb901 back to tb900 and forward again, each checked live, in well under five minutes.",
+    points: [
+      "npm run release:save keeps a snapshot of a verified build in artifacts/releases: the public files, the Worker, the page shell and sites.manifest.json, with SHA-256 checksums. The last three snapshots are kept and the folder stays ignored by git.",
+      "npm run rollback restores the newest saved build that is not the current one in one command. It checks the checksums before replacing any file and prints the build to deploy next. npm run rollback -- --to tbNNN picks a named build, and npm run release:status shows saved builds and the last switch. The steps and record are in ROLLBACK.md.",
+      "Limits: a rollback restores build files only, not office data; snapshots sit on this workspace and are ignored, so rebuild from git or the host if lost; the source stays on the newest build; publishing to the host stays a separate deploy step. npm run test:rollback checks save, rollback, roll forward, checksum refusal, pruning and the command line."
+    ]
+  },
+  {
     id: "tb900",
     date: "Dec 29",
     title: "Staging copy: every change is tried on a test site before customers see it",

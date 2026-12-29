@@ -24,9 +24,10 @@ The rule lives in `shared/environment.js`. If the preview URL ever changes, upda
 4. Deploy `sites.manifest.json` to the **preview** environment (site `7d2f4c1a-9e63-4b58-8a02-5c1e7b3d9f24`, environment `preview`).
 5. Check the staging site: `npm run check:staging` (or `node scripts/check-staging.mjs <url>`). It checks the staging health fields, no-index header and meta, the build stamp, the script and style files, and the banner on desktop and phone with no sideways scroll.
 6. Only after that passes, deploy the same build to the **production** environment and verify the live site.
+7. After the live check passes, run `npm run release:save` so the build is kept as a good snapshot for rollback. The rollback steps and live practice record are in `ROLLBACK.md`.
 
 ## Limits
 
 - Staging is a public test address. It has no password gate, so do not put real customer data on it.
 - It uses the same code and hosting platform as live; only the data and keys are separate.
-- Deploying to staging and promoting to live is done by hand for now. Rollback in one step is a separate step (C8).
+- Deploying to staging and promoting to live is done by hand for now. Rollback uses saved build snapshots and one command; see `ROLLBACK.md`.
