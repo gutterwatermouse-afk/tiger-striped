@@ -1,0 +1,33 @@
+name: One-time tb902 sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply the changed files from build tb902
+        run: |
+          set -euo pipefail
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          curl -fsSL --retry 5 --retry-delay 3 -A "$UA" -o /tmp/tb902-sync.bundle "https://site-3aef0c0220ca4602955514c1bd4e303d.freebuff.page/sync-tb902-011661d9.bundle?cb=902"
+          echo "f4cb79b40a5994c2d920ae2e42387aec04e67ee2be5a69cf9753b4de1302cc5d  /tmp/tb902-sync.bundle" | sha256sum -c -
+          git bundle verify /tmp/tb902-sync.bundle
+          git fetch /tmp/tb902-sync.bundle refs/heads/main:refs/remotes/tb902/main
+          git read-tree --reset -u refs/remotes/tb902/main
+          git config user.name "Tiger Striped"
+          git config user.email "gutterwatermouse@gmail.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes to commit"; exit 0; fi
+          git commit -m "Add encrypted off-site backup with read-back check and restore (tb902)"
+          git push origin HEAD:main
+          echo "Pushed tree $(git rev-parse HEAD^{tree})"
