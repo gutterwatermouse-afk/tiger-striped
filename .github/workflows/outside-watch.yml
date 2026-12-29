@@ -1,0 +1,31 @@
+# The outside watch. It runs on GitHub's machines, not the office's, so a fault in
+# the office is still seen. Every five minutes it asks the site, the office and the
+# status page. One failure is a blip; two passes in a row is a fault, and a failed
+# run makes GitHub email the owner of this repository.
+#
+# Nothing to set up: no key, no password, no secret. The three answers are public.
+name: Outside watch
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+# The address is read from a repository variable when one is set, so the watch can
+# be pointed at another site without editing this file. Settings → Variables →
+# Actions → New repository variable: WATCH_URL. With no variable, the live address
+# below is used.
+env:
+  WATCH_URL: ${{ vars.WATCH_URL || 'https://site-c8ee1cee2a2f44579b47351950e181d9.freebuff.page/' }}
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Ask the site, the office and the status page
+        run: node scripts/watch.mjs
