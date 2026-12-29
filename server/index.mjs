@@ -15,6 +15,7 @@ import { createStorePayments } from '../shared/store-payments.js';
 import { createSms } from '../shared/sms.js';
 import nodemailer from 'nodemailer';
 import { handleApi, sweepBookingReminders, sweepReviewRequests, sweepRetention } from '../shared/api.js';
+import { runScheduledOffsiteBackup } from '../shared/offsite.js';
 import { specialDoorLimit } from '../shared/rate-limit.js';
 import { markStagingHtml, siteEnvironment } from '../shared/environment.js';
 import { note as noteUsage, takeFold } from '../shared/usage.js';
@@ -299,6 +300,7 @@ const reminderTimer = setInterval(() => {
   }).catch(() => null);
   sweepReviewRequests({ store: indexedStore, email, sms, rows }).catch(() => null);
   sweepRetention({ store: indexedStore, rows, photos }).catch(() => null);
+  runScheduledOffsiteBackup({ env: process.env, store: indexedStore, rows, backups }).catch(() => null);
 }, 10 * 60_000);
 if (typeof reminderTimer.unref === 'function') reminderTimer.unref();
 const realtime = {
@@ -509,7 +511,7 @@ const server = http.createServer(async (req, res) => {
         ? await handleRenoVideo({ request, env: process.env, auth })
         : url.pathname.startsWith('/api/jobber')
         ? await handleJobber({ request, url, env: process.env, auth, store: indexedStore, appOrigin: origin })
-        : await handleApi({ request, url, startedAt: usageStarted, store: indexedStore, auth, shares, email, realtime, appOrigin: origin, sms, ownerSetupToken: process.env.OWNER_SETUP_TOKEN || '', backups, rows, photos, usageSize, storePayments, environmentOverride: stagingSite() ? 'staging' : '' });
+        : await handleApi({ request, url, startedAt: usageStarted, store: indexedStore, auth, shares, email, realtime, appOrigin: origin, sms, ownerSetupToken: process.env.OWNER_SETUP_TOKEN || '', backups, rows, photos, usageSize, storePayments, environmentOverride: stagingSite() ? 'staging' : '', offsiteEnv: process.env });
       const out = {};
       response.headers.forEach((value, key) => {
         if (key !== 'set-cookie') out[key] = value;

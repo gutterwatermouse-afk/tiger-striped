@@ -53,6 +53,8 @@
   var dataToolsRetentionAskedAt = 0;
   var dataToolsDrill = null;
   var dataToolsDrillAskedAt = 0;
+  var dataToolsOffsite = null;
+  var dataToolsOffsiteAskedAt = 0;
   var dataToolsUndo = null;
   var dataToolsUndoAskedAt = 0;
   function askUndoLog(force) {
@@ -81,6 +83,19 @@
       }
     }).catch(() => null);
   }
+  function askBackupOffsite() {
+    if (get().role !== "admin") return;
+    if (!String(location.hash || "").startsWith("#/data-tools")) return;
+    if (Date.now() - dataToolsOffsiteAskedAt < 6e4) return;
+    if (typeof backupOffsiteGet !== "function") return;
+    dataToolsOffsiteAskedAt = Date.now();
+    backupOffsiteGet().then((res) => {
+      if (res && res.ok) {
+        dataToolsOffsite = res.offsite || null;
+        render();
+      }
+    }).catch(() => null);
+  }
   function askRetention() {
     if (get().role !== "admin") return;
     if (!String(location.hash || "").startsWith("#/data-tools")) return;
@@ -98,6 +113,8 @@
     const s2 = get();
     const customers = Array.isArray(s2.customers) ? s2.customers : [];
     const undoEntries = dataToolsUndo && Array.isArray(dataToolsUndo.entries) ? dataToolsUndo.entries : null;
+    const off = dataToolsOffsite;
+    const offLast = off && off.last ? off.last : null;
     const allowed = can("imports");
     if (!allowed) {
       return { title: "Import & bulk edit", eyebrow: "Data tools", html: `<div class="page-head"><div><h1>${icon("plus")}Import &amp; bulk edit</h1><p class="muted">This desk is for sales staff and administrators.</p></div></div>
@@ -172,6 +189,13 @@
     <div class="small muted">A copy of the office record is kept every hour and once a day \u2014 the last 24 hourly copies and the last 15 daily copies. Restoring a copy brings the customers, jobs, invoices and books back to that moment and leaves every sign-in alone.</div>
     <div class="btn-row mt12"><button class="btn ghost sm" data-action="backup-list">${icon("eye")}See the backups</button><button class="btn ghost sm" data-action="backup-drill">${icon("shield")}Run a restore drill</button></div>
     <div class="small muted mt10" id="backup-drill-last">${dataToolsDrill ? `Last restore drill: ${dataToolsDrill.passed ? "Passed" : "Failed"} · ${Number(dataToolsDrill.ms) || 0} ms · copy ${esc(dataToolsDrill.key || "")} · ${esc(fmtDateTime(dataToolsDrill.at))}. Live data was not changed.` : "No restore drill has been run yet. A drill takes a fresh backup, rebuilds it in a test copy and checks the counts, without changing live data."}</div>
+  </div>
+  <div class="card mt18" id="offsite-backup-card">
+    <div class="card-head"><h3>${icon("cloud")}Off-site copies</h3>${!off ? badge("Reading", "muted") : !off.configured ? badge("Not connected", "muted") : offLast && !offLast.ok ? badge("Needs a look", "warn") : badge(offLast && offLast.ok ? "On" : "Connected", "ok")}</div>
+    <p class="small muted">When a second storage place is connected, the office sends one encrypted copy of its record there each day and keeps the last 30 days. The copy is locked before it leaves this host, so a bad day for this host is not a bad day for the only copy. It holds the same office record as Backups above; photo files stay in the host's file store and go out in the full export zip.</p>
+    <div class="small muted mt10" id="offsite-backup-last">${!off ? "Reading the off-site status from the office…" : !off.configured ? `Not connected. To turn this on, add a second S3-compatible store's address, bucket, key and passphrase as server settings on the host (see OFFSITE-BACKUP.md). No copy leaves this host for a second place yet.` : offLast ? (offLast.ok ? `Last off-site copy: ${esc(fmtDateTime(offLast.lastAt))} · ${Math.max(1, Math.round((Number(offLast.bytes) || 0) / 1024))} KB · read back and unlocked · ${Number(offLast.kept) || 1} of 30 kept.` : `Last try failed: ${esc(fmtDateTime(offLast.tryAt))} · ${esc(offLast.error || "Try again.")}${offLast.lastAt ? ` Last good copy: ${esc(fmtDateTime(offLast.lastAt))}.` : ""}`) : `Connected to ${esc(off.store || "the second store")} (${esc(off.bucket || "bucket")}). No copy has been sent yet; press Copy off-site now.`}</div>
+    ${off && off.configured ? `<div class="btn-row mt12"><button class="btn ghost sm" data-action="backup-offsite">${icon("cloud")}Copy off-site now</button>${offLast && offLast.ok ? `<button class="btn ghost sm" data-action="backup-offsite-restore-open" data-id="${esc(offLast.lastKey)}">${icon("arrow-left")}Restore latest off-site copy</button>` : ""}</div>` : ""}
+    <div class="tiny dim mt10">Rule: one encrypted copy each day, last 30 daily copies kept. The keys and passphrase stay on the server, never on this screen.</div>
   </div>
   <div class="card mt18" id="undo-card">
     <div class="card-head"><h3>${icon("arrow-left")}Undo one change</h3>${undoEntries ? badge(`${undoEntries.length} recent`, "muted") : badge("Reading", "muted")}</div>
@@ -307,6 +331,38 @@
       dataToolsUndoAskedAt = 0;
       askUndoLog(true);
       toast("Change undone", `${what} is back to how it was before. Other records were not changed; one audit line was added.`, "ok");
+    },
+    "backup-offsite": async () => {
+      if (get().role !== "admin") return toast("Administrators only", "Only an administrator can send the off-site copy.", "warn");
+      const res = typeof backupOffsiteRun === "function" ? await backupOffsiteRun() : { ok: false, error: "The office did not answer." };
+      if (res.offsite) dataToolsOffsite = res.offsite;
+      if (!res.ok) {
+        dataToolsOffsiteAskedAt = 0;
+        render();
+        return toast(res.status === 503 ? "Off-site backup is not connected" : "The off-site copy failed", res.error || "Try again in a moment.", "warn");
+      }
+      dataToolsOffsiteAskedAt = Date.now();
+      render();
+      const last = dataToolsOffsite && dataToolsOffsite.last;
+      toast("Off-site copy kept", `${last && last.lastKey ? last.lastKey : "The copy"} was sent and read back to check it.`, "ok");
+    },
+    "backup-offsite-restore-open": (key) => {
+      if (get().role !== "admin") return toast("Administrators only", "Only an administrator can restore the off-site copy.", "warn");
+      openModal({
+        title: "Restore the latest off-site copy?",
+        subtitle: String(key || "newest off-site copy"),
+        wide: true,
+        submitLabel: "Restore this copy",
+        action: "backup-offsite-restore-submit",
+        body: `<div class="note warn">${icon("shield")}The customers, jobs, invoices and books go back to the newest off-site copy. Everything saved since is replaced, and sign-ins are left alone.</div>`,
+      });
+    },
+    "backup-offsite-restore-submit": async () => {
+      const res = typeof backupOffsiteRestore === "function" ? await backupOffsiteRestore() : { ok: false, error: "The office did not answer." };
+      if (!res.ok) return toast("Could not restore from off-site", res.error || "Try again in a moment.", "warn");
+      closeModal();
+      toast("Off-site copy restored", "The office is back to the newest off-site copy. Reloading the page…", "ok");
+      setTimeout(() => window.location.reload(), 1200);
     },
     "backup-drill": async () => {
       if (get().role !== "admin") return toast("Administrators only", "Only an administrator can run a restore drill.", "warn");

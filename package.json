@@ -86,6 +86,8 @@
     "release:status": "node scripts/rollback.mjs status",
     "rollback": "node scripts/rollback.mjs rollback",
     "test:rollback": "node scripts/test-rollback.mjs",
+    "test:offsite": "node scripts/test-offsite-backup.mjs",
+    "offsite:decrypt": "node scripts/decrypt-offsite-backup.mjs",
     "test:load:live": "node scripts/load-test-live.mjs",
     "test:security-page": "node scripts/test-security-page.mjs",
     "test:data-export": "node scripts/test-data-export.mjs",

@@ -100,3 +100,35 @@ export function createBackups(io) {
 
   return { snapshot, list, read, stamp: backupStamps };
 }
+
+/* The same backup store on an R2-style bucket (Cloudflare Worker or a local
+   stand-in), under one prefix. */
+export function createBucketBackups(bucket, prefix = 'office/backups/') {
+  const PREFIX = prefix.endsWith('/') ? prefix : `${prefix}/`;
+  return createBackups({
+    list: async () => {
+      const found = [];
+      let cursor;
+      do {
+        const page = await bucket.list({ prefix: PREFIX, cursor, limit: 1000 });
+        for (const object of page.objects || []) {
+          found.push({ key: object.key.slice(PREFIX.length).replace(/\.json$/, ''), size: object.size, at: object.uploaded });
+        }
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+      return found;
+    },
+    read: async (key) => {
+      const object = await bucket.get(`${PREFIX}${key}.json`);
+      return object ? object.text() : null;
+    },
+    write: async (key, text) => {
+      await bucket.put(`${PREFIX}${key}.json`, text, {
+        httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      });
+    },
+    remove: async (key) => {
+      await bucket.delete(`${PREFIX}${key}.json`);
+    },
+  });
+}

@@ -46,6 +46,13 @@ export const SUBPROCESSORS = [
     when: 'Only when the office sets PayPal keys for store payments.',
   },
   {
+    id: 'offsite-backup',
+    name: 'Owner-chosen off-site backup store (S3-compatible)',
+    purpose: 'Keeps daily encrypted off-site copies of the office backup in a second storage place outside the hosting platform.',
+    data: 'Encrypted backup archives of the office record: customers, jobs, invoices, books, settings and the audit trail. The archive is locked with a passphrase before upload, and photo files are not included.',
+    when: 'Only when the owner connects an off-site backup store in the server settings; one copy is sent each day and on owner request.',
+  },
+  {
     id: 'ai',
     name: 'AI answer services: Google (Gemini API), OpenRouter, Z.ai and other company-key endpoints',
     purpose: 'Answers AI questions, reads roof photos and receipts, and AI insights when the office adds its own AI key.',
@@ -76,7 +83,7 @@ export const DPA_SECTIONS = [
   },
   {
     title: '4. Security',
-    body: 'The provider keeps these safeguards in this build: HTTPS on every page and request; passwords stored only as one-way PBKDF2 codes; optional two-factor sign-in for staff and a company requirement for two-factor; administrator network limits; custom roles with the screens each role may open; a sealed audit trail kept for 24 months; 24 hourly and 15 daily backup copies; an owner-run restore drill that checks a backup in a test copy; retention rules with safety floors; and a customer erasure flow that shows every record before it goes and gives a receipt. The public Security page lists these and states plainly what is not held yet, such as a SOC 2 report and an outside penetration test.',
+    body: 'The provider keeps these safeguards in this build: HTTPS on every page and request; passwords stored only as one-way PBKDF2 codes; optional two-factor sign-in for staff and a company requirement for two-factor; administrator network limits; custom roles with the screens each role may open; a sealed audit trail kept for 24 months; 24 hourly and 15 daily backup copies; an owner-run restore drill that checks a backup in a test copy; and, when the owner connects an off-site backup store, one encrypted off-site copy each day with the last 30 daily copies kept and read back to check it. The build also has retention rules with safety floors and a customer erasure flow that shows every record before it goes and gives a receipt. The public Security page lists these and states plainly what is not held yet, such as a SOC 2 report and an outside penetration test.',
   },
   {
     title: '5. Subprocessors',
@@ -84,7 +91,7 @@ export const DPA_SECTIONS = [
   },
   {
     title: '6. Where the data sits',
-    body: 'The app and its storage run on Freebuff Sites / Cloudflare (database D1, file store R2 and Realtime). The separate Data location note on the public Data location page (a draft, version Draft 1) sets out where the live office and its backups sit on that platform, and marks the country or region where the data sits and which law applies as still to decide. The parties should attach the finished note to this agreement before signing.',
+    body: 'The app and its storage run on Freebuff Sites / Cloudflare (database D1, file store R2 and Realtime). The separate Data location note on the public Data location page (a draft, version Draft 1) sets out where the live office and its backups sit on that platform, and marks the country or region where the data sits and which law applies as still to decide. Off-site copies, when the owner connects an off-site backup store, go to the store the owner chooses, outside that hosting platform; no off-site store is connected in this build yet. The parties should attach the finished note to this agreement before signing.',
   },
   {
     title: '7. Help with people\'s requests',
@@ -96,7 +103,7 @@ export const DPA_SECTIONS = [
   },
   {
     title: '9. Keeping records, returning them and deleting them',
-    body: 'The customer can take every record, CSV list, audit line and photo file in one zip at any time. On ending the agreement, the customer can take that copy first. The provider will delete the customer\'s data on written request, except what the law requires to be kept (for example tax invoices and audit lines held for their set period). Backups age out under the backup rule: the last 24 hourly copies and the last 15 daily copies are kept, and older copies are removed.',
+    body: 'The customer can take every record, CSV list, audit line and photo file in one zip at any time. On ending the agreement, the customer can take that copy first. The provider will delete the customer\'s data on written request, except what the law requires to be kept (for example tax invoices and audit lines held for their set period). Backups age out under the backup rule: the last 24 hourly copies and the last 15 daily copies are kept, and older copies are removed. When an off-site backup store is connected, the last 30 encrypted daily off-site copies are kept and older copies are removed.',
   },
   {
     title: '10. Auditing the service',

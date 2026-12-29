@@ -18,6 +18,7 @@ import { findCustomerRecords } from './erasure.js';
 import { DPA_STATUS, DPA_VERSION, DPA_UPDATED, DPA_SECTIONS, SUBPROCESSORS, dpaText } from './dpa.js';
 import { LOCATION_STATUS, LOCATION_VERSION, LOCATION_UPDATED, LOCATION_FACTS, LOCATION_SECTIONS, LOCATION_DECISIONS, locationText } from './location.js';
 import { clientIp as adTrackIp, publicDoorClass, officeDoorClass, doorLimit } from './rate-limit.js';
+import { copyOffsiteNow, downloadLatestOffsiteBackup, offsiteConfig, offsiteStatusPublic } from './offsite.js';
 import { environmentInfo } from './environment.js';
 
 export { sweepRetention };
@@ -7564,7 +7565,7 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
   return inc;
 };
 
-export async function handleApi({ request, url, store, auth, shares, email, realtime, appOrigin, sms = null, ownerSetupToken = '', backups = null, rows = null, photos = null, usageSize = null, usageDays = null, storePayments = null, startedAt = 0, environmentOverride = '' }) {
+export async function handleApi({ request, url, store, auth, shares, email, realtime, appOrigin, sms = null, ownerSetupToken = '', backups = null, rows = null, photos = null, usageSize = null, usageDays = null, storePayments = null, startedAt = 0, environmentOverride = '', offsiteEnv = {} }) {
   const method = request.method || 'GET';
   const parts = url.pathname.split('/').filter(Boolean).slice(1);
   const [first, second, third] = parts;
@@ -11286,7 +11287,52 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     if (!backups) return json(503, { ok: false, error: 'Backups are not set up on this server.' });
     if (method === 'GET' && !second) {
       const db = await store.read();
-      return json(200, { ok: true, backups: await backups.list(), drill: db.backupDrill || null });
+      return json(200, { ok: true, backups: await backups.list(), drill: db.backupDrill || null, offsite: offsiteStatusPublic(offsiteEnv, db.offsiteBackup || null) });
+    }
+    if (method === 'GET' && second === 'offsite') {
+      const db = await store.read();
+      return json(200, { ok: true, offsite: offsiteStatusPublic(offsiteEnv, db.offsiteBackup || null) });
+    }
+    if (method === 'POST' && second === 'offsite' && third === 'restore') {
+      if (!offsiteConfig(offsiteEnv).configured) {
+        return json(503, { ok: false, error: 'Off-site backup is not connected yet.' });
+      }
+      let fetched;
+      try {
+        fetched = await downloadLatestOffsiteBackup({ env: offsiteEnv });
+      } catch (err) {
+        return json(502, { ok: false, error: String(err && err.message || 'The off-site copy could not be read.') });
+      }
+      const doc = fetched.doc;
+      const parts = split(doc.workspace);
+      const rev = Number((await store.read()).rev) + 1;
+      let restoredCounts = null;
+      let restoredIndex = null;
+      if (rows) {
+        await rows.replaceAll(parts.tables);
+        const restored = await rows.readAll();
+        restoredCounts = rowCounts(rows.versions(restored));
+        restoredIndex = rowIndexOf(rows.versions(restored));
+      }
+      await store.update((next) => {
+        next.workspace = parts.rest;
+        if (restoredCounts) next.rowCounts = restoredCounts;
+        if (restoredIndex) next.rowIndex = restoredIndex;
+        next.rowLog = [];
+        next.undoLog = [];
+        if (Array.isArray(doc.applications)) next.applications = doc.applications;
+        next.rev = rev;
+        next.updatedAt = new Date().toISOString();
+        next.updatedBy = caller.email || 'office';
+        next.offsiteBackup = { ...(next.offsiteBackup || {}), lastRestore: { at: new Date().toISOString(), key: fetched.key } };
+      });
+      return json(200, { ok: true, restored: fetched.key, backupKey: fetched.backupKey || '' });
+    }
+    if (method === 'POST' && second === 'offsite' && !third) {
+      const result = await copyOffsiteNow({ env: offsiteEnv, store, rows, backups });
+      if (!result.configured) return json(503, { ok: false, error: result.error, offsite: result.offsite });
+      if (!result.ok) return json(502, { ok: false, error: result.error, offsite: result.offsite });
+      return json(200, { ok: true, offsite: result.offsite });
     }
     if (method === 'GET' && second === 'drill') {
       const db = await store.read();

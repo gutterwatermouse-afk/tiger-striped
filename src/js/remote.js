@@ -362,6 +362,22 @@
     if (status2 === 200 && data?.ok) return { ok: true, ...data };
     return { ok: false, status: status2, error: data?.error || "The restore drill did not finish.", drill: data?.drill || null };
   }
+  /* Off-site backup: its status, one copy now, or restoring the newest copy. */
+  async function backupOffsiteGet() {
+    const { status: status2, data } = await request("/backups/offsite");
+    if (status2 === 200 && data?.ok) return { ok: true, offsite: data.offsite || null };
+    return { ok: false, status: status2, offsite: data?.offsite || null, error: data?.error || "Could not read the off-site backup status." };
+  }
+  async function backupOffsiteRun() {
+    const { status: status2, data } = await request("/backups/offsite", { method: "POST", body: {} });
+    if (status2 === 200 && data?.ok) return { ok: true, offsite: data.offsite || null };
+    return { ok: false, status: status2, offsite: data?.offsite || null, error: data?.error || "The off-site copy did not finish." };
+  }
+  async function backupOffsiteRestore() {
+    const { status: status2, data } = await request("/backups/offsite/restore", { method: "POST", body: {} });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "The off-site copy could not be restored." };
+  }
   /* The error list and its weekly summary, for the owner: what broke on a
      device, counted, and how the last seven days compare with the week before. */
   async function errorList() {

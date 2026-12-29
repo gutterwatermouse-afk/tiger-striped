@@ -1,7 +1,8 @@
 // Cloudflare Worker build: the same static app, the same shared API, backed by R2
 // for the office records and the platform's realtime rooms for live updates.
 import { createStore } from '../shared/store.js';
-import { createBackups } from '../shared/backups.js';
+import { createBucketBackups } from '../shared/backups.js';
+import { runScheduledOffsiteBackup } from '../shared/offsite.js';
 import { createPhotos } from '../shared/photos.js';
 import { createSessions } from '../shared/sessions.js';
 import { createRows, assemble, hasRows } from '../shared/rows.js';
@@ -363,6 +364,12 @@ async function runScheduledSweeps(env, appOrigin = '') {
   } catch (err) {
     errors.push(`retention: ${String(err?.message || err)}`);
   }
+  try {
+    const backupsSweep = createBucketBackups(FILES, 'office/backups/');
+    await runScheduledOffsiteBackup({ env, store: indexedStore, rows, backups: backupsSweep });
+  } catch (err) {
+    errors.push(`off-site: ${String(err?.message || err)}`);
+  }
   return finish(errors.length === 0, errors.join('; '));
   } catch (err) {
     return finish(false, String(err?.message || err));
@@ -477,32 +484,7 @@ export default {
          thirty days are kept. A restore puts the office data back and leaves
          every sign-in alone. */
       const PREFIX = 'office/backups/';
-      const backups = createBackups({
-        list: async () => {
-          const rows = [];
-          let cursor;
-          do {
-            const page = await FILES.list({ prefix: PREFIX, cursor, limit: 1000 });
-            for (const object of page.objects || []) {
-              rows.push({ key: object.key.slice(PREFIX.length).replace(/\.json$/, ''), size: object.size, at: object.uploaded });
-            }
-            cursor = page.truncated ? page.cursor : undefined;
-          } while (cursor);
-          return rows;
-        },
-        read: async (key) => {
-          const object = await FILES.get(`${PREFIX}${key}.json`);
-          return object ? object.text() : null;
-        },
-        write: async (key, text) => {
-          await FILES.put(`${PREFIX}${key}.json`, text, {
-            httpMetadata: { contentType: 'application/json; charset=utf-8' },
-          });
-        },
-        remove: async (key) => {
-          await FILES.delete(`${PREFIX}${key}.json`);
-        },
-      });
+      const backups = createBucketBackups(FILES, PREFIX);
       /* A phone picture is kept as its own object in the bucket, so the record
          only grows by the address of the photo, not by its bytes. */
       const photos = createPhotos({
@@ -793,6 +775,7 @@ export default {
         usageSize,
         usageDays,
         storePayments: createStorePayments(env),
+        offsiteEnv: env,
       });
     }
 

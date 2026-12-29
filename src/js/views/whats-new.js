@@ -3,6 +3,17 @@
      each card keeps only what changed and which build shipped it. */
   var WHATS_NEW_BUILDS = [
   {
+    id: "tb902",
+    date: "Dec 29",
+    title: "Off-site backup: an encrypted copy in a second place, ready to connect",
+    summary: "The office can now send one encrypted copy of its record each day to a second S3-compatible storage account and keep the last 30 days, so a bad day for this host is not a bad day for the only copy.",
+    points: [
+      "The owner's Backups screen has a new Off-site copies card. Once the server has an off-site store address, bucket, key and passphrase, it copies the office record, locks the file with PBKDF2-SHA256 and AES-256-GCM before upload, reads it back and unlocks it to prove the copy works, and removes copies older than 30 days. The last copy can be restored from the same card. The steps and server setting names are in OFFSITE-BACKUP.md, and scripts/decrypt-offsite-backup.mjs unlocks a downloaded copy if the host is lost.",
+      "A timer checks the daily copy on the local server and the Cloudflare Worker, retries a failed copy at most once an hour, and stores only status (time, size, store host, kept count, error) on the office record. Store keys and the passphrase stay in server settings and never appear on screen or in the API answer. The Data location note, data agreement draft and Security page say what the off-site copy holds and when it is used.",
+      "Limits: no off-site store is connected on the live site yet, so nothing is sent until the owner chooses a storage provider, adds its keys and passphrase in the host settings and pays its fee. The copy holds the same office record as the local backups (customers, jobs, invoices, books, settings and audit trail); photo files stay in the host's file store and go out in the full export zip. npm run test:offsite checks encryption, an independent check of the S3 signature, upload, read-back, pruning to 30, owner-only routes, restore and the phone screen against a local stand-in store."
+    ]
+  },
+  {
     id: "tb901",
     date: "Dec 29",
     title: "Rollback in one step: put the last good build back fast",

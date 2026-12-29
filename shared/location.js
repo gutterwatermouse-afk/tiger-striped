@@ -39,7 +39,7 @@ export const LOCATION_FACTS = [
     id: 'backups',
     label: 'Backups',
     value: 'Same hosting platform, 24 hourly and 15 daily copies',
-    note: 'Copies stay in the same Cloudflare account and storage as the live office. A copy in a second place (off-site backup) is not built yet.',
+    note: 'Copies stay in the same Cloudflare account and storage as the live office. The office can also send one encrypted off-site copy each day, keeping the last 30, to a second S3-compatible store chosen by the owner. No off-site store is connected in this build yet.',
   },
   {
     id: 'keys',
@@ -60,11 +60,11 @@ export const LOCATION_SECTIONS = [
   },
   {
     title: '3. Where copies sit',
-    body: 'The 24 hourly and 15 daily backup copies stay on the same hosting platform as the live office. There is no off-site copy in a second place yet; that step (backup off-site) is still open in the plan. Older copies are removed under the 24 hourly and 15 daily rule. An owner can take the whole office in one zip at any time, and that file goes only where the owner saves it.',
+    body: 'The 24 hourly and 15 daily backup copies stay on the same hosting platform as the live office. The office can also send one encrypted off-site copy each day to a second S3-compatible storage account chosen and paid for by the owner, keeping the last 30 daily copies. The copy is locked on this host before it is uploaded, and the store key and passphrase stay in the server settings. No off-site store is connected in this build yet, so no data goes to a second store until the owner adds one. Older copies are removed under the 24 hourly and 15 daily rule and the 30-day off-site rule. An owner can take the whole office in one zip at any time, and that file goes only where the owner saves it.',
   },
   {
     title: '4. What leaves the site, and where to',
-    body: 'Some features send data to an outside service when they are used: email through Resend, texts through Twilio or Textbelt, card checkout through Stripe or PayPal, and AI answers through the company-key or free public AI providers. Each one receives only the data that feature needs. The subprocessor list on the Data agreement page names each service, what it touches and when it is used. Card numbers never reach this app.',
+    body: 'Some features send data to an outside service when they are used: email through Resend, texts through Twilio or Textbelt, card checkout through Stripe or PayPal, AI answers through the company-key or free public AI providers, and, once the owner connects one, encrypted off-site backup copies to an owner-chosen S3-compatible store. Each one receives only the data that feature needs. The subprocessor list on the Data agreement page names each service, what it touches and when it is used. Card numbers never reach this app.',
   },
   {
     title: '5. Which country\'s law applies',
