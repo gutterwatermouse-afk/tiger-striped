@@ -14,6 +14,7 @@ import { createSms } from '../shared/sms.js';
 import { WorkerMailer } from 'worker-mailer';
 import { handleApi, sweepBookingReminders, sweepReviewRequests, sweepRetention } from '../shared/api.js';
 import { specialDoorLimit } from '../shared/rate-limit.js';
+import { markStagingHtml, siteEnvironment } from '../shared/environment.js';
 import { handleRenoAi, handleRenoAction, handleStoreAi, handleRenoSweep, handleRenoInsights, handleRenoSat, handleRenoStatus, handleRenoChoices } from '../shared/reno-ai.js';
 import { handleAtlasAi } from '../shared/atlas-ai.js';
 import { handleRenoVideo } from '../shared/reno-video.js';
@@ -398,6 +399,7 @@ export default {
     let usageStore = null;
     try {
     const url = new URL(request.url);
+    const staging = siteEnvironment(url.hostname, env.TSF_ENVIRONMENT || '') === 'staging';
     /* Sweeps are due every ten minutes, the same as the laptop server's timer. */
     scheduleSweeps(env, url.origin, ctx);
     /* The office's own bucket, wrapped so every call it makes is counted, and the
@@ -776,6 +778,7 @@ export default {
         request,
         url,
         startedAt: usageStarted,
+        environmentOverride: env.TSF_ENVIRONMENT || '',
         store: indexedStore,
         auth,
         shares,
@@ -797,10 +800,11 @@ export default {
     // bundled into the Worker: the host's page rules redirect *.html paths (and drop
     // the token from the query), so it cannot be served as a plain asset.
     if (url.pathname === '/share' || url.pathname === '/share.html') {
-      return new Response(sharePage, {
+      return new Response(staging ? markStagingHtml(sharePage) : sharePage, {
         headers: {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
+          ...(staging ? { 'x-robots-tag': 'noindex, nofollow' } : {}),
         },
       });
     }
@@ -815,6 +819,20 @@ export default {
     }
 
     const asset = await env.ASSETS.fetch(request);
+    /* The staging site marks every page and asset: a plain banner on HTML, a
+       no-index meta tag and a no-index header. The live site is left plain. */
+    if (staging && asset.ok) {
+      const headers = new Headers(asset.headers);
+      headers.set('x-robots-tag', 'noindex, nofollow');
+      const kind = headers.get('content-type') || '';
+      if (/text\/html/i.test(kind) && (request.method === 'GET' || request.method === 'HEAD')) {
+        headers.set('cache-control', 'no-store');
+        headers.delete('content-length');
+        const body = markStagingHtml(await asset.text());
+        return new Response(request.method === 'HEAD' ? null : body, { status: asset.status, statusText: asset.statusText, headers });
+      }
+      return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+    }
     // The app shell and the stylesheet carry the build's version in the query, so a
     // versioned copy can be kept on the device for good: a second open is taken from
     // the phone instead of the network. A new build changes the query and is fetched

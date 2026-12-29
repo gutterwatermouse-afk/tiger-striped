@@ -18,6 +18,7 @@ import { findCustomerRecords } from './erasure.js';
 import { DPA_STATUS, DPA_VERSION, DPA_UPDATED, DPA_SECTIONS, SUBPROCESSORS, dpaText } from './dpa.js';
 import { LOCATION_STATUS, LOCATION_VERSION, LOCATION_UPDATED, LOCATION_FACTS, LOCATION_SECTIONS, LOCATION_DECISIONS, locationText } from './location.js';
 import { clientIp as adTrackIp, publicDoorClass, officeDoorClass, doorLimit } from './rate-limit.js';
+import { environmentInfo } from './environment.js';
 
 export { sweepRetention };
 
@@ -7563,7 +7564,7 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
   return inc;
 };
 
-export async function handleApi({ request, url, store, auth, shares, email, realtime, appOrigin, sms = null, ownerSetupToken = '', backups = null, rows = null, photos = null, usageSize = null, usageDays = null, storePayments = null, startedAt = 0 }) {
+export async function handleApi({ request, url, store, auth, shares, email, realtime, appOrigin, sms = null, ownerSetupToken = '', backups = null, rows = null, photos = null, usageSize = null, usageDays = null, storePayments = null, startedAt = 0, environmentOverride = '' }) {
   const method = request.method || 'GET';
   const parts = url.pathname.split('/').filter(Boolean).slice(1);
   const [first, second, third] = parts;
@@ -8311,6 +8312,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       rev: db.rev,
       mail: email.mode(),
       realtime: realtime ? 'on' : 'off',
+      ...environmentInfo(url.hostname, environmentOverride),
     });
   }
 

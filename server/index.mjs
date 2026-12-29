@@ -16,6 +16,7 @@ import { createSms } from '../shared/sms.js';
 import nodemailer from 'nodemailer';
 import { handleApi, sweepBookingReminders, sweepReviewRequests, sweepRetention } from '../shared/api.js';
 import { specialDoorLimit } from '../shared/rate-limit.js';
+import { markStagingHtml, siteEnvironment } from '../shared/environment.js';
 import { note as noteUsage, takeFold } from '../shared/usage.js';
 import { handleRenoAi, handleRenoAction, handleStoreAi, handleRenoSweep, handleRenoInsights, handleRenoSat, handleRenoStatus, handleRenoChoices } from '../shared/reno-ai.js';
 import { handleAtlasAi } from '../shared/atlas-ai.js';
@@ -318,6 +319,9 @@ const realtime = {
 
 /* ---------- static files ---------- */
 
+/* The local server can play the staging site (TSF_ENVIRONMENT=staging) so the
+   staging marks are checked without touching the live site. */
+const stagingSite = () => siteEnvironment('', process.env.TSF_ENVIRONMENT || '') === 'staging';
 const ROOTS = ['/js/', '/icons/', '/photos/', '/fonts/', '/files/'];
 const resolveStatic = (pathname) => {
   if (pathname === '/' || pathname === '/index.html') return 'index.html';
@@ -337,12 +341,30 @@ const resolveStatic = (pathname) => {
 function sendFile(res, relative) {
   const full = path.join(ROOT, relative);
   if (!full.startsWith(ROOT)) return res.writeHead(403).end('Forbidden');
+  const staging = stagingSite();
+  const type = TYPES[path.extname(full).toLowerCase()] || 'application/octet-stream';
+  /* A staging page carries the banner and no-index tags; live pages stay plain. */
+  if (staging && /^text\/html/i.test(type)) {
+    fs.readFile(full, (readErr, bytes) => {
+      if (readErr) return res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Not found');
+      const body = Buffer.from(markStagingHtml(bytes.toString('utf8')), 'utf8');
+      res.writeHead(200, {
+        'content-type': type,
+        'cache-control': 'no-store',
+        'content-length': body.length,
+        'x-robots-tag': 'noindex, nofollow',
+      });
+      res.end(body);
+    });
+    return;
+  }
   fs.stat(full, (err, stat) => {
     if (err || !stat.isFile()) return res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Not found');
     res.writeHead(200, {
-      'content-type': TYPES[path.extname(full).toLowerCase()] || 'application/octet-stream',
+      'content-type': type,
       'cache-control': 'no-store',
       'content-length': stat.size,
+      ...(staging ? { 'x-robots-tag': 'noindex, nofollow' } : {}),
     });
     fs.createReadStream(full).pipe(res);
   });
@@ -487,11 +509,12 @@ const server = http.createServer(async (req, res) => {
         ? await handleRenoVideo({ request, env: process.env, auth })
         : url.pathname.startsWith('/api/jobber')
         ? await handleJobber({ request, url, env: process.env, auth, store: indexedStore, appOrigin: origin })
-        : await handleApi({ request, url, startedAt: usageStarted, store: indexedStore, auth, shares, email, realtime, appOrigin: origin, sms, ownerSetupToken: process.env.OWNER_SETUP_TOKEN || '', backups, rows, photos, usageSize, storePayments });
+        : await handleApi({ request, url, startedAt: usageStarted, store: indexedStore, auth, shares, email, realtime, appOrigin: origin, sms, ownerSetupToken: process.env.OWNER_SETUP_TOKEN || '', backups, rows, photos, usageSize, storePayments, environmentOverride: stagingSite() ? 'staging' : '' });
       const out = {};
       response.headers.forEach((value, key) => {
         if (key !== 'set-cookie') out[key] = value;
       });
+      if (stagingSite()) out['x-robots-tag'] = 'noindex, nofollow';
       const cookies = response.headers.getSetCookie?.() || [];
       if (cookies.length) out['set-cookie'] = cookies;
       res.writeHead(response.status, out);

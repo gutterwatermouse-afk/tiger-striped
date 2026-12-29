@@ -80,6 +80,8 @@
     "test:load": "node scripts/load-test.mjs",
     "test:load:300": "node scripts/load-test.mjs --users 300 --rounds 24",
     "test:bolts": "node scripts/test-bolt-clear.mjs",
+    "test:staging": "node scripts/test-staging-copy.mjs",
+    "check:staging": "node scripts/check-staging.mjs",
     "test:load:live": "node scripts/load-test-live.mjs",
     "test:security-page": "node scripts/test-security-page.mjs",
     "test:data-export": "node scripts/test-data-export.mjs",

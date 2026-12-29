@@ -3,6 +3,17 @@
      each card keeps only what changed and which build shipped it. */
   var WHATS_NEW_BUILDS = [
   {
+    id: "tb900",
+    date: "Dec 29",
+    title: "Staging copy: every change is tried on a test site before customers see it",
+    summary: "A second site now holds each build for a test before customers get it. Staging has its own data and keys, and every page is marked so nobody mistakes it for live.",
+    points: [
+      "The staging site is https://site-3aef0c0220ca4602955514c1bd4e303d.freebuff.page (the preview environment). Every staging page carries a Staging copy ribbon, a noindex robots meta tag and a X-Robots-Tag noindex header. The health answer reports environment: staging, staging: true, live: false; the live site reports production and live: true.",
+      "Staging has its own database, file bucket, live-update room and setup codes. It has no live office mail, text, card or payout keys, so test work cannot send live messages or take payments. Build tb900 was tried on staging first and passed npm run check:staging before production got the same build.",
+      "The steps are written in STAGING.md: build, deploy the preview environment, run check:staging, then deploy production. npm run test:staging checks both local modes: staging shows the banner, noindex marks and staging health, while normal mode stays plain. Limits: staging is a public test address with no password gate, so do not put real customer data on it; it uses the same code and host as live; rollback in one step is still to come."
+    ]
+  },
+  {
     id: "tb899",
     date: "Dec 29",
     title: "300 people at once proven, and metal bolts stay off writing",
