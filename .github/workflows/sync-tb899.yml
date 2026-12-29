@@ -1,0 +1,33 @@
+name: One-time tb899 sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply the changed files from build tb899
+        run: |
+          set -euo pipefail
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          curl -fsSL --retry 5 --retry-delay 3 -A "$UA" -o /tmp/tb899-sync.bundle "https://site-c8ee1cee2a2f44579b47351950e181d9.freebuff.page/sync-tb899-7f3a92.bundle"
+          echo "057c61ffb17f61022ff305a013f947f1301f31dd9161215f68b604dc4631e56d  /tmp/tb899-sync.bundle" | sha256sum -c -
+          git bundle verify /tmp/tb899-sync.bundle
+          git fetch /tmp/tb899-sync.bundle refs/heads/main:refs/remotes/tb899/main
+          git read-tree --reset -u refs/remotes/tb899/main
+          git config user.name "Tiger Striped"
+          git config user.email "gutterwatermouse@gmail.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes to commit"; exit 0; fi
+          git commit -m "Finish rate limits, the 300-person load proof and clear panel bolts (tb899)"
+          git push origin HEAD:main
+          echo "Pushed tree $(git rev-parse HEAD^{tree})"
