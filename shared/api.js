@@ -9682,13 +9682,29 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         : (rawAgent ? 'Other browser' : '');
       const who = await personNow().catch(() => null);
       const at = new Date().toISOString();
+      const day = at.slice(0, 10);
       let row = null;
       await store.update((next) => {
         const list = Array.isArray(next.errors) ? next.errors : (next.errors = []);
         const found = list.find((one) => one && one.message === message && one.where === where);
         if (found) {
-          found.hits = Number(found.hits || 1) + 1;
+          const before = Number(found.hits || 1);
+          const prevDay = String(found.at || '').slice(0, 10);
+          if (!found.firstAt) found.firstAt = found.at || at;
+          /* Lines saved before the weekly summary have no day counts yet: count
+             the hits already held on the day they were last seen, then add today. */
+          if (!found.days || typeof found.days !== 'object' || Array.isArray(found.days)) {
+            found.days = prevDay ? { [prevDay]: before } : {};
+          }
+          found.hits = before + 1;
           found.at = at;
+          found.days[day] = Number(found.days[day] || 0) + 1;
+          if (who) {
+            found.who = who.email || '';
+            found.role = who.role || 'signed out';
+          }
+          if (browserName) found.agent = browserName;
+          if (kind) found.kind = kind;
           row = found;
           return;
         }
@@ -9698,7 +9714,9 @@ export async function handleApi({ request, url, store, auth, shares, email, real
           where,
           kind,
           at,
+          firstAt: at,
           hits: 1,
+          days: { [day]: 1 },
           who: who ? who.email : '',
           role: who ? who.role : 'signed out',
           agent: browserName,
@@ -9712,8 +9730,67 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       const who = await personNow();
       if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can read the error list.' });
       const db = await store.read();
-      const list = Array.isArray(db.errors) ? db.errors : [];
-      return json(200, { ok: true, errors: list.slice(0, 50), at: new Date().toISOString() });
+      const list = (Array.isArray(db.errors) ? db.errors : []).slice(0, 50);
+      /* The weekly summary: the last seven days (UTC days, today last) beside
+         the seven before, from the lines the office still holds. */
+      const DAY = 86400000;
+      const nowMs = Date.now();
+      const today = new Date(nowMs);
+      const todayStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+      const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+      const weekDays = Array.from({ length: 7 }, (_, i) => dayKey(todayStart - (6 - i) * DAY));
+      const priorDays = Array.from({ length: 7 }, (_, i) => dayKey(todayStart - (13 - i) * DAY));
+      const weekSet = new Set(weekDays);
+      const priorSet = new Set(priorDays);
+      const dayCounts = Object.fromEntries(weekDays.map((key) => [key, 0]));
+      const screens = Object.create(null);
+      let week = 0;
+      let prior = 0;
+      let weekLines = 0;
+      let newLines = 0;
+      let total = 0;
+      for (const row of list) {
+        if (!row) continue;
+        const hits = Number(row.hits) || 1;
+        total += hits;
+        const held = row.days && typeof row.days === 'object' && !Array.isArray(row.days) ? row.days : null;
+        const byDay = held || { [String(row.at || '').slice(0, 10)]: hits };
+        let inWeek = 0;
+        for (const [key, count] of Object.entries(byDay)) {
+          const n = Number(count) || 0;
+          if (!n) continue;
+          if (weekSet.has(key)) {
+            inWeek += n;
+            dayCounts[key] += n;
+          } else if (priorSet.has(key)) {
+            prior += n;
+          }
+        }
+        if (inWeek > 0) {
+          week += inWeek;
+          weekLines += 1;
+          const screen = String(row.where || 'somewhere');
+          screens[screen] = (screens[screen] || 0) + inWeek;
+        }
+        const firstDay = String(row.firstAt || row.at || '').slice(0, 10);
+        if (weekSet.has(firstDay)) newLines += 1;
+      }
+      const topScreens = Object.entries(screens)
+        .map(([where, hits]) => ({ where, hits }))
+        .sort((a, b) => b.hits - a.hits || a.where.localeCompare(b.where))
+        .slice(0, 5);
+      const summary = {
+        windowDays: 7,
+        week,
+        prior,
+        delta: week - prior,
+        lines: weekLines,
+        newLines,
+        total,
+        screens: topScreens,
+        days: weekDays.map((key) => ({ day: key, hits: dayCounts[key] })),
+      };
+      return json(200, { ok: true, errors: list, summary, at: new Date().toISOString() });
     }
   }
 

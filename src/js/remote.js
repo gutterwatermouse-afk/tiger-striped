@@ -362,10 +362,11 @@
     if (status2 === 200 && data?.ok) return { ok: true, ...data };
     return { ok: false, status: status2, error: data?.error || "The restore drill did not finish.", drill: data?.drill || null };
   }
-  /* The error list, for the owner: what broke on a device, counted. */
+  /* The error list and its weekly summary, for the owner: what broke on a
+     device, counted, and how the last seven days compare with the week before. */
   async function errorList() {
     const { status: status2, data } = await request("/errors");
-    if (status2 === 200 && data?.ok) return data.errors || [];
+    if (status2 === 200 && data?.ok) return { errors: data.errors || [], summary: data.summary || null };
     return null;
   }
   /* The office checks itself: save, backup, trail, faults, sign-ins, space. */

@@ -77,6 +77,18 @@ assert.ok(worst.id.startsWith('ERR-'), `the line has no id: ${worst.id}`);
 assert.equal(worst.who, '', 'the line names a person, but the report was signed out');
 console.log(`the owner reads the list: ${list.errors.length} lines, the worst seen ${worst.hits} times`);
 
+const summary = list.summary;
+assert.ok(summary, 'the owner read has no weekly summary');
+assert.equal(summary.windowDays, 7, `the summary covers ${summary.windowDays} days, not 7`);
+assert.equal(summary.week, 3, `the summary counts ${summary.week} faults this week, not 3`);
+assert.equal(summary.prior, 0, `the week before counted ${summary.prior}, not 0`);
+assert.equal(summary.lines, 2, `the summary names ${summary.lines} lines, not 2`);
+assert.equal(summary.newLines, 2, `the summary names ${summary.newLines} new lines, not 2`);
+assert.ok(Array.isArray(summary.days) && summary.days.length === 7, 'the summary does not hold 7 days');
+assert.equal(summary.days[6].hits, 3, `the last day counted ${summary.days[6].hits}, not 3`);
+assert.ok(Array.isArray(summary.screens) && summary.screens[0].where === '#/work-orders' && summary.screens[0].hits === 2, 'the top screen is not #/work-orders with 2 faults');
+console.log(`the owner reads the weekly summary: ${summary.week} faults this week, ${summary.lines} lines, top screen ${summary.screens[0].where}`);
+
 const salesLogin = await call('/team/password', { method: 'POST', body: JSON.stringify({ email: 'sales-err@example.com', password: 'SalesPass2026!', role: 'sales', name: 'Sales Err' }) });
 assert.equal(salesLogin.status, 200, `the staff password answered ${salesLogin.status}`);
 const salesIn = await fetch(`${LOCAL}api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'sales-err@example.com', password: 'SalesPass2026!' }) });
@@ -92,7 +104,11 @@ for (let i = 0; i < 55; i += 1) await report({ message: `Filler fault ${i}`, whe
 const after = await (await call('/errors')).json();
 assert.equal(after.errors.length, 50, `the list holds ${after.errors.length} lines, not 50`);
 assert.ok(!after.errors.some((row) => row.message === 'Cannot read properties of undefined'), 'the oldest line did not leave first');
+assert.ok(after.summary, 'the capped list has no weekly summary');
+assert.equal(after.summary.week, 50, `the capped weekly summary counts ${after.summary.week} faults, not 50`);
+assert.equal(after.summary.screens[0].where, '#/today', `the top screen after the cap is ${after.summary.screens[0].where}`);
 console.log('the list holds fifty lines and the oldest leaves first');
+console.log(`the weekly summary follows the list: ${after.summary.week} faults this week, top screen ${after.summary.screens[0].where}`);
 
 /* ---------- 5. The screen ---------- */
 
@@ -115,7 +131,19 @@ try {
   assert.ok(/what broke/i.test(text), 'the screen has no list');
   assert.ok(/50 lines/i.test(text), `the screen does not count the lines: ${text.slice(0, 120)}`);
   assert.ok(/it is not a monitor/i.test(text), 'the screen does not say what the list is not');
+  assert.ok(/this week/i.test(text), 'the screen has no weekly summary');
+  assert.ok(/50 faults in 7 days/i.test(text), `the weekly summary does not say 50 faults in 7 days: ${text.slice(0, 240)}`);
+  assert.ok(/#\/today/.test(text), 'the weekly summary does not name the top screen');
   console.log('the owner sees the list on the Errors screen, with its limits said plainly');
+  console.log('the owner sees the weekly summary: 50 faults in 7 days, top screen #/today');
+
+  /* The weekly summary and the list must fit a phone without sideways scroll. */
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.ok(sideways <= 1, `the Errors screen scrolls sideways by ${sideways}px on a 390px phone`);
+  console.log('the Errors screen and its weekly summary fit a 390px phone');
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   /* A fault thrown by the page itself lands on the list. */
   const before = (await (await call('/errors')).json()).errors.length;
@@ -126,6 +154,31 @@ try {
   assert.ok(String(sent.where).startsWith('#/errors'), `the fault names the screen as ${sent.where}`);
   assert.equal(sent.role, 'admin', `the fault names the role as ${sent.role}`);
   console.log(`a fault thrown by the page is on the list: ${sent.where}, ${sent.role}, ${sent.hits} time`);
+
+  /* A screen that breaks while drawing is caught by the error card, and must
+     still land on the office list with its screen and its kind. The one-shot
+     map fault makes the next screen view throw once, then puts map back. */
+  await page.evaluate(() => {
+    const orig = Array.prototype.map;
+    let spent = false;
+    Array.prototype.map = function (...args) {
+      if (!spent) {
+        spent = true;
+        Array.prototype.map = orig;
+        throw new Error('A view fault from the test');
+      }
+      return orig.apply(this, args);
+    };
+    location.hash = '#/today';
+  });
+  await page.waitForFunction(() => /That screen hit an error/i.test(document.body.innerText || ''), null, { timeout: 15_000, polling: 200 }).catch(() => null);
+  await sleep(2500);
+  const viewFault = (await (await call('/errors')).json()).errors.find((row) => String(row.message || '').includes('A view fault from the test'));
+  assert.ok(viewFault, 'a crash caught inside a screen was not written to the office');
+  assert.equal(viewFault.kind, 'view', `the screen crash was filed as ${viewFault.kind}, not view`);
+  assert.ok(String(viewFault.where).startsWith('#/today'), `the screen crash names ${viewFault.where}, not #/today`);
+  assert.equal(viewFault.role, 'admin', `the screen crash names the role as ${viewFault.role}, not admin`);
+  console.log(`a crash inside a screen is on the list: ${viewFault.kind}, ${viewFault.where}, ${viewFault.role}`);
 
   const real = errors.filter((one) => !one.includes('A fault from the screen'));
   assert.equal(real.length, 0, `the app reported other errors: ${real.join(' | ')}`);

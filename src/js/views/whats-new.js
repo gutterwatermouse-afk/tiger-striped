@@ -3,6 +3,17 @@
      each card keeps only what changed and which build shipped it. */
   var WHATS_NEW_BUILDS = [
   {
+    id: "tb897",
+    date: "Dec 29",
+    title: "Error tracking, finished: every crash caught, and a weekly summary on the Errors screen",
+    summary: "A crash inside a screen or a button action now goes to the office error list with the screen it happened on, and the Errors screen shows a weekly summary of the last 7 days.",
+    points: [
+      "When a screen breaks while drawing, or a button action fails, the app sends one short line to /api/errors with the screen address and the kind (view or action). A fault already on the list is counted, not copied; the same fault on the same screen counts once per page.",
+      "The Errors screen has a new This week card: faults in the last 7 days beside the 7 days before, how many lines and screens, lines seen for the first time, the top screens and each day. The office keeps the last 50 lines; the summary covers those lines.",
+      "What it is not: still no one is woken by a fault, a page that never loads cannot report, and a request the office politely refuses is not a fault. The outside watch sends email when the office stops answering."
+    ]
+  },
+  {
     id: "tb896",
     date: "Dec 29",
     title: "The outside watch: a check from another machine, and its last answer on Monitor",

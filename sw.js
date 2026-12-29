@@ -1,12 +1,12 @@
 /* Tiger Striped — installable app shell.
    The app is already local-first; this makes the shell open without a network.
    API responses are never cached because they contain company records. */
-const VERSION = 'tradesbook-896';
+const VERSION = 'tradesbook-897';
 const CACHE = `tiger-striped-${VERSION}`;
 const CORE = [
   './',
-  `./styles.tb896.css`,
-  `./js/app.tb896.bundle.js`,
+  `./styles.tb897.css`,
+  `./js/app.tb897.bundle.js`,
   './manifest.webmanifest',
   './js/jsqr.min.js',
   './icons/logo-192.png?v=ts3',

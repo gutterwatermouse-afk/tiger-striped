@@ -2248,6 +2248,10 @@
         at: (/* @__PURE__ */ new Date()).toISOString(),
         role: (get() && get().role) || "guest"
       };
+      /* A crash caught by the error card must still reach the office list, with
+         the screen it happened on. Without this the card keeps the fault on one
+         device and the office never counts it. */
+      noteError("view", lastViewError.message, lastViewError.route);
       view2 = {
         title: "Something went wrong",
         eyebrow: "Error",
@@ -3804,11 +3808,20 @@ ${url}`)}`;
       toast("Not available here", action, "warn");
       return;
     }
-    try {
-      return fn(id, el, event);
-    } catch (err) {
+    const noteActionFault = (err) => {
+      const message = String(err && err.message || err || "Action failed");
       console.error(`Action "${action}" failed`, err);
-      toast("That action hit an error", String(err.message || err), "bad");
+      /* An action that throws is a fault like a screen that throws: send it to
+         the office with the screen, so it is counted and fixed. */
+      noteError("action", `${action}: ${message}`, location.hash || `#/${route}`);
+      toast("That action hit an error", message, "bad");
+    };
+    try {
+      const out = fn(id, el, event);
+      if (out && typeof out.then === "function") return out.catch(noteActionFault);
+      return out;
+    } catch (err) {
+      noteActionFault(err);
     }
   }
   /* Clicking any of the sixteen trade links brings Reno up in that trade's gear. */
