@@ -103,7 +103,7 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12",
-    "nodemailer": "^10.6.3",
+    "nodemailer": "^11.4.1",
     "playwright": "^1.65.2",
     "wrangler": "4.148.0"
   },
