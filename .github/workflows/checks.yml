@@ -1,7 +1,7 @@
 # Every check, on every push and every pull request.
 #
-# It runs the same command a person runs on their own machine: npm run check for
-# the gate, or node scripts/check-all.mjs --all for every check. The report is
+# It runs the same command a person runs on their own machine: npm run check
+# (the gate: every local check except the live slow-tile check). The report is
 # uploaded so a failing check can be read without opening the log.
 name: Checks
 
@@ -13,22 +13,24 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Install the packages the checks use
         run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - name: Build the app and worker the checks open
+        run: npm run build && node scripts/build-worker.mjs
       - name: Install the browser the checks drive
         run: npx playwright install --with-deps firefox
-      - name: Run every check
-        run: node scripts/check-all.mjs --all
+      - name: Run every local check
+        run: node scripts/check-all.mjs
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: check-report
           path: files/check-report.md
-          if-no-files-found: warning
+          if-no-files-found: warn

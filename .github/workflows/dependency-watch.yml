@@ -1,0 +1,53 @@
+# Dependency and vulnerability watch (E7).
+#
+# Runs the dependency watch every Monday and on every change to the package
+# files or the watch itself. The script checks that the published software list
+# matches package-lock.json, runs npm audit, and fails the run on a high or
+# critical finding in a runtime package or on any critical finding anywhere.
+# A failed run makes GitHub email the owner of this repository. No secret is
+# needed: npm audit reads the public advisory database.
+name: Dependency watch
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  push:
+    paths:
+      - package.json
+      - package-lock.json
+      - scripts/dependency-watch.mjs
+      - shared/dependencies.js
+      - .github/workflows/dependency-watch.yml
+      - .github/dependabot.yml
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - scripts/dependency-watch.mjs
+      - shared/dependencies.js
+      - .github/workflows/dependency-watch.yml
+      - .github/dependabot.yml
+  workflow_dispatch:
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the locked packages without running scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund || npm install --ignore-scripts --no-audit --no-fund
+      - name: Run the dependency watch
+        run: node scripts/dependency-watch.mjs
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-watch-report
+          path: |
+            files/dependency-watch-latest.json
+            files/dependency-watch-latest.md
+          if-no-files-found: warn

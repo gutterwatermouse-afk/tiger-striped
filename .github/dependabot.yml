@@ -1,0 +1,26 @@
+# Update pull requests for the libraries this build uses (E7 dependency watch).
+#
+# GitHub opens these once the project is in a GitHub repository. Each pull
+# request is checked by the normal Checks workflow before it can merge. The
+# dependency watch workflow runs on the lock file as well.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:30'
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - security
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies
+      - ci
