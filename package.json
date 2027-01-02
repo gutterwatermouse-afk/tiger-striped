@@ -128,7 +128,7 @@
     "test:tool-delivery-slow-tiles-live": "node scripts/test-tool-delivery-slow-tiles-live.mjs"
   },
   "devDependencies": {
-    "esbuild": "0.25.12",
+    "esbuild": "0.28.2",
     "nodemailer": "^10.6.3",
     "playwright": "^1.65.2",
     "wrangler": "4.148.0"
