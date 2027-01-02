@@ -8,7 +8,7 @@
 // opens for a signed-out visitor in a real browser.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { firefox } from 'playwright';
 
@@ -115,7 +115,8 @@ try {
   assert.ok(/records are being saved/i.test(text), 'the page does not name the save check');
   assert.ok(/a copy is kept/i.test(text), 'the page does not name the backup check');
   assert.ok(/comes from the office/i.test(text), 'the page does not say it comes from the office');
-  await p.screenshot({ path: '/workspace/chats/11def5cfb73f3079de4de7e6/files/phone-status.png' });
+  mkdirSync('files', { recursive: true });
+  await p.screenshot({ path: 'files/phone-status.png' });
   console.log('a signed-out visitor reads the page in a browser, with the limit said plainly');
 
   /* The line, as a customer would see it. */
@@ -126,7 +127,7 @@ try {
   await p.waitForFunction(() => /a fault is being fixed/i.test(document.body.innerText || ''), null, { timeout: 25_000, polling: 300 });
   const faultText = await p.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
   assert.ok(/work orders are slow/i.test(faultText), 'the line is not on the page');
-  await p.screenshot({ path: '/workspace/chats/11def5cfb73f3079de4de7e6/files/phone-status-fault.png' });
+  await p.screenshot({ path: 'files/phone-status-fault.png' });
   console.log('the line shows on the page, in the owner\'s words');
   assert.equal(errors.length, 0, `the app reported errors: ${errors.join(' | ')}`);
 } finally {

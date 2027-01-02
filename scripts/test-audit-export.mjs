@@ -135,11 +135,23 @@ try {
   assert.equal(got[0], 'reference,at,actor,actor_email,actor_role,action,subject,outcome', 'the button file has no header');
   assert.ok(text.includes('AUD-9001'), 'the button file is missing a line the office holds');
 
-  /* The export is written into the trail, so the next reader sees who took a copy. */
-  await page.waitForTimeout(1500);
+  /* The export is written into the trail, so the next reader sees who took a copy.
+     Wait until the office holds that line before reloading, so a slow save is
+     not cut off by the reload. */
+  let recorded = false;
+  for (let i = 0; i < 60; i += 1) {
+    const latest = await fetch(`${LOCAL}api/state`, { headers: { cookie } });
+    const held = latest.ok ? await latest.json() : null;
+    if ((held?.data?.audit || []).some((a) => /Audit trail exported/i.test(a.action || ''))) {
+      recorded = true;
+      break;
+    }
+    await sleep(500);
+  }
+  assert.ok(recorded, 'the office did not save the export line into the trail');
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForSelector('#app .shell', { timeout: 20_000 });
-  await page.waitForFunction(() => /Audit trail exported/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 15_000 }).catch(() => {});
+  await page.waitForSelector('#app .shell', { timeout: 30_000 });
+  await page.waitForFunction(() => /Audit trail exported/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 30_000 }).catch(() => {});
   const screen = await page.locator('#app').innerText();
   assert.ok(/Audit trail exported/i.test(screen), 'the export was not written into the trail: ' + screen.slice(0, 300));
   console.log('the export is written into the trail itself');

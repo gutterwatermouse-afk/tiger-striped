@@ -8,7 +8,13 @@ import { firefox } from 'playwright';
 
 const BASE = process.env.LIVE_URL || 'https://site-c8ee1cee2a2f44579b47351950e181d9.freebuff.page';
 const OWNER = process.env.OWNER_EMAIL || 'gutterwatermouse@gmail.com';
-const OWNER_PW = process.env.OWNER_PW || fs.readFileSync('tmp/owner-pw.txt', 'utf8').trim();
+const OWNER_PW = (process.env.OWNER_PW || (fs.existsSync('tmp/owner-pw.txt') ? fs.readFileSync('tmp/owner-pw.txt', 'utf8').trim() : '')).trim();
+/* This check changes production data. Run it only where the live owner password
+   is supplied, for example a developer machine or a job with the secret. */
+if (!OWNER_PW) {
+  console.log('live screen role check skipped: OWNER_PW is not set and tmp/owner-pw.txt is missing');
+  process.exit(0);
+}
 const STAFF = 'role.check@tigerstriped.ca';
 const STAFF_PW = 'RoleCheck2026pass';
 const ROLE = 'Estimator';
