@@ -58,7 +58,7 @@ const day = '2026-11-20';
 for (let n = 1; n <= 300; n += 1) {
   const id = `INV-${String(n).padStart(4, '0')}`;
   const woId = `JOB-${String(n).padStart(4, '0')}`;
-  workOrders.push({ id: woId, customer: `Customer ${(n % 40) + 1}`, address: `${n} Grove Meadow`, city: 'Calgary', trade: 'roofing', status: 'awarded', estimate: 5000, createdAt: '2026-11-01T09:00:00.000Z' });
+  workOrders.push({ id: woId, customer: `Customer ${(n % 40) + 1}`, address: `${n} Grove Meadow`, city: 'Calgary', trade: 'siding', status: 'awarded', estimate: 5000, contractorPaidAmount: 3960, createdAt: '2026-11-01T09:00:00.000Z' });
   const base = { id, woId, customer: `Customer ${(n % 40) + 1}`, address: `${n} Grove Meadow`, amount: 5000, total: 5250, procurement: 200, officeFee: 71.1, issued: day, due: '2026-12-20' };
   if (n <= 100) {
     invoices.push({ ...base, status: 'paid', depositPaidAt: '2026-11-20T10:00:00.000Z', depositAmountPaid: 1000, paidAt: '2026-12-01T10:00:00.000Z' });
@@ -82,10 +82,11 @@ for (let n = 1; n <= 300; n += 1) {
 const round2 = (n) => Math.round(n * 100) / 100;
 const bills = 300;
 const commission = bills * round2((5000 - 200 - 71.1) * 0.08);
+const labour = bills * 3960;
 const total = 5250;
 const trueAccounts = {
   '1100': { dr: bills * total, cr: 100 * 1000 + 100 * 4250 + 100 * total + 50 * total },
-  '4000': { dr: 0, cr: bills * 4728.9 },
+  '4010': { dr: 0, cr: bills * 4728.9 },
   '4250': { dr: 0, cr: bills * 200 },
   '4270': { dr: 0, cr: bills * 71.1 },
   '2100': { dr: 0, cr: bills * 250 },
@@ -94,10 +95,12 @@ const trueAccounts = {
   '2410': { dr: 50 * total, cr: 50 * total },
   '6000': { dr: commission, cr: 0 },
   '2300': { dr: 0, cr: commission },
+  '5100': { dr: labour, cr: 0 },
+  '2000': { dr: 0, cr: labour },
 };
 const assets = round2(trueAccounts['1000'].dr + trueAccounts['1100'].dr - trueAccounts['1100'].cr);
-const liabilities = round2(trueAccounts['2100'].cr + trueAccounts['2300'].cr);
-const earnings = round2(trueAccounts['4000'].cr + trueAccounts['4250'].cr + trueAccounts['4270'].cr - trueAccounts['6000'].dr);
+const liabilities = round2(trueAccounts['2100'].cr + trueAccounts['2300'].cr + trueAccounts['2000'].cr);
+const earnings = round2(trueAccounts['4010'].cr + trueAccounts['4250'].cr + trueAccounts['4270'].cr - trueAccounts['6000'].dr - trueAccounts['5100'].dr);
 assert.equal(round2(assets - (liabilities + earnings)), 0, `the hand figures do not tie: ${assets} against ${liabilities} + ${earnings}`);
 
 const login = await fetch(`${LOCAL}api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: OWNER, password: OWNER_PW }) });
@@ -110,7 +113,7 @@ const seeded = await api('/state', {
   body: JSON.stringify({
     data: {
       cleanSlate: true,
-      resetEpoch: '2026-11-21-zero-9',
+      resetEpoch: '2026-11-21-zero-4',
       customers: Array.from({ length: 40 }, (unused, at) => ({ id: `CUS-${at}`, name: `Customer ${at + 1}`, email: `customer${at + 1}@example.com` })),
       invoices,
       escrows,

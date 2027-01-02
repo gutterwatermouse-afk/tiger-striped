@@ -15,7 +15,7 @@ async function openQuick(page) {
 }
 
 async function strengthLabel(page) {
-  return (await page.locator('[data-action="haptic-strength"]').innerText()).trim();
+  return (await page.locator('[data-action="haptic-strength"]').innerText()).trim().toLowerCase();
 }
 
 async function cycleStrength(page) {
@@ -90,21 +90,21 @@ try {
   await waitForApp(page);
 
   const named = await page.evaluate(() => getComputedStyle(document.querySelector('#app .view')).viewTransitionName);
-  assert.equal(named, 'section', `The section is not the only part that cross-fades (${named}).`);
-  console.log('Only the section carries the view-transition name');
+  assert.equal(named, 'none', `The section should not hold a view-transition snapshot (${named}).`);
+  console.log('The section carries no view-transition snapshot');
 
   await page.locator('#app a[href="#/roofing"]').first().click();
   await page.waitForFunction(() => location.hash === '#/roofing', null, { timeout: 10_000 });
   await page.waitForSelector('#app .shell', { timeout: 10_000 });
   const namedAfter = await page.evaluate(() => getComputedStyle(document.querySelector('#app .view')).viewTransitionName);
-  assert.equal(namedAfter, 'section', 'The section name was lost after a section change.');
-  console.log('A section change keeps the shell steady and the section ready to fade');
+  assert.equal(namedAfter, 'none', 'The section should still hold no snapshot after a section change.');
+  console.log('A section change keeps the shell and the section steady');
 
   await openQuick(page);
-  assert.equal(await strengthLabel(page), 'Tap strength Standard', 'The tap strength does not start at standard.');
+  assert.equal(await strengthLabel(page), 'tap strength standard', 'The tap strength does not start at standard.');
 
   await cycleStrength(page);
-  assert.equal(await strengthLabel(page), 'Tap strength Strong', 'The tap strength did not cycle to strong.');
+  assert.equal(await strengthLabel(page), 'tap strength strong', 'The tap strength did not cycle to strong.');
   await closeQuick(page);
   assert.deepEqual(await tapFeedback(page), [28], 'A strong tap is not scaled up.');
   console.log('Strong scales the tap up');
@@ -117,10 +117,10 @@ try {
   await page.goto(TARGET, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
   await openQuick(page);
-  assert.equal(await strengthLabel(page), 'Tap strength Strong', 'The tap strength was lost on reload.');
+  assert.equal(await strengthLabel(page), 'tap strength strong', 'The tap strength was lost on reload.');
 
   await cycleStrength(page);
-  assert.equal(await strengthLabel(page), 'Tap strength Light', 'The tap strength did not cycle back to light.');
+  assert.equal(await strengthLabel(page), 'tap strength light', 'The tap strength did not cycle back to light.');
   await closeQuick(page);
   assert.deepEqual(await tapFeedback(page), [9], 'A light tap is not scaled down.');
   console.log('The strength survives a reload and scales the tap down');
@@ -131,7 +131,7 @@ try {
   await page.waitForTimeout(500);
   await openQuick(page);
   await cycleStrength(page);
-  assert.equal(await strengthLabel(page), 'Tap strength Standard', 'The strength did not cycle back to standard.');
+  assert.equal(await strengthLabel(page), 'tap strength standard', 'The strength did not cycle back to standard.');
   await closeQuick(page);
   assert.deepEqual(await tapFeedback(page), [16], 'A standard tap is not the plain pattern.');
   assert.equal(await page.locator('#app .shell').count(), 1, 'The section change left the app without its shell.');

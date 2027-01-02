@@ -31,6 +31,12 @@ const server = spawn(process.execPath, ['server/index.mjs'], {
     OWNER_RESET_CODE: CODE,
     TSF_OWNER_EMAIL: OWNER,
     TSF_OWNER_NAME: 'Reset Owner',
+    RESEND_API_KEY: '',
+    EMAIL_FROM: '',
+    GMAIL_USER: '',
+    GMAIL_APP_PASSWORD: '',
+    SMTP_HOST: '',
+    TWILIO_ACCOUNT_SID: '',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -96,7 +102,10 @@ async function resetWith(page, { link = 'reset-open', prefix = 'sr', action = 'r
   await page.locator(`#${prefix}-password`).fill(password);
   await page.locator(`#${prefix}-confirm`).fill(password);
   await page.locator(`form[data-action="${action}"] button[type="submit"]`).click();
-  await page.waitForTimeout(1200);
+  /* The server checks the code and hashes the new password before the app
+     saves the signed-in seat. Wait for that answer, not a fixed pause. */
+  await page.waitForFunction(() => /Password replaced|Reset failed/i.test(document.getElementById('toasts')?.innerText || ''), null, { timeout: 20000 });
+  await page.waitForTimeout(250);
 }
 
 async function state(page) {
@@ -220,13 +229,18 @@ try {
        the app the way the homeowner would find it. */
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForSelector('#app form[data-action="cust-signin"]', { timeout: 20_000 });
-    await page.locator('#ci-email').fill(CUSTOMER);
-    await page.locator('#ci-password').fill(NEXT);
-    await page.locator('form[data-action="cust-signin"] button[type="submit"]').click();
-    await page.waitForFunction(({ key, email }) => {
-      const s = JSON.parse(localStorage.getItem(key) || '{}');
-      return String(s.customerSession || '').toLowerCase() === email.toLowerCase();
-    }, { key: KEY, email: CUSTOMER }, { timeout: 15_000 });
+    await page.waitForTimeout(900);
+    let signedIn = false;
+    for (let attempt = 0; attempt < 3 && !signedIn; attempt += 1) {
+      await page.locator('#ci-email').fill(CUSTOMER);
+      await page.locator('#ci-password').fill(NEXT);
+      await page.locator('form[data-action="cust-signin"] button[type="submit"]').click();
+      signedIn = await page.waitForFunction(({ key, email }) => {
+        const s = JSON.parse(localStorage.getItem(key) || '{}');
+        return String(s.customerSession || '').toLowerCase() === email.toLowerCase();
+      }, { key: KEY, email: CUSTOMER }, { timeout: 8_000 }).then(() => true).catch(() => false);
+    }
+    assert.ok(signedIn, `the customer password did not open the portal: ${(await page.locator('#toasts').innerText().catch(() => ''))}`);
     console.log('the new customer password opens the portal at the ordinary sign-in');
     await context.close();
   }

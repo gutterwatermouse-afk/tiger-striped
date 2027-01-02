@@ -695,7 +695,7 @@ function partnerReceipts() {
           ` : `
             ${readState}
             <div class="pr-review">
-              <div class="pr-photo"><img src="${esc(draft.photo)}" alt="The receipt you photographed"></div>
+              <div class="pr-photo"><img src="${esc(draft.photo)}" alt="The receipt you photographed" loading="lazy" decoding="async"></div>
               <div class="pr-fields">
                 ${field({ label: "Store", id: "pr-vendor", value: draft.vendor || "", placeholder: "e.g. Roofmart" })}
                 ${field({ label: "Date on the receipt", id: "pr-date", type: "date", value: draft.date || todayISO() })}
@@ -836,7 +836,7 @@ var handlersPartnerReceipts = {
       subtitle: `${fmtDate(r.date)} \xB7 ${r.category}${r.jobId ? ` \xB7 ${r.jobId}` : ""}`,
       submitLabel: "Close",
       action: "pr-close",
-      body: `<div class="pr-photo mb12"><img src="${esc(r.photo)}" alt="The receipt"></div>
+      body: `<div class="pr-photo mb12"><img src="${esc(r.photo)}" alt="The receipt" loading="lazy" decoding="async"></div>
         ${kv("Subtotal", money(r.subtotal))}
         ${kv("GST", money(r.gst))}
         ${kv("Total paid", money(r.total))}

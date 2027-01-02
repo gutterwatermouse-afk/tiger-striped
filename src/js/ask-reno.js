@@ -1166,6 +1166,7 @@
     if (!ASK_BOTS[bot]) return;
     askBot = bot;
     try { localStorage.setItem(askBotKey, bot); } catch (err) { /* The in-memory choice still works. */ }
+    if (typeof accountDataPut === "function") accountDataPut("reno.bot", bot);
   }
   /* Conversation memory belongs to the signed-in account, not just the role.
      Two people on one device never read each other's questions or answers. */
@@ -1191,6 +1192,34 @@
   function askMemoryKey(bot, role) {
     return `tsf-reno-memory-v3:${bot || "reno"}:${askAccountKey()}:${role || "worker"}`;
   }
+  function askMemoryServerKey(bot, role) {
+    return `reno.memory.${ASK_BOTS[bot] ? bot : "reno"}.${String(role || "worker").replace(/[^a-z0-9_-]/gi, "") || "worker"}`;
+  }
+  function askCleanMemory(value, bot) {
+    const keep = bot === "atlas" ? 12 : 8;
+    return Array.isArray(value) ? value.filter((turn) => turn && turn.q && turn.a).slice(-keep) : [];
+  }
+  function askRegisterMemory(bot, role) {
+    if (typeof accountDataRegister !== "function") return;
+    const serverKey = askMemoryServerKey(bot, role);
+    accountDataRegister(serverKey, {
+      apply: (value) => {
+        const clean = askCleanMemory(value, bot);
+        try { localStorage.setItem(askMemoryKey(bot, role), JSON.stringify(clean)); } catch (err) { /* in-memory still works */ }
+        if (askBotNow() === bot && askRoleNow() === role) askHistory = clean;
+        if (typeof askPaintMemory === "function") askPaintMemory();
+      },
+      read: () => {
+        try {
+          const raw = localStorage.getItem(askMemoryKey(bot, role));
+          const parsed = raw ? JSON.parse(raw) : null;
+          return Array.isArray(parsed) && parsed.length ? parsed : null;
+        } catch (err) {
+          return null;
+        }
+      },
+    });
+  }
   function askLoadMemory(role) {
     askHistory = [];
     const bot = askBotNow();
@@ -1198,7 +1227,7 @@
       try {
         const raw = localStorage.getItem(key);
         const parsed = raw ? JSON.parse(raw) : null;
-        return Array.isArray(parsed) ? parsed.filter((turn) => turn && turn.q && turn.a).slice(-(bot === "atlas" ? 12 : 8)) : [];
+        return askCleanMemory(parsed, bot);
       } catch (err) {
         return [];
       }
@@ -1211,15 +1240,18 @@
     } catch (err) {
       /* Storage may be blocked; the in-memory history still starts empty. */
     }
+    askRegisterMemory(bot, role);
     askHistory = read(askMemoryKey(bot, role));
   }
   function askSaveMemory(role) {
+    const bot = askBotNow();
+    const keep = askCleanMemory(askHistory, bot);
     try {
-      const keep = askBotNow() === "atlas" ? 12 : 8;
-      localStorage.setItem(askMemoryKey(askBotNow(), role), JSON.stringify(askHistory.slice(-keep)));
+      localStorage.setItem(askMemoryKey(bot, role), JSON.stringify(keep));
     } catch (err) {
       /* A full or private browser still gets the in-memory conversation. */
     }
+    if (typeof accountDataPut === "function") accountDataPut(askMemoryServerKey(bot, role), keep);
   }
   var askDeep = false;
   var ASK_MODELS = {
@@ -1310,7 +1342,43 @@
     if (!ASK_MODELS[model]) return;
     askModel = model;
     try { localStorage.setItem(askModelKey, model); } catch (err) { /* The in-memory choice still works. */ }
+    if (typeof accountDataPut === "function") accountDataPut("reno.model", model);
   }
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("reno.bot", {
+      apply: (value) => {
+        if (!ASK_BOTS[value]) return;
+        askBot = value;
+        try { localStorage.setItem(askBotKey, value); } catch (err) { /* in-memory still works */ }
+      },
+      read: () => {
+        try {
+          const value = localStorage.getItem(askBotKey);
+          return value && ASK_BOTS[value] ? value : null;
+        } catch (err) {
+          return null;
+        }
+      },
+    });
+    accountDataRegister("reno.model", {
+      apply: (value) => {
+        if (!ASK_MODELS[value]) return;
+        askModel = value;
+        try { localStorage.setItem(askModelKey, value); } catch (err) { /* in-memory still works */ }
+      },
+      read: () => {
+        try {
+          const value = localStorage.getItem(askModelKey);
+          return value && ASK_MODELS[value] ? value : null;
+        } catch (err) {
+          return null;
+        }
+      },
+    });
+  }
+  ["reno", "scout", "atlas"].forEach((botKey) => {
+    ["admin", "sales", "contractor", "worker", "customer", "guest"].forEach((roleKey) => askRegisterMemory(botKey, roleKey));
+  });
   function askIsAdmin() {
     try { return typeof get === "function" && get() && get().role === "admin"; } catch (err) { return false; }
   }
@@ -1570,7 +1638,8 @@
     const partners = (s2.roofing && s2.roofing.contractors) || [];
     if (partners.length) out.push(`Partners on file ${partners.length}.`);
     const seats = typeof seatCountForContractor === "function" ? partners.reduce((n, c) => n + (Number(seatCountForContractor(c)) || 0), 0) : 0;
-    if (seats) out.push(`Seats billed ${seats} at ${money(SUB_PER_SEAT)} a month plus 5% GST.`);
+    const seatTotal = typeof partnerMonthlyFee === "function" ? partners.reduce((n, c) => n + (Number(partnerMonthlyFee(c)) || 0), 0) : seats * SUB_PER_SEAT;
+    if (seats) out.push(`Partner crew seats: ${seats} seat${seats === 1 ? "" : "s"} across ${partners.length} partners, ${money(seatTotal)} a month plus 5% GST (1 seat $${SUB_PER_SEAT} for up to 4 workers, 2 seats $${typeof PARTNER_TWO_SEAT_FEE === "number" ? PARTNER_TWO_SEAT_FEE : 800} for up to 8 workers, 3+ seats $${typeof PARTNER_PACKAGE_FEE === "number" ? PARTNER_PACKAGE_FEE : 2500} for 12+ workers).`);
     return out.join("\n").slice(0, 1700);
   }
 
@@ -2184,12 +2253,14 @@
     },
     "ask-forget": () => {
       askHistory = [];
-      try { localStorage.removeItem(askMemoryKey(askBotNow(), askRoleNow())); } catch (err) {
+      const roleNow = askRoleNow();
+      try { localStorage.removeItem(askMemoryKey(askBotNow(), roleNow)); } catch (err) {
         /* Nothing to clear if storage is unavailable. */
       }
+      if (typeof accountDataDrop === "function") accountDataDrop(askMemoryServerKey(askBotNow(), roleNow));
       if (askBotNow() === "atlas" && typeof atlasClearNotes === "function") atlasClearNotes();
       askPaintMemory();
-      toast(askBotInfo().name, "This account's memory on this device is cleared.", "info");
+      toast(askBotInfo().name, "This account's saved memory is cleared.", "info");
     },
     "ask-open": (id, el) => {
       const target = el && el.getAttribute ? el.getAttribute("href") : "";

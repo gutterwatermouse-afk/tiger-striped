@@ -55,6 +55,7 @@
   var dataToolsDrillAskedAt = 0;
   var dataToolsOffsite = null;
   var dataToolsOffsiteAskedAt = 0;
+  var dataToolsBulk = null;
   var dataToolsUndo = null;
   var dataToolsUndoAskedAt = 0;
   function askUndoLog(force) {
@@ -66,7 +67,7 @@
     undoRecent().then((res) => {
       if (res && res.ok) {
         dataToolsUndo = res;
-        render();
+        drawDataTools(false);
       }
     }).catch(() => null);
   }
@@ -79,7 +80,7 @@
     backupDrillGet().then((res) => {
       if (res && res.ok) {
         dataToolsDrill = res.drill || null;
-        render();
+        drawDataTools(false);
       }
     }).catch(() => null);
   }
@@ -92,11 +93,57 @@
     backupOffsiteGet().then((res) => {
       if (res && res.ok) {
         dataToolsOffsite = res.offsite || null;
-        render();
+        drawDataTools(false);
       }
     }).catch(() => null);
   }
-  function askRetention() {
+  var readBulkImportInput = async (inputId, pasteId) => {
+    const input = document.getElementById(inputId);
+    const file = input && input.files && input.files[0] ? input.files[0] : null;
+    if (file) {
+      if (file.size > 12 * 1024 * 1024) throw new Error(`${file.name} is larger than 12 MB. Split it into smaller files.`);
+      return { text: await file.text(), name: file.name };
+    }
+    const text = String(document.getElementById(pasteId)?.value || "");
+    return { text, name: text.trim() ? "Pasted rows" : "Not used" };
+  };
+  var bulkImportResultHtml = () => {
+    const b = dataToolsBulk;
+    if (!b) return "";
+    const parts = [];
+    if (b.error) parts.push(`<div class="note warn">${icon("shield")}${esc(b.error)}</div>`);
+    const report = b.committed || b.preview;
+    if (!report) return parts.join("");
+    const s = report.summary || { customers: {}, jobs: {}, totals: {} };
+    const c = s.customers || {};
+    const j = s.jobs || {};
+    const done = Boolean(b.committed);
+    parts.push(`<div class="card" style="box-shadow:none;background:var(--paper,#f7f4ec)">
+      <div class="card-head"><h3>${icon(done ? "check" : "eye")}${done ? "Import finished" : "Dry run result"}</h3>${badge(done ? `${Number(s.totals && s.totals.write) || 0} written` : "Nothing written yet", done ? "ok" : "viking")}</div>
+      <div class="tiny dim">Files: customers \u2014 ${esc(b.files && b.files.customers || "Not used")} \u00B7 jobs \u2014 ${esc(b.files && b.files.jobs || "Not used")}</div>
+      <div class="tbl-wrap mt10"><table class="tbl compact" id="bulk-import-summary"><thead><tr><th>List</th><th>Rows</th><th>New</th><th>Updated</th><th>Unchanged</th><th>Skipped</th></tr></thead><tbody>
+        <tr><td><b>Customers</b></td><td>${Number(c.rows) || 0}</td><td>${Number(c.create) || 0}</td><td>${Number(c.update) || 0}</td><td>${Number(c.unchanged) || 0}</td><td>${(Number(c.duplicate) || 0) + (Number(c.invalid) || 0)}</td></tr>
+        <tr><td><b>Jobs</b></td><td>${Number(j.rows) || 0}</td><td>${Number(j.create) || 0}</td><td>0</td><td>0</td><td>${(Number(j.duplicate) || 0) + (Number(j.invalid) || 0)}</td></tr>
+      </tbody></table></div>
+      <div class="small mt10"><b>${Number(s.totals && s.totals.write) || 0}</b> record${(Number(s.totals && s.totals.write) || 0) === 1 ? "" : "s"} to import \u00B7 <b>${Number(s.totals && s.totals.skipped) || 0}</b> skipped \u00B7 <b>${Number(s.totals && s.totals.errors) || 0}</b> row error${(Number(s.totals && s.totals.errors) || 0) === 1 ? "" : "s"}.</div>
+      ${done ? `<div class="note mt10">${icon("check")}The records are now in the office. Audit line ${esc(report.audit || "saved")} records the import${Number(report.issueTotal) ? ` and ${Number(report.issueTotal)} skipped row${Number(report.issueTotal) === 1 ? "" : "s"}` : ""}.</div>` : (Number(s.totals && s.totals.write) > 0 ? `<div class="btn-row mt12"><button class="btn primary" data-action="bulk-import-commit">${icon("upload")}Import ${Number(s.totals.write)} record${Number(s.totals.write) === 1 ? "" : "s"}</button></div><div class="tiny dim mt8">Dry run only. Nothing has been written yet. The preview lasts 30 minutes and must be run again if the files or the office change.</div>` : `<div class="note mt10">${icon("clock")}Nothing new to import. Check the skipped rows below if you expected more.</div>`)}
+      ${Array.isArray(report.issues) && report.issues.length ? `<details class="mt10" ${done ? "" : "open"}><summary class="small"><b>Rows skipped or needing a look (${Number(report.issueTotal) || report.issues.length})</b></summary><div class="tbl-wrap mt8"><table class="tbl compact" id="bulk-import-issues"><thead><tr><th>File</th><th>Row</th><th>Why</th></tr></thead><tbody>${report.issues.slice(0, 20).map((one) => `<tr><td>${esc(one.file === "jobs" ? "Jobs" : "Customers")}</td><td>${Number(one.row) || ""}</td><td class="small">${esc(one.message || "")}</td></tr>`).join("")}</tbody></table></div>${report.issues.length > 20 ? `<div class="tiny dim mt6">Showing the first 20 of ${Number(report.issueTotal) || report.issues.length}.</div>` : ""}</details>` : ""}
+      ${report.samples && ((report.samples.customers && report.samples.customers.length) || (report.samples.jobs && report.samples.jobs.length)) ? `<div class="mt10 small"><b>First records in this import</b><div class="tiny dim mt4">${(report.samples.customers || []).map((one) => esc(`${one.name} <${one.email}>`)).join(" \u00B7 ")}${(report.samples.customers || []).length && (report.samples.jobs || []).length ? " \u00B7 " : ""}${(report.samples.jobs || []).map((one) => esc(`${one.title} (${one.customer})`)).join(" \u00B7 ")}</div></div>` : ""}
+    </div>`);
+    return parts.join("");
+  };
+  const dataToolsFieldBusy = () => {
+    const el = document.activeElement;
+    return Boolean(el && el.closest && el.closest("#app") && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  };
+  function drawDataTools(force) {
+    if (!force && dataToolsFieldBusy()) {
+      setTimeout(() => drawDataTools(false), 400);
+      return;
+    }
+    render();
+  }
+  function askRetention(force) {
     if (get().role !== "admin") return;
     if (!String(location.hash || "").startsWith("#/data-tools")) return;
     if (dataToolsRetention && Date.now() - dataToolsRetentionAskedAt < 6e4) return;
@@ -105,7 +152,7 @@
     retentionGet().then((rule) => {
       if (rule && rule.ok) {
         dataToolsRetention = rule;
-        render();
+        drawDataTools(Boolean(force));
       }
     }).catch(() => null);
   }
@@ -123,6 +170,28 @@
     return { title: "Import & bulk edit", eyebrow: "Data tools", html: `<div class="page-head">
     <div><h1>${icon("plus")}Import &amp; bulk edit</h1><p class="muted">Bring a customer list in from any spreadsheet, then correct a group at once. Existing customers are matched by email and updated rather than duplicated.</p></div>
     <div class="right">${can("exports") ? `<button class="btn ghost sm" data-action="customers-export">${icon("download")}Download customers</button>` : `<span class="tiny dim">${icon("lock")}Export needs an administrator</span>`}</div>
+  </div>
+
+  <div class="card mt18" id="bulk-import-card">
+    <div class="card-head"><h3>${icon("upload")}Bulk import customers and jobs</h3>${badge("Dry run first", "viking")}</div>
+    <p class="small muted">Bring in thousands of customers and jobs from two CSV files. Choose each file (or paste rows below), run a dry run to see exactly what will be added or skipped, then import. Nothing is written until the dry run is confirmed.</p>
+    <div class="grid g2 mt12">
+      <div class="field">
+        <label for="bulk-customers-file">Customers CSV</label>
+        <input id="bulk-customers-file" class="input" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain">
+        <textarea id="bulk-customers-paste" class="input mt8" rows="4" placeholder="name,email,phone,address,city,company&#10;Dana Whitfield,dana@example.com,780-555-0142,12 Pine St,Edmonton,Acme Roofing"></textarea>
+        <div class="tiny dim mt4">Needed columns: <b>name</b> and <b>email</b>. Optional: phone, address, city, company. Existing customers are matched by email and updated in place.</div>
+      </div>
+      <div class="field">
+        <label for="bulk-jobs-file">Jobs CSV</label>
+        <input id="bulk-jobs-file" class="input" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain">
+        <textarea id="bulk-jobs-paste" class="input mt8" rows="4" placeholder="id,customer_email,title,address,city,status,total,notes,trade,created_at&#10;,dana@example.com,Gutter replacement,12 Pine St,Edmonton,draft,4200,Front and back,roofing,2026-01-15"></textarea>
+        <div class="tiny dim mt4">Needed columns: <b>customer_email</b> and <b>title</b>. Optional: id, address, city, status, total, notes, trade, created_at. Each job's customer must be in the office or in this customers file.</div>
+      </div>
+    </div>
+    <div class="btn-row mt12"><button class="btn primary" data-action="bulk-import-preview">${icon("eye")}Run dry run</button><button class="btn ghost" data-action="bulk-import-clear">${icon("arrow-left")}Clear</button></div>
+    <div class="tiny dim mt10">Up to 60,000 rows per file and 12 MB per file. Quoted commas, quotes and line breaks from Excel, Numbers or Google Sheets are handled. A job with a blank id gets a stable id, so running the same file twice does not make duplicates.</div>
+    <div id="bulk-import-result" class="mt12">${bulkImportResultHtml()}</div>
   </div>
 
   ${can("exports") ? `<div class="card mt18" id="office-export-card">
@@ -205,6 +274,58 @@
   </div>` : ""}` };
   }
   var handlers22 = {
+    "bulk-import-clear": () => {
+      dataToolsBulk = null;
+    },
+    "bulk-import-preview": async () => {
+      if (!can("imports")) return toast("Not allowed", "Your role cannot import records.", "warn");
+      let customers;
+      let jobs;
+      try {
+        customers = await readBulkImportInput("bulk-customers-file", "bulk-customers-paste");
+        jobs = await readBulkImportInput("bulk-jobs-file", "bulk-jobs-paste");
+      } catch (err) {
+        dataToolsBulk = { error: String(err && err.message || "The file could not be read.") };
+        return toast("Could not read the file", String(err && err.message || "Try again."), "warn");
+      }
+      if (!customers.text.trim() && !jobs.text.trim()) return toast("Choose a CSV file", "Add a customers CSV, a jobs CSV, or both, then run the dry run.", "warn");
+      const res = await bulkImportPreview(customers.text, jobs.text);
+      if (!res.ok) {
+        dataToolsBulk = { error: res.error };
+        return toast("Dry run failed", res.error, "warn");
+      }
+      dataToolsBulk = {
+        payload: { customersCsv: customers.text, jobsCsv: jobs.text },
+        files: { customers: customers.text.trim() ? customers.name : "Not used", jobs: jobs.text.trim() ? jobs.name : "Not used" },
+        preview: res.preview,
+      };
+      const s = res.preview && res.preview.summary ? res.preview.summary : null;
+      const write = s ? Number(s.totals && s.totals.write) || 0 : 0;
+      const skipped = s ? Number(s.totals && s.totals.skipped) || 0 : 0;
+      toast("Dry run ready", `${write} record${write === 1 ? "" : "s"} ready${skipped ? ` \u00B7 ${skipped} skipped` : ""}. Nothing has been written yet.`, s && s.totals && s.totals.errors ? "tiger" : "ok");
+    },
+    "bulk-import-commit": async () => {
+      if (!can("imports")) return toast("Not allowed", "Your role cannot import records.", "warn");
+      const b = dataToolsBulk;
+      if (!b || !b.preview || !b.payload || !b.preview.token) return toast("Run the dry run first", "The import needs a fresh dry run before it can write anything.", "warn");
+      if (!(Number(b.preview.summary && b.preview.summary.totals && b.preview.summary.totals.write) > 0)) return toast("Nothing to import", "The dry run has no new or changed records.", "warn");
+      const res = await bulkImportCommit(b.payload.customersCsv, b.payload.jobsCsv, b.preview.token);
+      if (!res.ok) {
+        const stale = res.status === 409;
+        dataToolsBulk = { files: b.files, payload: b.payload, preview: stale ? null : b.preview, error: res.error };
+        return toast(stale ? "Run the dry run again" : "Import did not finish", res.error, "warn");
+      }
+      const committed = { summary: res.summary, issues: res.issues || [], issueTotal: res.issueTotal || 0, at: res.at, audit: res.audit, rev: res.rev };
+      dataToolsBulk = { files: b.files, committed };
+      try {
+        const info = await stateGet();
+        if (info && info.ok && info.data && typeof applyRemoteState === "function") applyRemoteState(info.data, info.rev);
+      } catch (err) {
+        /* the list refreshes on the next visit or reload */
+      }
+      const s = res.summary || { customers: {}, jobs: {}, totals: {} };
+      toast("Import finished", `${Number(s.customers && s.customers.create) || 0} customers added \u00B7 ${Number(s.customers && s.customers.update) || 0} updated \u00B7 ${Number(s.jobs && s.jobs.create) || 0} jobs added.`, "ok");
+    },
     "customers-import": () => {
       const s2 = get();
       if (!can("imports")) return toast("Not allowed", "Your role cannot import customers.", "warn");
@@ -291,7 +412,7 @@
       if (!res.ok) return toast("Retention rules did not save", res.error || "Try again in a moment.", "warn");
       dataToolsRetention = null;
       dataToolsRetentionAskedAt = 0;
-      askRetention();
+      askRetention(true);
       toast("Retention rules saved", "The office checks them every day.", "ok");
     },
     "retention-run": async () => {
@@ -303,7 +424,7 @@
       if (typeof syncWorkspace === "function") await syncWorkspace();
       dataToolsRetention = null;
       dataToolsRetentionAskedAt = 0;
-      askRetention();
+      askRetention(true);
       const removed = Number(res.total) || 0;
       toast("Retention check finished", removed ? `${removed} old record${removed === 1 ? "" : "s"} removed.` : "Nothing was past a retention rule.", "ok");
     },

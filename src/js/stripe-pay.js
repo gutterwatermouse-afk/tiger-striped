@@ -1,8 +1,12 @@
   // files/js/stripe-pay.js
   var LINK_SLOTS = [
     { key: "bid-standard", label: "Standard bid fee", amount: 8.93, kind: "bid", hint: "Set this Payment Link to $8.93 including 5% GST." },
-    { key: "seat-worker", label: "Listed partner subscription", amount: 420, kind: "seat", recurring: true, hint: "Set this Payment Link to $420 including 5% GST. One per listed contractor partner, no per-worker charge." },
-    { key: "seat-sales", label: "Sales seat", amount: 420, kind: "seat", recurring: true, hint: "Set this Payment Link to $420 including 5% GST. One per sales seat." }
+    { key: "seat-worker", label: "Partner 1 seat \xB7 $400", amount: 420, kind: "seat", recurring: true, hint: "Set this Payment Link to $420 including 5% GST. Partner crew plan: 1 seat $400 a month for up to 4 workers." },
+    { key: "seat-worker-2", label: "Partner 2 seats \xB7 $800", amount: 840, kind: "seat", recurring: true, hint: "Set this Payment Link to $840 including 5% GST. Partner crew plan: 2 seats $800 a month for up to 8 workers." },
+    { key: "seat-worker-3", label: "Partner 3+ seat package \xB7 $2,500", amount: 2625, kind: "seat", recurring: true, hint: "Set this Payment Link to $2,625 including 5% GST. Partner crew plan: 3+ seat package $2,500 a month for 12+ workers." },
+    { key: "seat-sales", label: "Sales 1 seat \xB7 $400", amount: 420, kind: "seat", recurring: true, hint: "Set this Payment Link to $420 including 5% GST. Sales team: 1 salesman = 1 seat at $400 a month." },
+    { key: "seat-sales-2", label: "Sales 2 seats \xB7 $800", amount: 840, kind: "seat", recurring: true, hint: "Set this Payment Link to $840 including 5% GST. Sales team: 2 salesmen = 2 seats at $800 a month." },
+    { key: "seat-sales-3", label: "Sales 3 seats \xB7 $2,500", amount: 2625, kind: "seat", recurring: true, hint: "Set this Payment Link to $2,625 including 5% GST. Sales team: 3+ salesmen = 3 seats at the $2,500 package." }
   ];
   var cleanLink = (v) => String(v || "").trim();
   function stripeState() {

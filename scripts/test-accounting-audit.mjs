@@ -114,8 +114,10 @@ if (await stSelect.count()) {
   if (beta) await stSelect.selectOption({ label: beta });
   await page.waitForTimeout(400);
 }
+const allPeriod = page.locator('[data-action="acct-statement-period"][data-id="all"]');
+if (await allPeriod.count()) { await allPeriod.click(); await page.waitForTimeout(300); }
 const stText = await page.locator('#app').innerText();
-ok(stText.includes('Beta Customer') && stText.includes('$1,400.00'), 'customer statement shows $1,400.00 closing after legacy and partial payments');
+ok(/Beta Customer/i.test(stText) && stText.includes('$1,400.00'), 'customer statement shows $1,400.00 closing after legacy and partial payments');
 ok(stText.includes('$500.00') && stText.includes('$200.00'), 'customer statement lists the $500 and $200 payments');
 
 // Purchase orders: non-roofing job with missing matQty gets a real takeoff

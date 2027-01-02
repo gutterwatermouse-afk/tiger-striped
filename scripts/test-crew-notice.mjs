@@ -86,10 +86,26 @@ try {
   await page.locator('form[data-action="sales-customer-details-save"] button[type="submit"]').click();
   await page.waitForTimeout(1200);
 
-  const saved = await page.evaluate(({ key, wo }) => {
+  const saved = await page.evaluate(async ({ key, wo }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
+    const readPart = (partKey) => new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('tsf-demo-store', 1);
+        req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv'); };
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('kv')) return resolve(null);
+          const got = db.transaction('kv', 'readonly').objectStore('kv').get(partKey);
+          got.onsuccess = () => resolve(got.result || null);
+          got.onerror = () => resolve(null);
+        };
+        req.onerror = () => resolve(null);
+      } catch (err) { resolve(null); }
+    });
+    const partsWork = await readPart('part:workOrders');
+    const workOrders = Array.isArray(partsWork) && partsWork.length ? partsWork : (state.roofing?.workOrders || []);
     const alerts = state.alerts || [];
-    const work = (state.roofing?.workOrders || []).find((w) => w && w.id === wo) || {};
+    const work = workOrders.find((w) => w && w.id === wo) || {};
     return {
       crew: alerts.find((a) => a && a.title === 'Job address changed') || null,
       office: alerts.find((a) => a && a.title === 'Office changed a customer address') || null,

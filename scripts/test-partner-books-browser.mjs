@@ -253,7 +253,7 @@ const formInfo = await crew.page.evaluate(() => ({
   shingleColours: [...document.querySelectorAll('[data-mbb-colour="shingle"] option')].map((o) => o.value),
   ice: !!document.querySelector('[data-mbb-pick="iceWater"]'),
   under: !!document.querySelector('[data-mbb-pick="underlayment"]'),
-  termsVersion: /MBB-2026-12-24-v1/i.test(document.body.innerText),
+  termsVersion: /MBB-2026-12-31-v2/i.test(document.body.innerText),
   termsSections: /Read the full terms and conditions \((\d+) sections\)/i.exec(document.body.innerText)?.[1] || '0',
   locations: document.querySelectorAll('[data-mbb-location] option').length
 }));
@@ -272,15 +272,25 @@ await crew.page.selectOption('[data-mbb-location]', 'calgary-yard');
 await crew.page.fill('[data-mbb-signature]', 'Crew Partner');
 await crew.page.check('[data-mbb-selfdrive]');
 await crew.page.check('[data-mbb-terms]');
+await crew.page.setInputFiles('[data-mbb-photos]', { name: 'condition.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==', 'base64') });
+await crew.page.waitForTimeout(400);
+await crew.page.fill('[data-mbb-box-length]', '8');
+await crew.page.fill('[data-mbb-load-length]', '4');
+await crew.page.fill('[data-mbb-width-m]', '2');
+await crew.page.fill('[data-mbb-overhang-m]', '0');
+await crew.page.fill('[data-mbb-capacity]', '1580');
+await crew.page.check('[data-mbb-fits]');
+await crew.page.check('[data-mbb-legal]');
+await crew.page.check('[data-mbb-secured]');
 await crew.page.locator('form[data-action="mbb-submit"] button[type="submit"]').click();
-await crew.page.waitForFunction(() => /Request MBB-0001 saved/i.test(document.body.innerText), null, { timeout: 15000 });
+await crew.page.waitForTimeout(1800); await crew.page.waitForFunction(() => /Request MBB-0001 (saved|sent)/i.test(document.body.innerText), null, { timeout: 15000 });
 await settle(crew.page);
 const partnerReq = await crew.page.evaluate(() => {
   const txt = document.body.innerText;
   return {
-    saved: /Request MBB-0001 saved/i.test(txt),
+    saved: /Request MBB-0001 (saved|sent)/i.test(txt),
     request: /MBB-0001/.test(document.getElementById('mbb-my-requests')?.innerText || ''),
-    awaiting: /Awaiting drop-off/i.test(txt),
+    awaiting: /Waiting for Tiger Striped review/i.test(txt),
     payout: /\$259\.61/.test(txt),
     yard: /Tiger Striped Calgary yard/i.test(txt),
     termsSig: /Crew Partner/.test(txt),
@@ -298,12 +308,15 @@ await settle(owner.page);
 const officeBefore = await owner.page.evaluate(() => ({
   desk: /Material Buy Back desk/i.test(document.body.innerText),
   pending: /Drop-offs and payouts/i.test(document.body.innerText),
-  confirm: !!document.querySelector('[data-action="mbb-dropoff"][data-id="MBB-0001"]'),
+  confirm: !!document.querySelector('[data-action="mbb-review"][data-id="MBB-0001"][data-decision="accept"]'),
   emptyStock: /No stock yet/i.test(document.body.innerText),
   noFilings: /No filings yet/i.test(document.body.innerText),
-  terms: /MBB-2026-12-24-v1/i.test(document.body.innerText)
+  terms: /MBB-2026-12-31-v2/i.test(document.body.innerText)
 }));
 check('browser: office sees the open request with empty stock and filing registers', officeBefore.desk && officeBefore.pending && officeBefore.confirm && officeBefore.emptyStock && officeBefore.noFilings && officeBefore.terms, JSON.stringify(officeBefore));
+await owner.page.locator('[data-action="mbb-review"][data-id="MBB-0001"][data-decision="accept"]').first().click();
+await owner.page.waitForFunction(() => /Accepted · ready for delivery/i.test(document.body.innerText), null, { timeout: 20000 });
+await settle(owner.page);
 await owner.page.locator('[data-action="mbb-dropoff"][data-id="MBB-0001"]').first().click();
 await owner.page.waitForFunction(() => /Drop-off confirmed and paid/i.test(document.body.innerText) && /FIL-MBB-0001/.test(document.body.innerText), null, { timeout: 20000 });
 await settle(owner.page);

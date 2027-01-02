@@ -17,7 +17,7 @@ async function openQuick(page) {
 }
 
 async function switchText(page, kind) {
-  return (await page.locator(`[data-action="notify-kind"][data-id="${kind}"]`).innerText()).trim();
+  return (await page.locator(`[data-action="notify-kind"][data-id="${kind}"]`).innerText()).trim().toLowerCase();
 }
 
 const browser = await firefox.launch({
@@ -53,7 +53,7 @@ try {
   await waitForApp(page);
   await openQuick(page);
   assert.equal(await switchText(page, 'appointments'), flipped, 'The push choice was lost on reload.');
-  assert.equal(await switchText(page, 'updates'), 'On', 'Another kind of push changed with the appointments switch.');
+  assert.equal(await switchText(page, 'updates'), 'on', 'Another kind of push changed with the appointments switch.');
   console.log('The push choice survives a reload and the others stay as they were');
 
   await page.locator('[data-action="notify-kind"][data-id="appointments"]').click();

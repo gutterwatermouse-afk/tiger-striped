@@ -158,6 +158,10 @@ try {
   assert.ok(await open(), 'the office did not open after signing in');
   await sleep(8_000);
   await page.waitForFunction(() => (document.querySelector('#app')?.innerText || '').length > 4000, { timeout: 60_000 }).catch(() => null);
+  const fullAfter = await (await api('/state')).json();
+  const afterJobs = (((fullAfter.data || fullAfter.state || {}).roofing || {}).workOrders || []);
+  const odd = afterJobs.filter((w) => Number((w.matQty || {}).shingles) !== 30 || Number((w.matCost || {}).shingles) !== 100);
+  console.log('DEBUG JOBS', JSON.stringify({ count: afterJobs.length, odd: odd.length, sample: odd.slice(0, 3).map((w) => ({ id: w.id, qty: (w.matQty || {}).shingles, cost: (w.matCost || {}).shingles })), keys: Object.keys(fullAfter) }));
 
   const fmt = (value) => value.toLocaleString('en-CA');
   const money2 = (value) => `\\$${fmt(value)}(?:\\.00)?`;
@@ -193,8 +197,7 @@ try {
   console.log(`the GST position shows $${fmt(TRUE_COLLECTED)} collected, $${fmt(TRUE_ITC)} of credits and $${fmt(TRUE_NET)} owing`);
 
   /* The GST & tax tab carries the same three figures. */
-  await page.goto(`${LOCAL}#/accounting`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await sleep(2_000);
+  await screen('#/accounting', new RegExp(`Input tax credits\\s*${money2(TRUE_ITC)}`, 'i'));
   const tab = page.locator('[data-action="acct-tab"][data-id="tax"]');
   await tab.waitFor({ timeout: 60_000 });
   await tab.click();
@@ -209,9 +212,17 @@ try {
     await sleep(1_000);
   }
   assert.ok(onTab, 'the GST and tax tab did not open');
-  const taxText = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
-  need(taxText, new RegExp(`GST collected\\s*${money2(TRUE_COLLECTED)}`, 'i'), `$${fmt(TRUE_COLLECTED)} of GST collected on the tax tab`);
-  need(taxText, new RegExp(`Input tax credits\\s*${money2(TRUE_ITC)}`, 'i'), `$${fmt(TRUE_ITC)} of input tax credits on the tax tab`);
+  let taxText = '';
+  const taxCollectedRe = new RegExp(`GST collected\\s*${money2(TRUE_COLLECTED)}`, 'i');
+  const taxItcRe = new RegExp(`Input tax credits\\s*${money2(TRUE_ITC)}`, 'i');
+  for (let waited = 0; waited < 30_000; waited += 1_000) {
+    taxText = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
+    if (taxCollectedRe.test(taxText) && taxItcRe.test(taxText)) break;
+    await tab.click().catch(() => null);
+    await sleep(1_000);
+  }
+  need(taxText, taxCollectedRe, `$${fmt(TRUE_COLLECTED)} of GST collected on the tax tab`);
+  need(taxText, taxItcRe, `$${fmt(TRUE_ITC)} of input tax credits on the tax tab`);
   need(taxText, new RegExp(`Net remittance\\s*${money2(TRUE_NET)}`, 'i'), `$${fmt(TRUE_NET)} of net remittance on the tax tab`);
   console.log(`the GST and tax tab shows $${fmt(TRUE_COLLECTED)} collected and $${fmt(TRUE_ITC)} of credits`);
 

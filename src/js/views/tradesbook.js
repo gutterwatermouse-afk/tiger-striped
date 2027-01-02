@@ -81,7 +81,7 @@
   var tsInitials = (name) => String(name || "?").split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase();
   var tsAvatar = (name, role, big = false) => {
     const src = photoFor(name);
-    if (src) return `<span class="ts-avatar photo ${esc(role || "sales")}${big ? " big" : ""}"><img src="${esc(src)}" alt="${esc(name)}"></span>`;
+    if (src) return `<span class="ts-avatar photo ${esc(role || "sales")}${big ? " big" : ""}"><img src="${esc(src)}" alt="${esc(name)}" loading="lazy" decoding="async"></span>`;
     return `<span class="ts-avatar ${esc(role || "sales")}${big ? " big" : ""}" aria-hidden="true">${esc(tsInitials(name))}</span>`;
   };
   /* Everyone who can be followed: the sales associates out of the den, and the partner
@@ -389,7 +389,7 @@
       <div class="ts-story-compose-who"><b>Your story</b><span>${esc(me.name)} \u00b7 vanishes in 24 hours</span></div>
       <button type="button" class="ts-story-x" data-ts-story-cancel aria-label="Cancel">${icon("x")}</button>
     </div>
-    ${tsStoryDraft.src ? `<div class="ts-story-preview"><img src="${esc(tsStoryDraft.src)}" alt="Your story picture"></div>` : ""}
+    ${tsStoryDraft.src ? `<div class="ts-story-preview"><img src="${esc(tsStoryDraft.src)}" alt="Your story picture" loading="lazy" decoding="async"></div>` : ""}
     <div class="ts-story-pick">
       <button type="button" class="btn sm ghost" data-ts-camera="story">${icon("camera")}Open camera</button>
       <label class="btn sm ghost photo-pick">${icon("camera")}${tsStoryDraft.src ? "Swap the picture" : "Pick a picture"}<input type="file" accept="image/*" hidden data-ts-story-photo></label>
@@ -461,7 +461,7 @@
       </div>
       <button type="button" class="ts-story-hit prev" data-ts-story-prev aria-label="Previous snap"></button>
       <button type="button" class="ts-story-hit next" data-ts-story-next aria-label="Next snap"></button>
-      <img class="ts-story-img" src="${esc(tsStorySrc(item))}" alt="${esc(item.caption || "Story picture")}">
+      <img class="ts-story-img" src="${esc(tsStorySrc(item))}" alt="${esc(item.caption || "Story picture")}" loading="lazy" decoding="async">
       ${item.caption ? `<div class="ts-story-cap">${esc(item.caption)}</div>` : ""}
       ${tsStoryIsMine(item) ? `${tsStoryWhoHtml(view)}${tsStoryReactsHtml(view)}${tsStoryRepliesHtml(view)}` : ""}
       <div class="ts-story-foot">
@@ -570,7 +570,7 @@
         <div class="ts-story-top-main"><b>${tsPersonHtml(tsName(snap.from), snap.from?.role)}</b><span>${esc(tsAgo(snap.at))} \u00b7 opens once</span></div>
         <button type="button" class="ts-story-x" data-ts-snap-close aria-label="Close">${icon("x")}</button>
       </div>
-      <img class="ts-story-img" src="${esc(tsSnapSrc(snap))}" alt="${esc(snap.caption || "Snip")}">
+      <img class="ts-story-img" src="${esc(tsSnapSrc(snap))}" alt="${esc(snap.caption || "Snip")}" loading="lazy" decoding="async">
       ${snap.caption ? `<div class="ts-story-cap">${esc(snap.caption)}</div>` : ""}
       ${tsReactsHtml("snip", snap.id, tsName(snap.from))}
       <form class="ts-snap-reply" data-ts-snap-reply="${esc(snap.id)}">
@@ -975,7 +975,7 @@
   /* ---- composer ---- */
   var tsPhotoThumbs = (draft) => draft.photos.length
     ? `<div class="ts-thumbs">${draft.photos.map((ph, i) => `<figure class="ts-thumb">
-        <img src="${esc(ph.data)}" alt="Photo ${i + 1} to post">
+        <img src="${esc(ph.data)}" alt="Photo ${i + 1} to post" loading="lazy" decoding="async">
         <button type="button" class="ts-thumb-x" data-ts-drop-photo="${i}" aria-label="Remove photo">${icon("x")}</button>
         <input class="ts-thumb-cap" data-ts-photo-caption="${i}" value="${esc(ph.caption || "")}" placeholder="Caption for the crew">
       </figure>`).join("")}</div>`
@@ -1075,7 +1075,7 @@
     return `<div class="ts-lightbox" data-ts-lightbox-close>
       <div class="ts-lightbox-inner" role="dialog" aria-modal="true" aria-label="Job picture">
         <button type="button" class="ts-lightbox-x" data-ts-lightbox-close aria-label="Close">${icon("x")}</button>
-        <img src="${esc(tsPhotoSrc(photo))}" alt="${esc(photo.caption || "Job photo")}">
+        <img src="${esc(tsPhotoSrc(photo))}" alt="${esc(photo.caption || "Job photo")}" loading="lazy" decoding="async">
         <div class="ts-lightbox-body">
           ${(post.photos || []).length > 1 ? `<div class="ts-lightbox-count">Photo ${tsLightbox.index + 1} of ${post.photos.length} \xB7 swipe the picture for the next one</div>` : ""}
           <div class="ts-lightbox-cap">${esc(photo.caption || "On the job")}${photo.selfie ? ` <span class="ts-selfie-tag inline">On-the-job selfie</span>` : ""}</div>
@@ -1107,7 +1107,7 @@
         <div><b>${tsFollowerCount(me.name)}</b><span>followers</span></div>
       </div>
       ${shots.length
-        ? `<div class="ts-grid">${shots.slice(0, 9).map((sh) => `<button type="button" class="ts-grid-tile" data-ts-lightbox="${sh.i}" data-ts-post-id="${esc(sh.p.id)}" aria-label="Open the picture from ${esc(tsAgo(sh.p.at))}"><img src="${esc(sh.src)}" alt=""></button>`).join("")}</div>`
+        ? `<div class="ts-grid">${shots.slice(0, 9).map((sh) => `<button type="button" class="ts-grid-tile" data-ts-lightbox="${sh.i}" data-ts-post-id="${esc(sh.p.id)}" aria-label="Open the picture from ${esc(tsAgo(sh.p.at))}"><img src="${esc(sh.src)}" alt="" loading="lazy" decoding="async"></button>`).join("")}</div>`
         : `<div class="ts-quiet">No pictures up yet. The shot off the ladder is the one that gets you the next call.<br><button type="button" class="btn xs mt10" data-ts-compose-focus>${icon("camera")}Post your first picture</button></div>`}
       ${shots.length > 9 ? `<button type="button" class="btn xs ghost mt10" data-ts-filter="mine">${icon("camera")}See all your pictures</button>` : ""}
     </section>`;
@@ -1610,6 +1610,7 @@
           <div class="tiny dim mt8">Set by the office for ${esc(crew || "your crew")}. It counts the units you log on the jobs, nothing else.</div>
         </div>`;
       })() : ""}
+      ${partner ? crewStatsGraphsHtml(partner.id, board.map((r) => r.crew), { highlightCrew: crew }) : ""}
       ${partner && (board.length > 1 || boardFiltered) ? `<div class="card mb18" id="crew-board" data-trade="${esc(boardTrade)}" data-period="${esc(boardPeriod)}">
         <div class="card-head"><h3>${icon("chart")}The partner's crews</h3><div class="right flex gap8 wrap">${badge(boardFiltered ? `${boardRows.length} of ${board.length} crews` : `${board.length} crews`, "muted")}${boardFiltered ? badge(`${boardTrade ? tradeName2(boardTrade) : "All trades"} \xB7 ${boardPeriodMeta.label}`, "tiger") : ""}</div></div>
         <div class="tabs mb10" id="crew-board-trades" data-trade="${esc(boardTrade)}" role="tablist" aria-label="Trade">

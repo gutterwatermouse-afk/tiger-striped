@@ -84,7 +84,7 @@
       <div class="card mt18">
         <div class="card-head"><h3>${icon("shield")}What the agreement points to</h3></div>
         <div class="small muted">The Security page lists the safeguards in this build and states plainly what is not held yet. The Data location page (a draft) says where the data sits on the hosting platform and marks the storage country and governing law to decide. The office has tools for exports, retention, erasure with a receipt, restore drills and per-record undo, so most requests from a person can be answered inside the app.</div>
-        <div class="btn-row mt12"><a class="btn ghost" href="#/security">${icon("shield")}Security page</a><a class="btn ghost" href="#/location">${icon("cloud")}Data location note</a><a class="btn ghost" href="#/status">${icon("cloud")}Status</a><a class="btn ghost" href="/api/dpa.txt" download>${icon("download")}Download the draft (text)</a></div>
+        <div class="btn-row mt12"><a class="btn ghost" href="#/trust">${icon("shield")}Trust page</a><a class="btn ghost" href="#/questionnaire">${icon("file")}Security questionnaire</a><a class="btn ghost" href="#/security">${icon("shield")}Security page</a><a class="btn ghost" href="#/vendors">${icon("file")}Vendor list</a><a class="btn ghost" href="#/location">${icon("cloud")}Data location note</a><a class="btn ghost" href="#/status">${icon("cloud")}Status</a><a class="btn ghost" href="/api/dpa.txt" download>${icon("download")}Download the draft (text)</a></div>
       </div>
 
       <div class="card mt18">

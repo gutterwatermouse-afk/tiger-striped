@@ -165,7 +165,7 @@ try {
 
   await page.goto(`${LOCAL}#/audit`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#audit-seal', { timeout: 20_000 });
-  await page.waitForFunction(() => /Frozen/.test(document.querySelector('#audit-seal')?.innerText || ''), null, { timeout: 20_000 });
+  await page.waitForFunction(() => /Sealed/i.test(document.querySelector('#audit-seal')?.innerText || ''), null, { timeout: 20_000 });
   const sealText = await page.evaluate(() => document.querySelector('#audit-seal').innerText.replace(/\s+/g, ' '));
   assert.ok(/Sealed/.test(sealText), `the screen does not show the seal: ${sealText}`);
   assert.ok(!(await page.evaluate(() => Boolean(document.querySelector('[data-action="freeze-audit"]')))), 'the screen still offers Freeze on a frozen trail');

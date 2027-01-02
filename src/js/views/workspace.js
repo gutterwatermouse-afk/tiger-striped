@@ -63,7 +63,7 @@
       html: `
       <div class="page-head">
         <div><div class="flex gap8 mb6">${badge(`${progress2.done} of ${progress2.total}`, progress2.complete ? "ok" : "warn")}</div><h1>Set up Tiger Striped</h1><div class="lede">Work down this list once. Each step opens the screen where the setting actually lives \u2014 nothing is duplicated here.</div></div>
-        <div class="actions"><a class="btn ghost" href="#/today">${icon("home")}Back to Today</a></div>
+        <div class="actions"><a class="btn ghost" href="#/onboarding">${icon("check")}First-week checklist</a><a class="btn ghost" href="#/today">${icon("home")}Back to Today</a></div>
       </div>
       <div class="card setup-card">
         <div class="progress"><span style="width:${Math.round(progress2.done / progress2.total * 100)}%"></span></div>
@@ -135,7 +135,7 @@
             <b>${esc(feedbackKindLabel(f.kind))}${feedbackStatusBadge(status2)}</b>
             <div class="tiny dim">${esc(feedbackWho(f))} \xB7 ${esc(String(f.page || "#/welcome").replace(/^#/, ""))} \xB7 ${f.at ? timeAgo(f.at) : ""}</div>
             <div class="fb-word">${esc(f.text || "")}</div>
-            ${f.photo ? `<details class="fb-shot"><summary><img src="${esc(f.photo)}" alt=""><span>Picture attached \xB7 open</span></summary><img src="${esc(f.photo)}" alt="Picture attached to this note" loading="lazy"></details>` : ""}
+            ${f.photo ? `<details class="fb-shot"><summary><img src="${esc(f.photo)}" alt="" loading="lazy" decoding="async"><span>Picture attached \xB7 open</span></summary><img src="${esc(f.photo)}" alt="Picture attached to this note" loading="lazy" decoding="async"></details>` : ""}
             ${f.reply ? `<div class="fb-reply"><b>Office reply${f.reply.by ? ` \xB7 ${esc(f.reply.by)}` : ""}</b>${esc(f.reply.text || "")}<div class="tiny dim mt4">${f.reply.at ? fmtDateTime(f.reply.at) : ""}</div></div>` : ""}
           </div>
           <div class="fb-actions">

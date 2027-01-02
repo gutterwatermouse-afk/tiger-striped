@@ -1,6 +1,8 @@
-// The texting service the site now uses needs no API key and no signup: Textbelt's
-// free shared key. This check reads its status (which never sends a text) and then
-// confirms the password-code route accepts a text request through that service.
+// Text messages need a site key: Twilio or a paid Textbelt key. The free shared
+// Textbelt key is no longer used. This check reads status with a test key (which
+// never sends a text) and confirms the password-code route accepts a text request
+// through a paid site key; the live section checks that production is off until a
+// key is set.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -42,7 +44,7 @@ try {
   assert.equal(health.keyValue, undefined, 'The status route exposed the texting key.');
   assert.equal(health.sent, false, 'The status route sent a text.');
   assert.equal(typeof health.quotaRemaining, 'number', `No remaining-text count came back: ${JSON.stringify(health)}`);
-  console.log(`texting service is Textbelt's free shared key · ${health.quotaRemaining} text${health.quotaRemaining === 1 ? '' : 's'} left`);
+  console.log(`texting service is Textbelt with a site key · ${health.quotaRemaining} text${health.quotaRemaining === 1 ? '' : 's'} left`);
 
   /* The code route uses it: the test key confirms a send with no real text. */
   const login = await post('/api/login', { email: OWNER, password: OWNER_PASSWORD });
@@ -55,17 +57,17 @@ try {
 
   console.log('Texting service check passed.');
 
-  /* The deployed site: the same read-only status, on the free shared key. */
+  /* The deployed site: text messages stay off until a site key is set. */
   const live = String(process.env.PREVIEW_URL || '').trim();
   if (live) {
     const res = await fetch(`${live.replace(/\/?$/, '/')}api/sms/status`);
     const body = await res.json().catch(() => ({}));
-    assert.equal(res.status, 200, `The live texting service is not connected: ${JSON.stringify(body)}`);
-    assert.equal(body.provider, 'textbelt', `The live texting service is ${body.provider}, not Textbelt.`);
-    assert.equal(body.key, 'free shared key', `The live site is not on the free shared key: ${body.key}`);
+    assert.equal(res.status, 200, `The live texting status failed: ${JSON.stringify(body)}`);
+    assert.equal(body.configured, false, `The live texting service is still configured: ${JSON.stringify(body)}`);
+    assert.equal(body.provider, 'none', `The live texting provider is ${body.provider}, not none.`);
+    assert.equal(body.key, 'not set', `The live site key label is ${body.key}.`);
     assert.equal(body.sent, false, 'The live status route sent a text.');
-    assert.equal(typeof body.quotaRemaining, 'number', `No live remaining-text count came back: ${JSON.stringify(body)}`);
-    console.log(`live texting service is Textbelt's free shared key · ${body.quotaRemaining} texts left`);
+    console.log('live texting service is off until a Twilio account or paid Textbelt key is set');
     console.log('Live texting service check passed.');
   }
 } finally {

@@ -213,6 +213,13 @@ try {
 
   const money3 = (value) => `\\$${money2(value)}(?:\\.00)?`;
   const need = (pattern, what) => assert.match(sheetText, pattern, `the forecast does not show ${what}: ${JSON.stringify(sheetText.slice(0, 1200))}`);
+  const lowRe = new RegExp(`Lowest balance\\s*${money3(LOW)}`, 'i');
+  for (let waited = 0; waited < 30_000; waited += 1_000) {
+    sheetText = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
+    if (lowRe.test(sheetText) && sheetText.includes('The office works out this forecast from every invoice, bill, loan and GST period it holds')) break;
+    await tab.click().catch(() => null);
+    await sleep(1_000);
+  }
   need(new RegExp(`Cash today\\s*${money3(OPENING)}`, 'i'), `$${money2(OPENING)} of cash today`);
   need(new RegExp(`Lowest balance\\s*${money3(LOW)}`, 'i'), `$${money2(LOW)} as the lowest balance`);
   need(new RegExp(`Customers\\s*${money3(RECEIPTS + HELD)} in`, 'i'), `$${money2(RECEIPTS + HELD)} in from customers`);

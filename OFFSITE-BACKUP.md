@@ -35,6 +35,25 @@ the office record, a public page or GitHub.
 Do not use the live host's own storage bucket or keys for this. The point is a
 second place.
 
+### Backblaze B2 example
+
+1. Sign in to Backblaze and create a private bucket in the region you choose.
+2. Create an Application Key limited to that bucket with Read, Write, List and
+   Delete access. Copy the key ID and application key once into the host's
+   Secrets panel; never put them in the office record or chat.
+3. On the host add:
+   - `OFFSITE_BACKUP_ENDPOINT=https://s3.<region>.backblazeb2.com`
+   - `OFFSITE_BACKUP_REGION=<the bucket region, for example us-west-004>`
+   - `OFFSITE_BACKUP_BUCKET=<your private bucket name>`
+   - `OFFSITE_BACKUP_KEY_ID=<your key ID>`
+   - `OFFSITE_BACKUP_APP_KEY=<your application key>`
+   - `OFFSITE_BACKUP_PASSPHRASE=<at least 12 characters; keep a copy off the host>`
+4. Open Import & bulk edit → Off-site copies and press **Copy off-site now**.
+   The card should show the store host, bucket, last copy time and unlocked
+   read-back. The daily timer then sends one encrypted copy a day and keeps 30.
+5. The live site has no off-site store connected until an owner adds these
+   secrets and confirms the first copy.
+
 ## What runs
 
 - A timer on the local server and the Cloudflare Worker checks for a due copy at

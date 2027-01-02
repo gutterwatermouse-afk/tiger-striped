@@ -50,10 +50,15 @@ function marketLedgerPage(param) {
   const row = (l) => {
     const paidFee = marketFeePaid(l);
     const covered = round2(Number(l.xpCovered) || 0);
-    return `<div class="ml-row" data-xp-covered="${covered}">
-      <div class="ml-main"><b>${esc(l.title || "Item")}</b><div class="tiny dim">${esc(fmtDate(l.soldAt))} \xB7 ${esc(l.category || "Other")} \xB7 ${esc(l.sellerName || "Crew")} \u2192 ${esc(l.buyerName || "buyer")}${covered > 0 ? ` \xB7 buyer paid ${money(l.buyerPays ?? l.salePrice ?? l.price)}` : ""}</div></div>
+    const dInfo = marketDeliveryInfo(l);
+    const dStatus = marketDeliveryStatus(l);
+    return `<div class="ml-row" data-xp-covered="${covered}" data-listing-id="${esc(l.id)}" data-delivery-method="${esc(dInfo?.method || "")}" data-signed="${dStatus.signed}" data-delivery-status="${esc(dStatus.label)}">
+      <div class="ml-main"><b>${esc(l.title || "Item")}</b><div class="tiny dim">${esc(fmtDate(l.soldAt))} \xB7 ${esc(l.category || "Other")} \xB7 ${esc(l.sellerName || "Crew")} \u2192 ${esc(l.buyerName || "buyer")}${covered > 0 ? ` \xB7 buyer paid ${money(l.buyerPays ?? l.salePrice ?? l.price)}` : ""}</div>
+      <div class="tiny mt6">${icon("truck")} Delivery: ${esc(dInfo?.methodLabel || "Not chosen")} \xB7 <b>${esc(dInfo?.priceLabel || "Choose delivery option")}</b> \xB7 Buyer ${dInfo?.buyerSigned ? `signed ${esc(fmtDate(dInfo.buyerSigned.at))}` : "not signed"} \xB7 Seller ${dInfo?.sellerSigned ? `signed ${esc(fmtDate(dInfo.sellerSigned.at))}` : "not signed"}</div>
+      <div class="btn-row mt6"><button type="button" class="btn xs ghost" data-action="market-ship-open" data-id="${esc(l.id)}">${icon("truck")}Delivery options &amp; addresses</button><button type="button" class="btn xs ghost" data-action="market-contract-open" data-id="${esc(l.id)}">${icon("file")}Contract &amp; signatures</button></div></div>
       <div class="ml-fig">
         <div class="ml-price">${money(marketSalePrice(l))}<span class="tiny dim">${covered > 0 ? `XP covered ${money(covered)} \xB7 fee ${money(marketSaleFee(l))}` : `fee ${money(marketSaleFee(l))}`}</span></div>
+        ${badge(dStatus.label, dStatus.tone)}
         ${covered > 0
           ? `<div class="ml-fee-done">${icon("check")}Tiger Striped covered ${money(covered)}</div>`
           : paidFee
@@ -88,7 +93,7 @@ function marketLedgerPage(param) {
         <div class="ml-rows">${rows.map(row).join("")}</div>
       </div>` : `<div class="card">${emptyState(key ? `Nothing sold in ${marketMonthLabel(key)}` : "No sales recorded yet", "When someone buys an item on the board, the sale and the 5% fee land here.")}</div>`}
     </div>
-    <div class="note mt14">${icon("shield")} Tiger Striped does not take the money at the till: the buyer pays the seller directly, and the office marks the 5% collected once the seller has settled it. Undo a tick if it was made by mistake.</div>`
+    <div class="note mt14">${icon("shield")} Tiger Striped does not take the money at the till: the buyer pays the seller directly, and the office marks the 5% collected once the seller has settled it. Undo a tick if it was made by mistake. The office also keeps every sold item's delivery choice and signed buy and sell and delivery option contract here; Canada Post shipping stays TBD via Canada Post until the quote.</div>`
   };
 }
 

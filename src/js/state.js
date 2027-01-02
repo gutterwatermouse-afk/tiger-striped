@@ -2,6 +2,10 @@
   var KEY = "tsf-viking-demo-v1";
   var SUB_PER_SEAT = 400;
   var SALES_SEAT = 400;
+  var PARTNER_TWO_SEAT_FEE = 800;
+  var PARTNER_PACKAGE_FEE = 2500;
+  var SALES_TWO_SEAT_FEE = 800;
+  var SALES_PACKAGE_FEE = 2500;
   var MAIN_PARTNER_FEE = 2500;
   var OUTSIDE_PARTNER_FEE = MAIN_PARTNER_FEE;
   var GST_RATE = 0.05;
@@ -29,9 +33,38 @@
   };
   var ADMIN_EPOCH = "2026-11-16-owner-1";
   var SALES_TEAM = [];
-  var seatCountForContractor = () => 1;
+  /* One seat rule for every screen, invoice and agreement: a partner crew of up
+     to 4 workers is 1 seat at $400; up to 8 workers is 2 seats at $800; a crew
+     over 8 sits on the 3+ seat package at $2,500, built for 12+ workers. */
+  var partnerSeatPlanFor = (c) => {
+    const workers = Math.max(0, Math.round(Number(c && c.crew) || 0));
+    if (workers <= 4) return { workers, seats: 1, fee: SUB_PER_SEAT, tier: "1 seat", range: "up to 4 workers" };
+    if (workers <= 8) return { workers, seats: 2, fee: PARTNER_TWO_SEAT_FEE, tier: "2 seats", range: "up to 8 workers" };
+    return { workers, seats: 3, fee: PARTNER_PACKAGE_FEE, tier: "3+ seats", range: "12+ workers" };
+  };
+  var seatCountForContractor = (c) => partnerSeatPlanFor(c).seats;
+  var partnerSubscriptionFee = (c) => partnerSeatPlanFor(c).fee;
+  var partnerSeatPlanText = (c) => {
+    const p = partnerSeatPlanFor(c);
+    return `${p.tier} \xB7 ${p.range} \xB7 $${numFmt(p.fee)}/mo`;
+  };
+  /* Sales follow the same ladder by head count: 1 salesman = 1 seat at $400;
+     2 salesmen = 2 seats at $800; 3+ salesmen = 3 seats at $2,500. */
+  var salesTeamPlanFor = (count) => {
+    const n = Math.max(0, Math.round(Number(count) || 0));
+    if (n <= 0) return { count: 0, seats: 0, fee: 0, tier: "No seats", range: "no salesmen" };
+    if (n === 1) return { count: 1, seats: 1, fee: SALES_SEAT, tier: "1 seat", range: "1 salesman" };
+    if (n === 2) return { count: 2, seats: 2, fee: SALES_TWO_SEAT_FEE, tier: "2 seats", range: "2 salesmen" };
+    return { count: n, seats: 3, fee: SALES_PACKAGE_FEE, tier: "3+ seats", range: "3+ salesmen" };
+  };
+  var seatCountForSales = (count) => salesTeamPlanFor(count).seats;
+  var salesSubscriptionFee = (count) => salesTeamPlanFor(count).fee;
+  var salesSeatPlanText = (count) => {
+    const p = salesTeamPlanFor(count);
+    return `${p.tier} \xB7 ${p.range} \xB7 $${numFmt(p.fee)}/mo`;
+  };
   var mainPartnerActive = (c) => Boolean(c?.mainPartner?.active);
-  var partnerMonthlyFee = (c) => mainPartnerActive(c) ? MAIN_PARTNER_FEE : SUB_PER_SEAT;
+  var partnerMonthlyFee = (c) => mainPartnerActive(c) ? MAIN_PARTNER_FEE : partnerSubscriptionFee(c);
   var monthKey = (d = /* @__PURE__ */ new Date()) => isoDate(d).slice(0, 7);
   var seatMonthLabel = (d = /* @__PURE__ */ new Date()) => d.toLocaleString("en-CA", { month: "long", timeZone: "America/Edmonton" });
   var seatIsPaid = (c) => Boolean(c) && String(c.seatPaidMonth || "") === monthKey();
@@ -356,6 +389,17 @@
   };
   var cityPriceRow = (city) => cityRateInfo(city).row;
   var cityBaseRate = (city) => cityPriceRow(city).rate;
+  /* Starting rate per square after a satellite measure. Medicine Hat starts at
+     $500 and Calgary at $600 for architectural shingles; every other place uses
+     its rate card. Other roof finishes still scale by their finish factor. */
+  var ROOF_SATELLITE_START_RATES = { "calgary": 600, "medicine hat": 500 };
+  var roofSatelliteStartRate = (city, finishId = "charcoal") => {
+    const info = cityRateInfo(city);
+    const key = normalizeRoofCity(info.city);
+    const base = Object.prototype.hasOwnProperty.call(ROOF_SATELLITE_START_RATES, key) ? ROOF_SATELLITE_START_RATES[key] : cityBaseRate(city);
+    const factor = typeof roofFinishRateFactor === "function" ? Number(roofFinishRateFactor(finishId)) || 1 : 1;
+    return round2(base * factor);
+  };
   var cityPitchPrice = (city, pitch) => round2(TYPICAL_ROOF_SQUARES * cityBaseRate(city) * pitchMultiplier(pitch));
   var shareSeed = (value) => {
     let h = 2166136261;
@@ -810,7 +854,8 @@
     const revenue = days.map((d, i) => ({ date: d, value: 34e3 + Math.floor(rnd2() * 16e4) }));
     return { bundles, sales, revenue };
   };
-  var seedSubscriptionHistory = (mrr) => {
+  var seedSubscriptionHistory = (mrr, baseSeats = 0) => {
+    const seats = Math.max(1, Number(baseSeats) || 0);
     const months = [];
     const now = /* @__PURE__ */ new Date();
     for (let i = 8; i >= 0; i--) {
@@ -820,7 +865,7 @@
         month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
         label: d.toLocaleString("en-CA", { month: "short" }),
         value: Math.round(mrr * factor),
-        seats: Math.round(mrr * factor / SUB_PER_SEAT)
+        seats: Math.max(1, Math.round(seats * factor))
       });
     }
     return months;
@@ -830,9 +875,9 @@
     const contractors = seedContractors();
     const salesStaff = seedSales();
     const workOrders2 = seedWorkOrders();
-    const workerSeats = contractors.length;
-    const salesSeats = salesStaff.length;
-    const mrr = workerSeats * SUB_PER_SEAT + salesSeats * SALES_SEAT;
+    const workerSeats = contractors.reduce((n4, c) => n4 + seatCountForContractor(c), 0);
+    const salesSeats = seatCountForSales(salesStaff.length);
+    const mrr = round2(contractors.reduce((n4, c) => n4 + partnerMonthlyFee(c), 0) + salesSubscriptionFee(salesStaff.length));
     const accounts2 = [
       {
         id: "acc-chequing",
@@ -1260,13 +1305,13 @@
           activeContractors: contractors.filter((c) => c.subscription === "active").length,
           activeSales: salesStaff.filter((s2) => s2.subscription === "active").length,
           activeOutsidePartners: 0,
-          history: seedSubscriptionHistory(mrr),
+          history: seedSubscriptionHistory(mrr, workerSeats + salesSeats),
           invoices: contractors.slice(0, 12).map((c, i) => ({
             id: `INV-2026-${900 + i}`,
             contractorId: c.id,
             period: "Nov 2026",
-            seats: 1,
-            amount: SUB_PER_SEAT,
+            seats: seatCountForContractor(c),
+            amount: partnerMonthlyFee(c),
             status: c.subscription === "past due" ? "past due" : "paid",
             issued: addDays(todayISO(), -11)
           })),
@@ -1280,6 +1325,7 @@
         dailyProgress: [],
         safetySignoffs: [],
         crewLog: [],
+        crewStatsNotes: [],
         documents: [],
         quoteRequests: [],
         receipts: [],
@@ -1552,7 +1598,7 @@
         if (saved.version < 14) topUpAuctions(saved);
         normalizeRoofingLists(saved);
         normalizePayroll(saved);
-        normalizeTakeoffs(saved);
+        if (!saved.cleanSlate) normalizeTakeoffs(saved);
         saved.version = 15;
         refreshAuctionWindows(saved);
         try {
@@ -1584,6 +1630,10 @@
       console.warn("IndexedDB unavailable, using localStorage", err);
     }
     const s2 = load();
+    /* No older copy exists, so the empty lists are complete and a new record
+       (a customer sign-up, for one) must be written to the parts store. */
+    partsLoaded = true;
+    partsPending = false;
     hydrated = true;
     await migrateLegacyPasswords(s2);
     await seedTrialAccounts(s2);
@@ -2364,17 +2414,26 @@
     if (!r) return null;
     r.contractors = r.contractors || [];
     r.salesStaff = r.salesStaff || [];
-    r.workerSeats = r.contractors.length;
-    r.salesSeats = r.salesStaff.length;
+    r.workerSeats = r.contractors.reduce((n4, c) => n4 + seatCountForContractor(c), 0);
+    const salesPlanAll = salesTeamPlanFor(r.salesStaff.length);
+    r.salesSeats = salesPlanAll.seats;
+    r.salesTeamPlan = salesPlanAll;
     r.subscriptions = r.subscriptions || {};
     r.subscriptions.perSeat = SUB_PER_SEAT;
     r.subscriptions.perSalesSeat = SALES_SEAT;
     r.subscriptions.perMainPartner = MAIN_PARTNER_FEE;
     r.subscriptions.perOutsidePartner = OUTSIDE_PARTNER_FEE;
+    r.subscriptions.perPartnerTwoSeats = PARTNER_TWO_SEAT_FEE;
+    r.subscriptions.perPartnerPackage = PARTNER_PACKAGE_FEE;
+    r.subscriptions.perSalesTwoSeats = SALES_TWO_SEAT_FEE;
+    r.subscriptions.perSalesPackage = SALES_PACKAGE_FEE;
     r.outsideSeats = (r.outsidePartners || []).filter((p) => p && p.active).length;
     const billed = r.contractors.filter((c) => c.subscription !== "trial" && (!c.trial || seatIsPaid(c)));
-    const billedSales = r.salesStaff.filter((x) => x.subscription !== "trial" && !x.trial).length;
-    r.subscriptions.mrr = round2(billed.reduce((n4, c) => n4 + partnerMonthlyFee(c), 0) + billedSales * SALES_SEAT + r.outsideSeats * OUTSIDE_PARTNER_FEE);
+    const salesBilled = r.salesStaff.filter((x) => x && x.subscription !== "trial" && !x.trial);
+    const salesBilledPlan = salesTeamPlanFor(salesBilled.length);
+    const salesMonthPaid = r.salesStaff.length > 0 && r.salesStaff.every((x) => x && String(x.seatPaidMonth || "") === monthKey());
+    const salesCharge = r.salesStaff.length && (salesBilled.length || salesMonthPaid) ? salesPlanAll.fee : 0;
+    r.subscriptions.mrr = round2(billed.reduce((n4, c) => n4 + partnerMonthlyFee(c), 0) + salesCharge + r.outsideSeats * OUTSIDE_PARTNER_FEE);
     r.subscriptions.arr = round2(r.subscriptions.mrr * 12);
     r.subscriptions.activeContractors = r.contractors.filter((c) => c.subscription === "active").length;
     r.subscriptions.activeSales = r.salesStaff.filter((x) => x.subscription === "active").length;
@@ -2391,8 +2450,7 @@
         return;
       }
       const c = r.contractors.find((x) => x.id === i.contractorId);
-      const seats = c ? 1 : i.seats;
-      i.seats = seats;
+      i.seats = c ? seatCountForContractor(c) : i.seats;
       i.amount = c ? partnerMonthlyFee(c) : Number(i.amount) || 0;
       if (c) i.role = mainPartnerActive(c) ? "Main partner" : "Listed partner";
       const free = /free|trial/i.test(String(i.status || ""));
@@ -2987,6 +3045,7 @@
     dailyProgress: s2.roofing.dailyProgress || [],
     safetySignoffs: s2.roofing.safetySignoffs || [],
     crewLog: s2.roofing.crewLog || [],
+    crewStatsNotes: s2.roofing.crewStatsNotes || [],
     receipts: s2.roofing.receipts || [],
     reviews: s2.roofing.reviews || [],
     companyReviews: s2.roofing.companyReviews || [],
@@ -3008,7 +3067,7 @@
     s2.roofing.quoteRequests = sampleQuotes();
     s2.roofing.subscriptions = {
       ...d.subscriptions,
-      history: seedSubscriptionHistory(d.subscriptions.mrr),
+      history: seedSubscriptionHistory(d.subscriptions.mrr, (Number(d.workerSeats) || 0) + (Number(d.salesSeats) || 0)),
       invoices: (d.subscriptions.invoices || []).map(sample)
     };
     s2.roofing.workerSeats = d.workerSeats;
@@ -3016,6 +3075,7 @@
     s2.roofing.dailyProgress = [];
     s2.roofing.safetySignoffs = [];
     s2.roofing.crewLog = [];
+    s2.roofing.crewStatsNotes = [];
     s2.roofing.receipts = [];
     s2.roofing.reviews = [];
     s2.roofing.companyReviews = [];
@@ -3052,6 +3112,7 @@
       s2.roofing.dailyProgress = backup.dailyProgress || [];
       s2.roofing.safetySignoffs = backup.safetySignoffs || [];
       s2.roofing.crewLog = backup.crewLog || [];
+      s2.roofing.crewStatsNotes = backup.crewStatsNotes || [];
       s2.roofing.receipts = backup.receipts || [];
       s2.roofing.reviews = backup.reviews || [];
       s2.roofing.companyReviews = backup.companyReviews || [];
@@ -3106,6 +3167,9 @@
     s2.payees = [];
     s2.scheduled = [];
     s2.cases = [];
+    s2.supportRequests = [];
+    s2.supportSeq = 0;
+    delete s2.supportTiers;
     s2.purchaseOrders = [];
     s2.saleHistory = [];
     s2.saleRoom = null;
@@ -3136,6 +3200,7 @@
       s2.roofing.receipts = [];
       s2.roofing.settledHistory = [];
       s2.roofing.crewLog = [];
+      s2.roofing.crewStatsNotes = [];
       s2.roofing.safetySignoffs = [];
       s2.roofing.documents = [];
       s2.roofing.disputes = [];
@@ -3181,23 +3246,29 @@
   }
   function normalizeOwner(s2) {
     if (!s2 || typeof s2 !== "object") return s2;
+    /* The office can name a different owner (a self-hosted or test office).
+       That owner is known from the signed-in session, not from the email
+       constant shipped with the production office. */
+    const sessionOwner = Boolean(s2.remote && s2.remote.owner === true);
     if (s2.adminEpoch !== ADMIN_EPOCH) {
-      s2.ownerEmail = OWNER_EMAIL;
-      s2.ownerName = OWNER_NAME;
-      (Array.isArray(s2.staffAccounts) ? s2.staffAccounts : []).forEach((a) => {
-        if (!a || typeof a !== "object" || a.role !== "admin") return;
-        if (String(a.email || "").toLowerCase() === OWNER_EMAIL) return;
-        a.role = a.priorRole || "sales";
-        a.priorRole = null;
-        a.appointed = false;
-        a.appointedAt = null;
-      });
+      if (!sessionOwner) {
+        s2.ownerEmail = OWNER_EMAIL;
+        s2.ownerName = OWNER_NAME;
+        (Array.isArray(s2.staffAccounts) ? s2.staffAccounts : []).forEach((a) => {
+          if (!a || typeof a !== "object" || a.role !== "admin") return;
+          if (String(a.email || "").toLowerCase() === OWNER_EMAIL) return;
+          a.role = a.priorRole || "sales";
+          a.priorRole = null;
+          a.appointed = false;
+          a.appointedAt = null;
+        });
+      }
       s2.adminEpoch = ADMIN_EPOCH;
     }
     if (!s2.ownerEmail) s2.ownerEmail = OWNER_EMAIL;
     if (!s2.ownerName) s2.ownerName = OWNER_NAME;
     const email = String(s2.auth?.email || s2.profile?.email || s2.remote?.email || "").toLowerCase();
-    if (email && s2.role === "admin" && email !== String(s2.ownerEmail).toLowerCase()) {
+    if (!sessionOwner && email && s2.role === "admin" && email !== String(s2.ownerEmail).toLowerCase()) {
       const appointed = (Array.isArray(s2.staffAccounts) ? s2.staffAccounts : []).some((a) => a && a.role === "admin" && String(a.email || "").toLowerCase() === email);
       if (!appointed) s2.role = "sales";
     }
@@ -3391,7 +3462,7 @@
   var normalizeRoofingLists = (s2) => {
     const r = s2 && s2.roofing;
     if (!r || typeof r !== "object") return;
-    ["contractors", "salesStaff", "workOrders", "estimates", "quotes", "quoteRequests", "receipts", "savedWorkOrders", "dailyProgress", "safetySignoffs", "crewLog", "documents", "disputes", "reviews", "companyReviews", "crewReviews", "outsidePartnerReviews", "outsidePartners", "watchlist", "passed", "emails", "payouts"].forEach((k) => {
+    ["contractors", "salesStaff", "workOrders", "estimates", "quotes", "quoteRequests", "receipts", "savedWorkOrders", "dailyProgress", "safetySignoffs", "crewLog", "crewStatsNotes", "documents", "disputes", "reviews", "companyReviews", "crewReviews", "outsidePartnerReviews", "outsidePartners", "watchlist", "passed", "emails", "payouts"].forEach((k) => {
       if (!Array.isArray(r[k])) r[k] = [];
     });
     /* Imported or older saved jobs can lack the auction record. Screens read
@@ -3744,6 +3815,12 @@
           if (invoiceLock.length && typeof applyInvoiceLock === "function") {
             applyInvoiceLock(invoiceLock);
           }
+          /* The office held back an invoice over the owner's approval limit.
+             This phone drops its copy and its invoice sheets and says why. */
+          const approvalHeld = Array.isArray(res.heldInvoices) ? res.heldInvoices : [];
+          if (approvalHeld.length && typeof applyApprovalHeld === "function") {
+            applyApprovalHeld(approvalHeld);
+          }
           /* The office refused a pay run another phone saved first. This phone
              drops its own copy and takes the run the office kept. */
           const runLock = Array.isArray(res.lockedRuns) ? res.lockedRuns : [];
@@ -3982,6 +4059,8 @@
       auth: state.auth,
       profile: state.profile,
       remote: state.remote,
+      ownerEmail: state.ownerEmail,
+      ownerName: state.ownerName,
       customerSession: state.customerSession,
       staffSession: state.staffSession,
       staffContractorId: state.staffContractorId,
@@ -3999,6 +4078,12 @@
     next.auth = keep.auth;
     next.profile = keep.profile;
     next.remote = keep.remote;
+    /* The signed-in owner keeps the owner identity the office gave this session,
+       so a save pulled back from the office cannot demote that owner. */
+    if (keep.remote && keep.remote.owner === true) {
+      if (keep.ownerEmail) next.ownerEmail = keep.ownerEmail;
+      if (keep.ownerName) next.ownerName = keep.ownerName;
+    }
     next.customerSession = keep.customerSession;
     next.staffSession = keep.staffSession;
     next.staffContractorId = keep.staffContractorId;
@@ -4016,16 +4101,20 @@
     next.version = 15;
     normalizeInstalledProgress(next);
     try {
-      normalizeCustomers(next);
+      /* The signed-in customer seat is this device's session, not company
+         data. A pulled workspace list must not sign the customer out. */
+      normalizeCustomers(next, { checkSession: false });
     } catch {
     }
     try {
       normalizeShopNames(next);
     } catch {
     }
-    try {
-      normalizeTakeoffs(next);
-    } catch {
+    if (!next.cleanSlate) {
+      try {
+        normalizeTakeoffs(next);
+      } catch {
+      }
     }
     try {
       refreshAuctionWindows(next);
@@ -4123,8 +4212,18 @@
   function resetAll() {
     try {
       localStorage.removeItem(KEY);
+      /* Device reset must also remove private Tool Delivery route snapshots and saved map tiles. */
+      localStorage.removeItem("tsf-td-route-offline-v1");
     } catch (err) {
     }
+    try {
+      if (typeof caches !== "undefined" && caches.delete) {
+        caches.delete("tiger-striped-route-tiles-v1").catch(() => {});
+        caches.delete("tiger-striped-route-tiles-meta-v1").catch(() => {});
+      }
+    } catch (err) {
+    }
+    try { if (typeof tdRouteResetAll === "function") tdRouteResetAll(); } catch (err) {}
     if (hydrated) idbClear().catch(() => {
     });
     state = null;
@@ -4343,22 +4442,33 @@
     const monthKeyNow2 = todayISO().slice(0, 7);
     const weekStart = addDays(todayISO(), -6);
     const orders = s2.roofing?.workOrders || [];
+    const addDay = (r, day, qty) => {
+      const n4 = Number(qty) || 0;
+      if (!n4) return;
+      r.units += n4;
+      r.days.add(day);
+      if (!r.lastDay || String(day) > r.lastDay) r.lastDay = String(day);
+      if (String(day).startsWith(monthKeyNow2)) r.monthUnits += n4;
+      if (String(day) >= weekStart) r.weekUnits += n4;
+    };
     orders.forEach((w) => {
       if (partnerId && String(w.auction?.winnerId || "") !== String(partnerId)) return;
       const won = crewOnJob(w);
       if (won) row2(won).jobs.add(w.id);
-      Object.entries(w.crewInstalled || {}).forEach(([name, days]) => {
-        const r = row2(String(name || "Unassigned"));
-        r.jobs.add(w.id);
-        Object.entries(days || {}).forEach(([day, qty]) => {
-          const n4 = Number(qty) || 0;
-          r.units += n4;
-          r.days.add(day);
-          if (!r.lastDay || String(day) > r.lastDay) r.lastDay = String(day);
-          if (String(day).startsWith(monthKeyNow2)) r.monthUnits += n4;
-          if (String(day) >= weekStart) r.weekUnits += n4;
+      const crewMap = w.crewInstalled && typeof w.crewInstalled === "object" ? w.crewInstalled : {};
+      if (Object.keys(crewMap).length) {
+        Object.entries(crewMap).forEach(([name, days]) => {
+          const r = row2(String(name || "Unassigned"));
+          r.jobs.add(w.id);
+          Object.entries(days || {}).forEach(([day, qty]) => addDay(r, String(day), qty));
         });
-      });
+      } else if (won) {
+        /* Older jobs have a total per day on the job and no separate crew day
+           log. Credit that work to the crew the job was won with, so a crew's
+           graph and its totals always tell the same story. */
+        const r = row2(won);
+        Object.entries(w.installed || {}).forEach(([day, qty]) => addDay(r, String(day), qty));
+      }
     });
     (s2.roofing?.crewLog || []).forEach((l) => {
       if (!l.crewName) return;
@@ -4378,6 +4488,128 @@
       lastDay: r.lastDay,
       reports: r.reports
     })).sort((a, b) => b.units - a.units);
+  };
+  /* Seven rolling windows for the crew graph: 7, 14, 30, 60, 120, 240 and 365
+     days. Each window is compared with the same number of days just before it,
+     so a longer rolling total is never mistaken for a jump in output. */
+  var CREW_STAT_PERIODS = [7, 14, 30, 60, 120, 240, 365];
+  var crewStatKey = (crew, key) => `${String(crew || "").trim()}::${String(key || "").trim()}`;
+  var crewInstallDays = (partnerId, crewName) => {
+    const s2 = get();
+    const want = String(crewName || "").trim().toLowerCase();
+    const days = /* @__PURE__ */ new Map();
+    if (!want) return days;
+    const add = (day, qty, job) => {
+      const key = String(day || "").slice(0, 10);
+      const n4 = Number(qty) || 0;
+      if (!key || !(n4 > 0)) return;
+      if (!days.has(key)) days.set(key, { bundles: 0, jobs: /* @__PURE__ */ new Map() });
+      const rec = days.get(key);
+      rec.bundles += n4;
+      rec.jobs.set(job.id, (rec.jobs.get(job.id) || 0) + n4);
+    };
+    (s2.roofing?.workOrders || []).forEach((w) => {
+      if (!w || (partnerId && String(w.auction?.winnerId || "") !== String(partnerId))) return;
+      const job = { id: String(w.id || ""), title: String(w.title || ""), address: String(w.address || "") };
+      const crewMap = w.crewInstalled && typeof w.crewInstalled === "object" ? w.crewInstalled : {};
+      const entries = Object.entries(crewMap);
+      if (entries.length) {
+        entries.forEach(([name, log]) => {
+          if (String(name || "").trim().toLowerCase() !== want) return;
+          Object.entries(log || {}).forEach(([day, qty]) => add(day, qty, job));
+        });
+        return;
+      }
+      const won = String(crewOnJob(w) || "").trim().toLowerCase();
+      if (won && won === want) Object.entries(w.installed || {}).forEach(([day, qty]) => add(day, qty, job));
+    });
+    return days;
+  };
+  var crewStatsSeries = (partnerId, crewName, today = todayISO()) => {
+    const days = crewInstallDays(partnerId, crewName);
+    const periods = CREW_STAT_PERIODS.map((n4) => {
+      const start = addDays(today, -(n4 - 1));
+      const prevStart = addDays(today, -(2 * n4 - 1));
+      const prevEnd = addDays(today, -n4);
+      let units = 0, previous = 0, activeDays = 0;
+      let topDay = { day: "", units: 0 };
+      const jobTotals = /* @__PURE__ */ new Map();
+      days.forEach((rec, day) => {
+        if (day >= start && day <= today) {
+          units += rec.bundles;
+          if (rec.bundles > 0) activeDays += 1;
+          if (rec.bundles > topDay.units) topDay = { day, units: rec.bundles };
+          rec.jobs.forEach((qty, jid) => jobTotals.set(jid, (jobTotals.get(jid) || 0) + qty));
+        } else if (day >= prevStart && day <= prevEnd) {
+          previous += rec.bundles;
+        }
+      });
+      const delta = round2(units - previous);
+      const pct = previous > 0 ? Math.round(delta / previous * 100) : units > 0 ? null : 0;
+      const direction = units > previous ? "higher" : units < previous ? "lower" : "flat";
+      const topJobs = [...jobTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, qty]) => {
+        const w = (get().roofing?.workOrders || []).find((x) => x && String(x.id) === id);
+        return { id, units: qty, address: w?.address || "", title: w?.title || "" };
+      });
+      return { days: n4, label: `${n4} days`, units: round2(units), previous: round2(previous), delta, pct, direction, activeDays, jobCount: jobTotals.size, topDay, topJobs };
+    });
+    const daily = Array.from({ length: 14 }, (_, i) => {
+      const day = addDays(today, -(13 - i));
+      const rec = days.get(day);
+      return { day, units: rec ? round2(rec.bundles) : 0, jobCount: rec ? rec.jobs.size : 0 };
+    });
+    return { periods, daily, allTimeDays: days.size };
+  };
+  var crewStatsAnalysis = (partnerId, crewName, days) => {
+    const n4 = Number(days) || 0;
+    const series = crewStatsSeries(partnerId, crewName);
+    const p = series.periods.find((x) => x.days === n4);
+    if (!p) return "No period amount to compare yet.";
+    const priorLabel = `the prior ${n4} days`;
+    let lede;
+    if (p.direction === "higher") lede = `Higher: ${numFmt(p.units)} bundles in the last ${n4} days, up ${numFmt(Math.abs(p.delta))} (${p.pct === null ? "new work" : `${p.pct >= 0 ? "+" : ""}${p.pct}%`}) from ${numFmt(p.previous)} in ${priorLabel}.`;
+    else if (p.direction === "lower") lede = `Lower: ${numFmt(p.units)} bundles in the last ${n4} days, down ${numFmt(Math.abs(p.delta))} (${p.pct}%) from ${numFmt(p.previous)} in ${priorLabel}.`;
+    else lede = `Level: ${numFmt(p.units)} bundles in the last ${n4} days, the same as ${numFmt(p.previous)} in ${priorLabel}.`;
+    if (!p.units && !p.previous) return `${lede} No bundles were logged in either window yet.`;
+    const bits = [lede];
+    if (p.units > 0) {
+      const perDay = round2(p.units / Math.max(1, p.activeDays));
+      bits.push(`${p.activeDays} active day${p.activeDays === 1 ? "" : "s"} at ${numFmt(perDay)} bundles per active day across ${p.jobCount} job${p.jobCount === 1 ? "" : "s"}.`);
+    }
+    if (p.topJobs.length) bits.push(`Top job${p.topJobs.length === 1 ? "" : "s"}: ${p.topJobs.map((j) => `${j.id}${j.address ? ` (${j.address})` : ""} at ${numFmt(j.units)} bundles`).join("; ")}.`);
+    if (p.topDay.day) bits.push(`Busiest day: ${fmtDate(p.topDay.day)} at ${numFmt(p.topDay.units)} bundles.`);
+    return bits.join(" ");
+  };
+  var crewStatsDayInfo = (partnerId, crewName, day) => {
+    const key = String(day || "").slice(0, 10);
+    const days = crewInstallDays(partnerId, crewName);
+    const rec = days.get(key);
+    const units = rec ? round2(rec.bundles) : 0;
+    const prevRec = days.get(addDays(key, -1));
+    const prevUnits = prevRec ? round2(prevRec.bundles) : 0;
+    let sum7 = 0;
+    for (let i = 1; i <= 7; i += 1) {
+      const r = days.get(addDays(key, -i));
+      sum7 += r ? r.bundles : 0;
+    }
+    const avg7 = round2(sum7 / 7);
+    const direction = units > prevUnits ? "higher" : units < prevUnits ? "lower" : "flat";
+    const jobs = rec ? [...rec.jobs.entries()].map(([id, qty]) => {
+      const w = (get().roofing?.workOrders || []).find((x) => x && String(x.id) === id);
+      return { id, units: round2(qty), address: w?.address || "" };
+    }).sort((a, b) => b.units - a.units) : [];
+    let analysis;
+    if (!units && !prevUnits) analysis = `No bundles logged on ${fmtDate(key)} or the day before.`;
+    else if (direction === "higher") analysis = `Higher than the day before: ${numFmt(units)} bundles on ${fmtDate(key)} vs ${numFmt(prevUnits)} on ${fmtDate(addDays(key, -1))} (up ${numFmt(units - prevUnits)}).`;
+    else if (direction === "lower") analysis = `Lower than the day before: ${numFmt(units)} bundles on ${fmtDate(key)} vs ${numFmt(prevUnits)} on ${fmtDate(addDays(key, -1))} (down ${numFmt(prevUnits - units)}).`;
+    else analysis = `Level with the day before: ${numFmt(units)} bundles on ${fmtDate(key)}.`;
+    analysis += ` Seven-day average before this day: ${numFmt(avg7)} bundles a day.`;
+    if (jobs.length) analysis += ` Drivers: ${jobs.map((j) => `${j.id}${j.address ? ` (${j.address})` : ""} at ${numFmt(j.units)}`).join("; ")}.`;
+    return { day: key, units, prevUnits, avg7, direction, jobs, analysis };
+  };
+  var crewStatsNote = (partnerId, crewName, key) => {
+    const s2 = get();
+    return (s2.roofing?.crewStatsNotes || []).find((r) => r && String(r.partnerId || "") === String(partnerId || "") && String(r.crew || "").trim() === String(crewName || "").trim() && String(r.key || "") === String(key || "")) || null;
   };
   function salesById(id) {
     return get().roofing.salesStaff.find((c) => c.id === id) || null;
@@ -4508,8 +4740,15 @@
   }
   function addAudit({ actor, action, subject, outcome }) {
     const s2 = get();
-    s2.auditSeq = (s2.auditSeq || 1042) + 1;
-    const ref = `AUD-${s2.auditSeq}`;
+    if (!Array.isArray(s2.audit)) s2.audit = [];
+    let seq = Math.max(1042, Math.floor(Number(s2.auditSeq) || 1042)) + 1;
+    const usedRefs = new Set(s2.audit.map((line) => line && line.ref).filter(Boolean));
+    let ref = `AUD-${seq}`;
+    while (usedRefs.has(ref)) {
+      seq += 1;
+      ref = `AUD-${seq}`;
+    }
+    s2.auditSeq = seq;
     let who = actor;
     if (!who) {
       try {
@@ -4534,15 +4773,10 @@
       subject: subject || "\u2014",
       outcome: outcome || "\u2014"
     };
-    if (!Array.isArray(s2.audit)) s2.audit = [];
     const account = (s2.staffAccounts || []).find((a) => String(a.email || "").toLowerCase() === actorEmail) || (s2.customers || []).find((a) => String(a.email || "").toLowerCase() === actorEmail) || (s2.roofing?.contractors || []).find((a) => String(a.email || "").toLowerCase() === actorEmail) || (s2.roofing?.salesStaff || []).find((a) => String(a.email || "").toLowerCase() === actorEmail);
     if (account) {
       account.lastActiveAt = record.at;
       account.lastAction = record.action;
-    }
-    while (s2.audit.some((x) => x.ref === ref)) {
-      s2.auditSeq += 1;
-      record.ref = `AUD-${s2.auditSeq}`;
     }
     /* Every line is its own record in the cloud, so it carries an id no other
        device will pick for a different line: two phones can both be at AUD-1050
@@ -4595,9 +4829,9 @@
     if (fixed) save();
     return fixed;
   }
-  function addAlert({ tone = "info", title, body, icon: icon2 = "bell", link = "", roles = null, kind = "", contractorId = "", customerEmail = "", salesId = "", salesEmail = "", action = null }) {
+  function addAlert({ tone = "info", title, body, icon: icon2 = "bell", link = "", roles = null, kind = "", contractorId = "", customerEmail = "", salesId = "", salesEmail = "", action = null, driverId = "" }) {
     const s2 = get();
-    s2.alerts.unshift({ id: uid("AL"), tone, title, body, at: (/* @__PURE__ */ new Date()).toISOString(), read: false, icon: icon2, link, roles, kind, contractorId, customerEmail, salesId, salesEmail, action });
+    s2.alerts.unshift({ id: uid("AL"), tone, title, body, at: (/* @__PURE__ */ new Date()).toISOString(), read: false, icon: icon2, link, roles, kind, contractorId, customerEmail, salesId, salesEmail, action, driverId });
     save();
   }
   function addTransaction(tx) {

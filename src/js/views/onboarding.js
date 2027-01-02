@@ -209,6 +209,9 @@
             <a href="#" data-action="guest-mode">Browse the site first</a>
             <a href="#/customer">Customer sign in</a>
             <a href="#/contractor-apply">Apply as a partner</a>
+            <a href="#/trust">Trust page</a>
+            <a href="#/questionnaire">Security questionnaire</a>
+            <a href="#/change-log">Change log</a>
             <a href="#/security">Security</a>
             <a href="#/dpa">Data agreement</a>
             <a href="#/location">Data location</a>

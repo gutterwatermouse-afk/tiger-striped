@@ -117,21 +117,23 @@ try {
     });
   }, KEY);
 
+  await page.goto('about:blank');
   await page.goto(TARGET, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1500);
+  await page.waitForFunction(() => /guest mode|sign in tiger striped|explore tiger striped/i.test(document.body.innerText || '') || Boolean(document.querySelector('#app form[data-action="signin-submit"]')), null, { timeout: 20000 }).catch(() => {});
+  await page.waitForTimeout(500);
   const reopened = await page.evaluate((key) => {
     const state = JSON.parse(localStorage.getItem(key));
     return {
       signedOut: Boolean(state.auth.signedOut),
       sessionId: state.auth.sessionId || '',
       sessions: (state.sessions || []).map((x) => x.id),
-      onSignIn: Boolean(document.querySelector('#app form[data-action="signin-submit"]')) || /EXPLORE TIGER STRIPED/.test(document.body.innerText),
+      onSignIn: Boolean(document.querySelector('#app form[data-action="signin-submit"]')) || /EXPLORE TIGER STRIPED|SIGN IN TIGER STRIPED|Guest mode/i.test(document.body.innerText),
     };
   }, KEY);
   assert.equal(reopened.signedOut, true, 'The signed-out device did not close its session.');
   assert.equal(reopened.sessionId, '', 'The signed-out device kept its session id.');
   assert.ok(!reopened.sessions.includes('S-OTHER'), 'The closed session is still on the record.');
-  assert.equal(reopened.onSignIn, true, 'The signed-out device did not land on the sign-in page.');
+  assert.equal(reopened.onSignIn, true, 'The signed-out device did not land on the sign-in page: ' + JSON.stringify(reopened) + ' text=' + (await page.locator('body').innerText()).slice(0, 300));
 
   console.log(`devices: ${listed.devices.length} listed, other signed out, that device closed itself`);
   console.log('signed-in devices check passed');

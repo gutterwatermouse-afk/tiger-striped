@@ -145,7 +145,7 @@ try {
   assert.ok(card.includes('Dec 4, 2026'), 'The job card must show the adjuster date: ' + card);
   assert.ok(card.includes('$1,250.00'), 'The job card must show the supplement amount: ' + card);
   assert.ok(card.includes('Decking and ice shield'), 'The job card must show the supplement note: ' + card);
-  assert.ok(card.includes('Approved'), 'The job card must show the supplement status: ' + card);
+  assert.match(card, /approved/i, 'The job card must show the supplement status: ' + card);
   assert.equal(await page.locator('#claim-supp-table tbody tr').count(), 1, 'The job card must list one supplement row.');
   console.log('The job page shows the claim number, adjuster date and supplement amounts');
 

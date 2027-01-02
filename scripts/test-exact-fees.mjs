@@ -40,16 +40,25 @@ for (let i = 0; i < 80; i += 1) {
   await sleep(250);
 }
 
-/* 1,500 invoices across 2026. Each bills $500 with a $40 procurement fee and a
-   $10 office fee. January to November: 100 bills a month, 50 paid. December:
-   300 bills, 200 paid. The ids sort by month, so the page this device reads is
-   January alone. */
+/* 1,400 invoices across the current year. Each bills $500 with a $40
+   procurement fee and a $10 office fee. The current month has 300 bills, 200
+   paid; the other eleven months have 100 bills, 50 paid. The current month is
+   the one the office card shows, so the check stays true across New Year. */
+const now = new Date();
+const YEAR = String(now.getFullYear());
+const BIG = now.getMonth() + 1;
+const BIG_KEY = `${YEAR}-${String(BIG).padStart(2, '0')}`;
+const SMALL = BIG === 1 ? 2 : 1;
+const SMALL_KEY = `${YEAR}-${String(SMALL).padStart(2, '0')}`;
+const BIG_LABEL = new Date(`${BIG_KEY}-02T12:00:00`).toLocaleString('en-CA', { month: 'long' });
+const BIG_SHORT = new Date(`${BIG_KEY}-02T12:00:00`).toLocaleString('en-CA', { month: 'short' });
+const SMALL_SHORT = new Date(`${SMALL_KEY}-02T12:00:00`).toLocaleString('en-CA', { month: 'short' });
 const invoices = [];
 for (let month = 1; month <= 12; month += 1) {
-  const key = `2026-${String(month).padStart(2, '0')}`;
-  const count = month === 12 ? 300 : 100;
+  const key = `${YEAR}-${String(month).padStart(2, '0')}`;
+  const count = month === BIG ? 300 : 100;
   for (let at = 0; at < count; at += 1) {
-    const paid = month === 12 ? at < 200 : at < 50;
+    const paid = month === BIG ? at < 200 : at < 50;
     invoices.push({
       id: `INV-${key.replace('-', '')}-${String(at + 1).padStart(3, '0')}`,
       customer: `Customer ${(at % 40) + 1}`,
@@ -97,18 +106,18 @@ assert.equal(seeded.status, 200, `the office save answered ${seeded.status}: ${(
 const lean = await (await api('/state?lean=1')).json();
 const fees = lean.sums && lean.sums.fees;
 assert.ok(fees, 'the office answered no fee figures with the first page');
-assert.equal(fees.month, '2026-12', `the office says this month is ${fees.month}, not 2026-12`);
-const december = (fees.months && fees.months['2026-12']) || {};
-assert.equal(december.procurement, trueBilled, `the office bills $${december.procurement} of procurement fee in December, not $${trueBilled}`);
-assert.equal(december.office, 3000, `the office bills $${december.office} of office fee in December, not $3000`);
-assert.equal(december.total, 15000, `the office bills $${december.total} of fees in December, not $15000`);
-assert.equal(december.jobs, 300, `the office counts ${december.jobs} billed jobs in December, not 300`);
-assert.equal(december.unpaid, trueToCollect, `the office owes $${december.unpaid} of fee in December, not $${trueToCollect}`);
-assert.equal(december.collected, trueCollected, `the office collected $${december.collected} of fee in December, not $${trueCollected}`);
-const january = (fees.months && fees.months['2026-01']) || {};
-assert.equal(january.total, 5000, `the office bills $${january.total} of fees in January, not $5000`);
-assert.equal(january.collected, 2000, `the office collected $${january.collected} of fee in January, not $2000`);
-console.log(`the office bills $${trueYearRaised.toLocaleString('en-CA')} of fees across 2026, $${trueBilled.toLocaleString('en-CA')} of it in December, with $${trueCollected.toLocaleString('en-CA')} collected and $${trueToCollect.toLocaleString('en-CA')} still owed that month`);
+assert.equal(fees.month, BIG_KEY, `the office says this month is ${fees.month}, not ${BIG_KEY}`);
+const big = (fees.months && fees.months[BIG_KEY]) || {};
+assert.equal(big.procurement, trueBilled, `the office bills $${big.procurement} of procurement fee in ${BIG_LABEL}, not $${trueBilled}`);
+assert.equal(big.office, 3000, `the office bills $${big.office} of office fee in ${BIG_LABEL}, not $3000`);
+assert.equal(big.total, 15000, `the office bills $${big.total} of fees in ${BIG_LABEL}, not $15000`);
+assert.equal(big.jobs, 300, `the office counts ${big.jobs} billed jobs in ${BIG_LABEL}, not 300`);
+assert.equal(big.unpaid, trueToCollect, `the office owes $${big.unpaid} of fee in ${BIG_LABEL}, not $${trueToCollect}`);
+assert.equal(big.collected, trueCollected, `the office collected $${big.collected} of fee in ${BIG_LABEL}, not $${trueCollected}`);
+const small = (fees.months && fees.months[SMALL_KEY]) || {};
+assert.equal(small.total, 5000, `the office bills $${small.total} of fees in ${SMALL_KEY}, not $5000`);
+assert.equal(small.collected, 2000, `the office collected $${small.collected} of fee in ${SMALL_KEY}, not $2000`);
+console.log(`the office bills $${trueYearRaised.toLocaleString('en-CA')} of fees across ${YEAR}, $${trueBilled.toLocaleString('en-CA')} of it in ${BIG_LABEL}, with $${trueCollected.toLocaleString('en-CA')} collected and $${trueToCollect.toLocaleString('en-CA')} still owed that month`);
 
 const browser = await firefox.launch({ executablePath: firefox.executablePath(), headless: true });
 try {
@@ -155,14 +164,14 @@ try {
 
   const dash = await screen('#/owner-dashboard', /Procurement fees/i);
   const near = dash.slice(Math.max(0, dash.toLowerCase().indexOf('procurement fees') - 20), dash.toLowerCase().indexOf('procurement fees') + 260);
-  assert.match(dash, new RegExp(`Procurement fees \\u00B7 December\\s*\\$${trueCollected.toLocaleString('en-CA')}(\\.00)?`, 'i'), `the fee card does not show $${trueCollected} collected in December: ${JSON.stringify(near)}`);
+  assert.match(dash, new RegExp(`Procurement fees \\u00B7 ${BIG_LABEL}\\s*\\$${trueCollected.toLocaleString('en-CA')}(\\.00)?`, 'i'), `the fee card does not show $${trueCollected} collected in ${BIG_LABEL}: ${JSON.stringify(near)}`);
   assert.match(dash, new RegExp(`\\$${trueBilled.toLocaleString('en-CA')}\\.00 billed on 300 jobs`, 'i'), 'the fee card does not show $12,000 billed on 300 jobs');
   assert.match(dash, new RegExp(`\\$${trueToCollect.toLocaleString('en-CA')}\\.00 still to collect`, 'i'), 'the fee card does not show $4,000 to collect');
   assert.match(dash, new RegExp(`\\$${trueYearCollected.toLocaleString('en-CA')}\\.00 collected this year`, 'i'), 'the fee card does not show $30,000 collected this year');
   assert.match(dash, new RegExp(`\\$${trueYearRaised.toLocaleString('en-CA')}\\.00 raised this year`, 'i'), 'the fees by month table does not show $70,000 raised this year');
-  assert.match(dash, /Dec\s*300\s*\$12,000\.00\s*\$3,000\.00\s*\$15,000\.00/i, 'the December row of the fee table is not the office\'s');
-  assert.match(dash, /Jan\s*100\s*\$4,000\.00\s*\$1,000\.00\s*\$5,000\.00/i, 'the January row of the fee table is not the office\'s');
-  console.log(`the dashboard shows $${trueCollected.toLocaleString('en-CA')} collected in December, $${trueYearRaised.toLocaleString('en-CA')} raised across 2026 and both the December and January rows`);
+  assert.match(dash, new RegExp(`${BIG_SHORT}\\s*300\\s*\\$12,000\\.00\\s*\\$3,000\\.00\\s*\\$15,000\\.00`, 'i'), `the ${BIG_SHORT} row of the fee table is not the office's: ${JSON.stringify(dash.slice(Math.max(0, dash.toLowerCase().indexOf('fees by month')), dash.toLowerCase().indexOf('fees by month') + 900))}`);
+  assert.match(dash, new RegExp(`${SMALL_SHORT}\\s*100\\s*\\$4,000\\.00\\s*\\$1,000\\.00\\s*\\$5,000\\.00`, 'i'), `the ${SMALL_SHORT} row of the fee table is not the office's: ${JSON.stringify(dash.slice(Math.max(0, dash.toLowerCase().indexOf('fees by month')), dash.toLowerCase().indexOf('fees by month') + 900))}`);
+  console.log(`the dashboard shows $${trueCollected.toLocaleString('en-CA')} collected in ${BIG_LABEL}, $${trueYearRaised.toLocaleString('en-CA')} raised across ${YEAR} and both the ${BIG_SHORT} and ${SMALL_SHORT} rows`);
 
   assert.ok(held.size > 0 && held.size < 1500, `the device holds ${held.size} of 1500 invoices, which is not a page`);
   console.log(`the fee card read ${held.size} of 1500 invoices on the device`);

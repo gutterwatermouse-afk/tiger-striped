@@ -108,7 +108,7 @@ try {
   assert.equal(office.rows.length, 2, `Expected both associates, got ${office.rows.length}`);
   assert.ok(office.rows.some((r) => /Dana Whitfield/.test(r) && /2/.test(r)), 'Dana is missing from the board.');
   assert.ok(office.rows.some((r) => /Lee Tran/.test(r)), 'Lee is missing from the board.');
-  assert.ok(office.rows.every((r) => /Open/.test(r)), 'A day is not shown as open before it is closed.');
+  assert.ok(office.rows.every((r) => /Open/i.test(r)), 'A day is not shown as open before it is closed.');
 
   const trends = await page.evaluate(() => [...document.querySelectorAll('.today-sales .sales-trend')].map((t) => ({
     label: t.querySelector('b')?.textContent.trim() || '',
@@ -138,8 +138,15 @@ try {
   assert.match(tips.tips[6], /\$12,000|\$12000/, `Today's revenue tooltip is wrong: ${tips.tips[6]}`);
   assert.match(tips.tips[13], /50%/, `Today's win-rate tooltip is wrong: ${tips.tips[13]}`);
 
-  await page.locator('.today-sales .sales-trend-bars').nth(1).locator('i').last().focus();
-  await page.waitForTimeout(650);
+  /* The Today page can redraw once more while its weather request lands.
+     Focus the last bar again until it stays on screen for the check. */
+  let barFocused = false;
+  for (let attempt = 0; attempt < 8 && !barFocused; attempt += 1) {
+    await page.locator('.today-sales .sales-trend-bars').nth(1).locator('i').last().focus();
+    await page.waitForTimeout(650);
+    barFocused = await page.evaluate(() => Boolean(document.activeElement && document.activeElement.closest('.sales-trend-bars')));
+    if (!barFocused) await page.waitForTimeout(500);
+  }
   const focusedTip = await page.evaluate(() => {
     const el = document.activeElement;
     const after = el ? getComputedStyle(el, '::after') : null;

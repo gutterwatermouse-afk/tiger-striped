@@ -231,11 +231,12 @@ try {
   assert.ok(boardStart.hero.includes('Going, going, gone!') && boardStart.hero.includes('highest dollar wins'), `Auction hero copy is wrong: ${boardStart.hero}`);
   assert.ok(boardStart.rules.includes('Highest dollar wins') && boardStart.rules.includes('unlimited bids'), `Rules are missing highest-dollar or unlimited-bids wording: ${boardStart.rules.slice(0, 400)}`);
   assert.ok(boardStart.rules.includes('250 XP per bid') && boardStart.rules.includes('425 Super XP per bid') && boardStart.rules.includes('1 super token (850 Super XP) per bid'), 'Rules are missing the three bid tier costs.');
-  assert.equal(boardStart.tiers.length, 3, `Expected 3 bid tier cards, saw ${boardStart.tiers.length}.`);
+  assert.equal(boardStart.tiers.length, 4, `Expected 4 bid tier cards, saw ${boardStart.tiers.length}.`);
   const tierMap = Object.fromEntries(boardStart.tiers.map((t) => [t.id, t.text]));
   assert.ok(tierMap.xp?.includes('250 XP') && tierMap.xp?.includes('+50 XP') && tierMap.xp?.includes('200 XP profit') && tierMap.xp?.includes('Lowest tier'), `XP tier card is wrong: ${tierMap.xp}`);
   assert.ok(tierMap.super?.includes('425 Super XP') && tierMap.super?.includes('+75 Super XP') && tierMap.super?.includes('350 Super XP profit') && tierMap.super?.includes('Middle tier'), `Super XP tier card is wrong: ${tierMap.super}`);
-  assert.ok(tierMap.token?.includes('1 super token') && tierMap.token?.includes('+150 Super XP') && tierMap.token?.includes('700 Super XP profit') && tierMap.token?.includes('Top tier'), `Token tier card is wrong: ${tierMap.token}`);
+  assert.ok(tierMap.token?.includes('1 super token') && tierMap.token?.includes('+150 Super XP') && tierMap.token?.includes('700 Super XP profit') && tierMap.token?.includes('High tier'), `Token tier card is wrong: ${tierMap.token}`);
+  assert.ok(tierMap.money?.includes('$5.25 CAD') && tierMap.money?.includes('No XP reward') && tierMap.money?.includes('$5.00 CAD profit') && tierMap.money?.includes('Top tier') && tierMap.money?.includes('Interac e-Transfer or Stripe'), `Money tier card is wrong: ${tierMap.money}`);
   const drillStart = boardStart.cards.find((c) => c.id === 'MK-DRILL');
   assert.ok(drillStart, 'MK-DRILL is not on the live auction block.');
   assert.equal(drillStart.bids, '0', `MK-DRILL starts with ${drillStart.bids} bids.`);
@@ -277,7 +278,7 @@ try {
     radios: [...document.querySelectorAll('#modal-root input[name="mk-bid-tier"]')].map((r) => ({ id: r.id, value: r.value, checked: r.checked, disabled: r.disabled })),
     choice: document.querySelector('#mk-bid-choice')?.textContent.replace(/\s+/g, ' ').trim() || '',
   }));
-  assert.equal(bidModal.radios.length, 3, `Bid modal shows ${bidModal.radios.length} tiers, not 3.`);
+  assert.equal(bidModal.radios.length, 4, `Bid modal shows ${bidModal.radios.length} tiers, not 4.`);
   assert.equal(bidModal.radios.find((r) => r.value === 'xp')?.checked, true, 'XP tier is not the default for a partner with XP.');
   assert.ok(bidModal.choice.includes('XP bid chosen') && bidModal.choice.includes('250 XP') && bidModal.choice.includes('50 XP') && bidModal.choice.includes('200 XP'), `XP tier choice line is wrong: ${bidModal.choice}`);
   assert.ok(bidModal.text.includes('Highest dollar') || bidModal.text.includes('highest dollar'), 'Bid modal does not say highest dollar wins.');

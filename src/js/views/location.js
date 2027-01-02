@@ -92,7 +92,7 @@
       <div class="card mt18">
         <div class="card-head"><h3>${icon("shield")}What this note points to</h3></div>
         <div class="small muted">The Data agreement page holds the draft agreement and the subprocessor list. The Security page lists the safeguards in this build and states plainly what is not held yet.</div>
-        <div class="btn-row mt12"><a class="btn ghost" href="#/dpa">${icon("file")}Data agreement</a><a class="btn ghost" href="#/security">${icon("shield")}Security page</a><a class="btn ghost" href="#/status">${icon("cloud")}Status</a><a class="btn ghost" href="/api/location.txt" download>${icon("download")}Download the note (text)</a></div>
+        <div class="btn-row mt12"><a class="btn ghost" href="#/trust">${icon("shield")}Trust page</a><a class="btn ghost" href="#/dpa">${icon("file")}Data agreement</a><a class="btn ghost" href="#/security">${icon("shield")}Security page</a><a class="btn ghost" href="#/status">${icon("cloud")}Status</a><a class="btn ghost" href="/api/location.txt" download>${icon("download")}Download the note (text)</a></div>
       </div>`,
     };
   }

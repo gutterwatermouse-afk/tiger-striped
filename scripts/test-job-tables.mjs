@@ -112,8 +112,9 @@ try {
   const bAgain = JSON.parse(JSON.stringify(afterSeed.data));
   bAgain.roofing.workOrders.find((w) => w.id === 'JOB-1').note = 'by B too';
   const clash = await save(B, bAgain, rev1);
-  assert.equal(clash.status, 409, `The same job did not clash: ${JSON.stringify(clash.data)}`);
-  assert.ok(/job/i.test(clash.data.error || ''), `The clash does not name the job: ${clash.data.error}`);
+  const clashRows = Array.isArray(clash.data.conflicts) ? clash.data.conflicts : [];
+  assert.equal(clash.status, 200, `The same job did not answer as a kept conflict: ${JSON.stringify(clash.data)}`);
+  assert.ok(clashRows.some((one) => one.collection === 'workOrders' && one.id === 'JOB-1'), `The clash does not name the job: ${JSON.stringify(clashRows)}`);
   const stillA = await state(A);
   assert.equal(notes(stillA.data)['JOB-1'], 'by A', 'A\'s job was overwritten by the clash.');
   console.log('two staff on the same job clash on that job only');

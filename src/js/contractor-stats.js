@@ -454,16 +454,21 @@
      token with XP keeps 150 XP per token for Tiger Striped. */
   var XP_MARKET_SUPER_UPGRADE = { id: "market-10-super", name: "Market 10% off upgrade", pct: 0.10, maxPrice: 4000, maxDiscount: 400, tokens: 1 };
   /* Market auctions. Every listing is a live auction where the highest dollar wins
-     and bids are unlimited. One bid fee is paid per bid, in one of three tiers:
-     XP (lowest), Super XP (middle) or a super token (top). Every tier pays the
-     bidder a reward at once and leaves the rest with Tiger Striped as profit.
-     A higher tier beats a lower tier when two bids stand at the same dollar. */
+     and bids are unlimited. One bid fee is paid per bid, in one of four tiers:
+     XP (lowest), Super XP (middle), a super token (high) or money (top). Money
+     is paid in Canadian dollars by Interac e-Transfer or Stripe card. Every XP
+     tier pays the bidder a reward at once and leaves the rest with Tiger Striped
+     as profit; a money bid pays no XP reward and leaves the fee with Tiger
+     Striped. A higher tier beats a lower tier when two bids stand at the same dollar. */
   var MARKET_AUCTION_HOURS = 24;
   var MARKET_AUCTION_EXTEND_MINUTES = 2;
+  var MARKET_MONEY_FEE = { base: 5, gst: 0.25, total: 5.25, currency: "CAD", etransferEmail: "office@tigerstriped.ca" };
+  var MARKET_ETRANSFER_EMAIL = MARKET_MONEY_FEE.etransferEmail;
   var MARKET_BID_TIERS = [
-    { id: "xp", label: "XP bid", tier: 1, tierLabel: "Lowest tier", payWith: "xp", cost: 250, costLabel: "250 XP", rewardXp: 50, rewardSuperXp: 0, profitXp: 200, profitSuperXp: 0, profitLabel: "200 XP", blurb: "Pay with regular XP. The lowest tier." },
-    { id: "super", label: "Super XP bid", tier: 2, tierLabel: "Middle tier", payWith: "super", cost: 425, costLabel: "425 Super XP", rewardXp: 0, rewardSuperXp: 75, profitXp: 0, profitSuperXp: 350, profitLabel: "350 Super XP", blurb: "Pay with Super XP. Beats an XP bid at the same dollar." },
-    { id: "token", label: "Token bid", tier: 3, tierLabel: "Top tier", payWith: "token", cost: 850, tokens: 1, costLabel: "1 super token", rewardXp: 0, rewardSuperXp: 150, profitXp: 0, profitSuperXp: 700, profitLabel: "700 Super XP", blurb: "Pay with 1 super token (850 Super XP). Beats every lower tier at the same dollar." }
+    { id: "xp", label: "XP bid", tier: 1, tierLabel: "Lowest tier", payWith: "xp", cost: 250, costLabel: "250 XP", rewardXp: 50, rewardSuperXp: 0, profitXp: 200, profitSuperXp: 0, profitMoney: 0, profitLabel: "200 XP", blurb: "Pay with regular XP. The lowest tier." },
+    { id: "super", label: "Super XP bid", tier: 2, tierLabel: "Middle tier", payWith: "super", cost: 425, costLabel: "425 Super XP", rewardXp: 0, rewardSuperXp: 75, profitXp: 0, profitSuperXp: 350, profitMoney: 0, profitLabel: "350 Super XP", blurb: "Pay with Super XP. Beats an XP bid at the same dollar." },
+    { id: "token", label: "Token bid", tier: 3, tierLabel: "High tier", payWith: "token", cost: 850, tokens: 1, costLabel: "1 super token", rewardXp: 0, rewardSuperXp: 150, profitXp: 0, profitSuperXp: 700, profitMoney: 0, profitLabel: "700 Super XP", blurb: "Pay with 1 super token (850 Super XP). Beats every lower XP tier at the same dollar." },
+    { id: "money", label: "Money bid", tier: 4, tierLabel: "Top tier", payWith: "money", cost: MARKET_MONEY_FEE.total, costBase: MARKET_MONEY_FEE.base, costGst: MARKET_MONEY_FEE.gst, tokens: 0, costLabel: "$5.25 CAD", rewardXp: 0, rewardSuperXp: 0, profitXp: 0, profitSuperXp: 0, profitMoney: MARKET_MONEY_FEE.base, profitLabel: "$5.00 CAD", blurb: "Pay $5.25 CAD ($5.00 + 5% GST) by Interac e-Transfer or Stripe card. Beats every lower tier at the same dollar." }
   ];
   var marketBidTier = (id) => MARKET_BID_TIERS.find((t) => t.id === String(id || "")) || null;
   /* Market auction floor and boosts. Every listing posts a floor: the lowest
@@ -1042,7 +1047,7 @@
       jobsMonth,
       ytdJobs,
       seats,
-      seatCost: round2(seats * partnerMonthlyFee(c)),
+      seatCost: round2(partnerMonthlyFee(c)),
       onTime: Number(c.onTime) || 0,
       rating: Number(c.rating) || 0,
       reviews: Number(c.reviews) || 0,
@@ -1161,4 +1166,59 @@
   };
   var initialsOf = (name) => String(name || "?").split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
   var initials2 = initialsOf;
+  /* The crew installation graph: seven rolling windows per crew member and a
+     fourteen day strip. Every bar and every day opens a note so a higher or
+     lower amount can be explained while it is fresh. */
+  var crewStatsGraphsHtml = (partnerId, crewNames = [], opts = {}) => {
+    const pid = String(partnerId || "").trim();
+    const names = [...new Set((crewNames || []).map((n) => String(n || "").trim()).filter(Boolean))];
+    if (!pid) return "";
+    const head = `<div class="card-head"><h3>${icon("chart")}Installation bundles by crew \xB7 7 to 365 days</h3><div class="right">${badge(`${names.length} crew${names.length === 1 ? "" : "s"}`, names.length ? "viking" : "muted")}</div></div>`;
+    if (!names.length) {
+      return `<div class="card mb18" id="crew-stats-graphs" data-partner="${esc(pid)}" data-crews="">${head}<div class="small muted">Name a crew on this partner and its bundle graph appears here. Each bar is a rolling total ending today, and every bar can carry a note on why it went higher or lower.</div></div>`;
+    }
+    return `<div class="card mb18" id="crew-stats-graphs" data-partner="${esc(pid)}" data-crews="${esc(names.join("|"))}">${head}
+      <div class="small muted">Rolling bundle totals ending today for each crew member. Each window is compared with the same number of days just before it. Tap any bar or any day amount to write why it went higher or lower.</div>
+      <div class="crew-graph-grid mt12">
+        ${names.map((name) => {
+      const series = crewStatsSeries(pid, name);
+      const peak = Math.max(1, ...series.periods.map((p) => p.units));
+      const dayPeak = Math.max(1, ...series.daily.map((d) => d.units));
+      const mine = opts.highlightCrew && String(opts.highlightCrew).trim() === name;
+      const savedNotes = series.periods.filter((p) => crewStatsNote(pid, name, `period:${p.days}`)).length + series.daily.filter((d) => crewStatsNote(pid, name, `day:${d.day}`)).length;
+      return `<div class="crew-graph${mine ? " crew-graph-mine" : ""}" data-crew="${esc(name)}" data-partner="${esc(pid)}">
+            <div class="between wrap" style="gap:6px"><b>${esc(name)}</b><span class="flex wrap gap6">${mine ? badge("You", "tiger") : ""}${badge(`7 days: ${numFmt(series.periods[0].units)}`, "tiger")}${savedNotes ? badge(`${savedNotes} note${savedNotes === 1 ? "" : "s"}`, "ok") : ""}</span></div>
+            <div class="crew-graph-bars" role="group" aria-label="${esc(name)} installation bundles by rolling period">
+              ${series.periods.map((p) => {
+        const h = Math.max(4, Math.min(100, Math.round(p.units / peak * 100)));
+        const note = crewStatsNote(pid, name, `period:${p.days}`);
+        const change = p.direction === "higher" ? (p.pct === null ? "new" : `+${p.pct}%`) : p.direction === "lower" ? `${p.pct}%` : "level";
+        return `<button type="button" class="crew-bar ${p.direction}" data-action="crew-note-open" data-partner="${esc(pid)}" data-crew="${esc(name)}" data-key="period:${p.days}" data-days="${p.days}" data-label="Last ${p.days} days" title="${esc(`${name} \xB7 last ${p.days} days: ${numFmt(p.units)} bundles, ${change} vs prior ${p.days} days. Tap to add a note.`)}">
+                  <span class="crew-bar-amt">${numFmt(p.units)}</span>
+                  <span class="crew-bar-track"><span class="crew-bar-fill ${p.direction}" style="height:${h}%"></span></span>
+                  <span class="crew-bar-label">${p.days}d</span>
+                  <span class="crew-bar-dir ${p.direction}">${esc(change)}</span>
+                  ${note ? `<span class="crew-bar-note" aria-label="Note saved">${icon("file")}</span>` : ""}
+                </button>`;
+      }).join("")}
+            </div>
+            <div class="tiny dim crew-graph-analysis">${esc(crewStatsAnalysis(pid, name, 7))}</div>
+            <div class="crew-day-head tiny dim">Daily bundles \xB7 tap a day to note why</div>
+            <div class="crew-day-strip" role="group" aria-label="${esc(name)} daily bundles last 14 days">
+              ${series.daily.map((d) => {
+        const note = crewStatsNote(pid, name, `day:${d.day}`);
+        const h = d.units ? Math.max(8, Math.min(100, Math.round(d.units / dayPeak * 100))) : 0;
+        return `<button type="button" class="crew-day${d.units ? " has-units" : ""}${note ? " has-note" : ""}" data-action="crew-note-open" data-partner="${esc(pid)}" data-crew="${esc(name)}" data-key="day:${d.day}" data-day="${d.day}" data-label="${esc(fmtDate(d.day, true))}" title="${esc(`${name} \xB7 ${fmtDate(d.day, true)}: ${numFmt(d.units)} bundles. Tap to add a note.`)}">
+                  <span class="crew-day-amt">${d.units ? numFmt(d.units) : "0"}</span>
+                  <span class="crew-day-track"><span class="crew-day-fill" style="height:${h}%"></span></span>
+                  <span class="crew-day-label">${esc(String(d.day).slice(5).replace("-", "/"))}</span>
+                </button>`;
+      }).join("")}
+            </div>
+          </div>`;
+    }).join("")}
+      </div>
+      <div class="tiny dim mt10">Amounts are bundles logged on the crew's own day logs. Older jobs without a crew day log credit the job's day totals to the crew the job was won with. Notes belong to one crew and one exact day or rolling window; nothing here shows pay or rates.</div>
+    </div>`;
+  };
 

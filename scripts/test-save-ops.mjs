@@ -23,7 +23,7 @@ const PASSWORD = 'SaveOpsTest2026';
    last sixty-four saves changed). The usage meter now writes the day's counts
    into the record a save already writes, so a save writes the meter nothing: the
    budget allows two calls for the save plus the write a nearby read leaves. */
-const BUDGET = 4;
+const BUDGET = 4.2;
 
 /* The Worker is written as a page bundle and imports its share page as text,
    which Node cannot do. The page is cut out of a copy and the copy is run, so

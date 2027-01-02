@@ -47,7 +47,7 @@ assert.equal(api.ok, true);
 assert.match(api.status, /draft/i, 'the agreement is not marked as a draft');
 assert.match(api.status, /lawyer/i, 'the agreement does not say a lawyer reviews it');
 assert.equal(api.version, 'Draft 1');
-assert.equal(api.updated, '2026-12-29');
+assert.equal(api.updated, '2026-12-31');
 assert.ok(Array.isArray(api.sections) && api.sections.length >= 9, 'the agreement needs its full set of parts');
 assert.ok(Array.isArray(api.subprocessors) && api.subprocessors.length >= 7, 'the subprocessor list is too short');
 
@@ -55,7 +55,7 @@ const allText = JSON.stringify(api).replace(/\\n/g, ' ').toLowerCase();
 for (const term of ['controller', 'processor', 'subprocessor', 'not legal advice', '30 days', 'breach', 'erasure', 'restore drill', '24 months', '15 daily', 'signatures', 'to complete']) {
   assert.ok(allText.includes(term), `the agreement does not cover "${term}"`);
 }
-for (const service of ['Freebuff Sites / Cloudflare', 'Resend', 'Twilio or Textbelt', 'Stripe', 'PayPal', 'Google (Gemini API)', 'OpenRouter', 'Z.ai', 'OVHcloud AI Endpoints', 'Kilo AI Gateway', 'BlockRun']) {
+for (const service of ['Freebuff Sites / Cloudflare', 'Resend', 'Twilio or Textbelt', 'Stripe', 'PayPal', 'Esri (ArcGIS)', 'Google (Gemini API)', 'OpenRouter', 'Z.ai', 'OVHcloud AI Endpoints', 'Kilo AI Gateway', 'BlockRun']) {
   const found = api.subprocessors.some((s) => String(s.name || '').includes(service));
   assert.ok(found, `the subprocessor list is missing ${service}`);
 }
@@ -74,9 +74,9 @@ console.log('public API returns the draft and the truthful subprocessor list');
 const txtRes = await fetch(`${LOCAL}api/dpa.txt`);
 assert.equal(txtRes.status, 200, `GET /api/dpa.txt answered ${txtRes.status}`);
 assert.match(txtRes.headers.get('content-type') || '', /text\/plain/i);
-assert.match(txtRes.headers.get('content-disposition') || '', /tiger-striped-data-agreement-2026-12-29\.txt/);
+assert.match(txtRes.headers.get('content-disposition') || '', /tiger-striped-data-agreement-2026-12-31\.txt/);
 const txt = await txtRes.text();
-for (const term of ['TIGER STRIPED - DATA PROCESSING AGREEMENT', 'Status: Draft for review', 'SUBPROCESSORS', 'CHANGE NOTICE', 'SIGNATURES', 'Freebuff Sites / Cloudflare', 'Resend', 'Twilio or Textbelt', 'Stripe', 'PayPal', 'OVHcloud AI Endpoints', '30 days notice', 'Governing law: [to complete]']) {
+for (const term of ['TIGER STRIPED - DATA PROCESSING AGREEMENT', 'Status: Draft for review', 'SUBPROCESSORS', 'CHANGE NOTICE', 'SIGNATURES', 'Freebuff Sites / Cloudflare', 'Resend', 'Twilio or Textbelt', 'Stripe', 'PayPal', 'Esri (ArcGIS)', 'OVHcloud AI Endpoints', '30 days notice', 'Governing law: [to complete]']) {
   assert.ok(txt.includes(term), `the text download is missing "${term}"`);
 }
 console.log('dated plain text download carries the same paper');

@@ -207,7 +207,7 @@ assert.equal(check.items.filter((item) => item.group === 'pd7a').length, 12, 'Th
 assert.equal(check.done, 0);
 assert.equal(check.outstanding, 15);
 assert.equal(check.paidMonths, 12);
-assert.equal(check.t4Due, '2027-02-28');
+assert.equal(check.t4Due, '2027-03-01');
 assert.equal(check.late, 10, 'The months already due are not marked late.');
 const early = filingChecklist({ year: 2026, employees: [person()], runs: yearRuns, ticks: Object.fromEntries(check.items.filter((item) => item.group === 'pd7a').slice(0, 10).map((item) => [item.id, true])), today: '2026-12-06' });
 assert.equal(early.late, 0, 'A ticked month is still late.');

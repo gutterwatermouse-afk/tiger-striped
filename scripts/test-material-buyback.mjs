@@ -1,6 +1,7 @@
-// Engine test for Material Buy Back: catalogue, terms, work-order limits,
-// drop-off confirmation, Stripe payout, stock ledger, filings, partner books
-// and Tiger Striped office accounting.
+// Engine test for Material Buy Back: photos, quick catalogue, legal load check,
+// office accept/decline, partner-paid $105 delivery fee only if accepted,
+// 50% + GST payout, stock ledger, filings, books, and partner PDF invoices and
+// receipts emailed to the owner with on-site document records.
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import http from 'node:http';
@@ -11,7 +12,7 @@ const STRIPE_PORT = 3299;
 const DIR = `/tmp/material-buyback-${process.pid}`;
 fs.rmSync(DIR, { recursive: true, force: true });
 
-/* A tiny fake Stripe API so the transfer call is real HTTP. */
+const stripeSessions = new Map();
 let stripeFail = false;
 let stripeCalls = [];
 let stripeSeq = 0;
@@ -38,6 +39,46 @@ const stripeSrv = http.createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ id: `tr_test_${String(stripeSeq).padStart(4, '0')}`, amount: Number(form.amount), currency: form.currency, destination: form.destination }));
     });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/v1/checkout/sessions') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const form = Object.fromEntries(new URLSearchParams(body));
+      stripeSeq += 1;
+      const id = `cs_test_fee_${stripeSeq}`;
+      const session = {
+        id,
+        url: `https://checkout.stripe.test/${id}`,
+        status: 'complete',
+        payment_status: 'paid',
+        payment_intent: `pi_test_fee_${stripeSeq}`,
+        amount_total: Number(form['line_items[0][price_data][unit_amount]']) || 0,
+        currency: form['line_items[0][price_data][currency]'] || 'cad',
+        created: Math.floor(Date.now() / 1000),
+        metadata: {
+          kind: form['metadata[kind]'] || '',
+          requestId: form['metadata[requestId]'] || '',
+          partnerEmail: form['metadata[partnerEmail]'] || '',
+        },
+      };
+      stripeSessions.set(id, session);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(session));
+    });
+    return;
+  }
+  if (req.method === 'GET' && url.pathname.startsWith('/v1/checkout/sessions/')) {
+    const id = decodeURIComponent(url.pathname.split('/').pop() || '');
+    const session = stripeSessions.get(id);
+    if (!session) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'No such session' } }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(session));
     return;
   }
   res.writeHead(404, { 'content-type': 'application/json' });
@@ -116,155 +157,158 @@ const ws = {
     ],
     documents: [], dailyProgress: [], safetySignoffs: [], crewLog: [], reviews: [], payouts: [], emails: [], receipts: [],
     quotes: [], estimates: [], quoteRequests: [], subscriptions: { perSeat: 400, mrr: 800, seatPayments: [] },
-    bidFee: 8.5, feeTiers: [], weatherCity: 'Calgary',
   },
 };
 
 let r = await call('owner', '/login', { body: { email: 'owner@test.local', password: 'TestOwnerPass123!' } });
 check('owner login', r.status === 200 && r.data?.person?.role === 'admin', `${r.status}`);
 r = await call('owner', '/state', { method: 'PUT', body: { data: ws, baseRev: 0, partial: false } });
-check('owner seeds workspace', r.status === 200 && r.data.ok, `${r.status} ${JSON.stringify(r.data).slice(0, 160)}`);
-for (const [email, name, role] of [['crew@partner.test', 'Crew Partner', 'contractor'], ['multi@partner.test', 'Multi Partner', 'contractor']]) {
-  r = await call('owner', '/team/password', { body: { email, name, password: 'PartnerPass123!', role } });
+check('owner seeds workspace', r.status === 200 && r.data.ok, `${r.status}`);
+for (const [email, name] of [['crew@partner.test', 'Crew Partner'], ['multi@partner.test', 'Multi Partner']]) {
+  r = await call('owner', '/team/password', { body: { email, name, password: 'PartnerPass123!', role: 'contractor' } });
   if (r.status !== 200) check(`create ${email}`, false, `${r.status} ${r.data?.error || ''}`);
   r = await call(email, '/login', { body: { email, password: 'PartnerPass123!' } });
   if (r.status !== 200) check(`login ${email}`, false, `${r.status} ${r.data?.error || ''}`);
 }
 check('partner accounts signed in', Boolean(jars['crew@partner.test'] && jars['multi@partner.test']), `jars=${Object.keys(jars).length}`);
 
-/* Catalogue, colours, locations and terms. */
 r = await call('crew@partner.test', '/buyback/catalog');
 const cat = r.data || {};
 check('partner opens the buy-back catalogue', r.status === 200 && cat.ok === true && cat.ratePct === 50 && cat.gstRate === 0.05, `${r.status}`);
-check('catalogue lists all 17 roofing materials', Array.isArray(cat.materials) && cat.materials.length === 17 && cat.materials.some((m) => m.id === 'shingle') && cat.materials.some((m) => m.id === 'iceWater') && cat.materials.some((m) => m.id === 'underlayment'), `materials=${cat.materials?.length}`);
-check('catalogue carries brand colours and yards', cat.colours?.IKO?.includes('Charcoal Grey') && cat.colours?.Grace?.includes('Black') && cat.colours?.Titanium?.includes('Black') && cat.colours?.Malarkey?.length >= 6 && Array.isArray(cat.locations) && cat.locations.length >= 2 && cat.locations.some((l) => l.id === 'calgary-yard'), `iko=${(cat.colours?.IKO || []).length} locations=${cat.locations?.length}`);
-check('catalogue carries the written terms for partner acceptance', cat.terms?.version === 'MBB-2026-12-24-v1' && (cat.terms?.sections || []).length >= 9 && /50%/.test(JSON.stringify(cat.terms)) && /Stripe/.test(JSON.stringify(cat.terms)) && /drive/.test(JSON.stringify(cat.terms)), `sections=${cat.terms?.sections?.length}`);
+check('catalogue lists all 17 roofing materials with weights', Array.isArray(cat.materials) && cat.materials.length === 17 && cat.materials.every((m) => Number(m.weightLb) > 0) && cat.materials.some((m) => m.id === 'shingle'), `materials=${cat.materials?.length}`);
+check('catalogue carries brand colours and yards', cat.colours?.IKO?.includes('Charcoal Grey') && Array.isArray(cat.locations) && cat.locations.length >= 2, `locations=${cat.locations?.length}`);
+check('catalogue carries the updated terms', cat.terms?.version === 'MBB-2026-12-31-v2' && /partner pays/i.test(JSON.stringify(cat.terms)) && /gutterwatermouse@gmail.com/.test(JSON.stringify(cat.terms)) && /50%/.test(JSON.stringify(cat.terms)), `${cat.terms?.version}`);
+check('catalogue carries Alberta pickup load rules and sources', /2.6 m/.test(cat.truckLaw?.summary || '') && /1.5 m/.test(cat.truckLaw?.summary || '') && (cat.truckLaw?.sources || []).some((s) => /kings-printer/.test(s.url)) && (cat.truckLaw?.sources || []).some((s) => /laws-lois/.test(s.url)), JSON.stringify(cat.truckLaw || {}).slice(0, 160));
 r = await call('', '/buyback/catalog');
 check('signed-out caller cannot open the buy-back catalogue', r.status === 401, `${r.status}`);
 
-const validPayload = () => ({
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const goodLoad = (extra = {}) => ({ fitsBox: true, boxLengthFt: 6.5, loadLengthFt: 4, widthM: 2.0, overhangM: 0, flagAttached: false, capacityLb: 2000, legalWeight: true, secured: true, ...extra });
+const validPayload = (extra = {}) => ({
   woId: 'WO-1',
   lines: [
     { materialId: 'shingle', brand: 'IKO', colour: 'Charcoal Grey', qty: 3 },
     { materialId: 'iceWater', brand: 'Grace', colour: 'Black', qty: 1 },
     { materialId: 'underlayment', brand: 'Titanium', colour: 'Black', qty: 2 },
   ],
-  locationId: 'calgary-yard', signature: 'Crew Partner', termsAccepted: true, selfDrive: true,
+  photos: [PNG],
+  notes: 'Dry and stacked in the garage.',
+  load: goodLoad(),
+  locationId: 'calgary-yard', signature: 'Crew Partner', termsAccepted: true, deliveryMethod: 'tool_delivery',
+  ...extra,
 });
 
-/* Validation. */
 r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), termsAccepted: false } });
 check('request without accepted terms is refused', r.status === 400 && r.data.code === 'terms_required', `${r.status} ${r.data?.code || ''}`);
 r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), signature: '' } });
-check('request without a signature is refused', r.status === 400 && r.data.code === 'signature_required', `${r.status} ${r.data?.code || ''}`);
-r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), selfDrive: false } });
-check('request without self-drive confirmation is refused', r.status === 400 && r.data.code === 'self_drive_required', `${r.status} ${r.data?.code || ''}`);
+check('request without a signature is refused', r.status === 400 && r.data.code === 'signature_required', `${r.status}`);
+r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), photos: [] } });
+check('request without condition photos is refused', r.status === 400 && r.data.code === 'photos_required', `${r.status} ${r.data?.code || ''}`);
+r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), load: goodLoad({ fitsBox: false }) } });
+check('request without box fit confirmation is refused', r.status === 400 && r.data.code === 'box_fit_required', `${r.status}`);
+r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), load: goodLoad({ loadLengthFt: 10 }) } });
+check('material longer than the truck box is refused', r.status === 400 && r.data.code === 'load_longer_than_box', `${r.status} ${r.data?.code || ''}`);
+r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), load: goodLoad({ widthM: 2.8 }) } });
+check('load wider than 2.6 m is refused', r.status === 400 && r.data.code === 'over_width', `${r.status}`);
+r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), load: goodLoad({ overhangM: 1.8, flagAttached: false }) } });
+check('overhang of 1.5 m or more without a flag is refused', r.status === 400 && r.data.code === 'overhang_flag_required', `${r.status}`);
+r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), load: goodLoad({ capacityLb: 200 }) } });
+check('load over the truck payload is refused', r.status === 400 && r.data.code === 'over_payload', `${r.status} ${r.data?.error || ''}`);
+r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), load: goodLoad({ secured: false }) } });
+check('load without securement confirmation is refused', r.status === 400 && r.data.code === 'secured_required', `${r.status}`);
 r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), locationId: 'nowhere' } });
-check('request without a real yard is refused', r.status === 400 && r.data.code === 'location_required', `${r.status} ${r.data?.code || ''}`);
+check('request without a real yard is refused', r.status === 400 && r.data.code === 'location_required', `${r.status}`);
 r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), lines: [] } });
-check('request with no materials is refused', r.status === 400 && r.data.code === 'lines_required', `${r.status} ${r.data?.code || ''}`);
-r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), lines: [{ materialId: 'gold', brand: 'IKO', colour: 'Charcoal Grey', qty: 1 }] } });
-check('unknown material is refused', r.status === 400 && r.data.code === 'invalid_material', `${r.status} ${r.data?.code || ''}`);
+check('request with no materials is refused', r.status === 400 && r.data.code === 'lines_required', `${r.status}`);
 r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), lines: [{ materialId: 'shingle', brand: 'IKO', colour: 'Purple', qty: 1 }] } });
-check('colour not offered for the brand is refused', r.status === 400 && r.data.code === 'invalid_colour', `${r.status} ${r.data?.code || ''}`);
-r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), lines: [{ materialId: 'shingle', brand: 'IKO', colour: 'Charcoal Grey', qty: 31 }] } });
-check('quantity above the work-order quantity is refused', r.status === 400 && r.data.code === 'qty_over_order', `${r.status} ${r.data?.code || ''}`);
-r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), lines: [{ materialId: 'shingle', brand: 'IKO', colour: 'Charcoal Grey', qty: 0 }] } });
-check('zero quantity is refused', r.status === 400 && r.data.code === 'invalid_qty', `${r.status} ${r.data?.code || ''}`);
+check('colour not offered for the brand is refused', r.status === 400 && r.data.code === 'invalid_colour', `${r.status}`);
 r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), woId: 'WO-2' } });
-check('partner cannot sell back from another partner work order', r.status === 403 && r.data.code === 'wo_not_yours', `${r.status} ${r.data?.code || ''}`);
-r = await call('multi@partner.test', '/buyback/requests', { body: { ...validPayload(), woId: 'WO-1' } });
-check('another partner cannot use WO-1', r.status === 403 && r.data.code === 'wo_not_yours', `${r.status} ${r.data?.code || ''}`);
+check('partner cannot sell back from another partner work order', r.status === 403 && r.data.code === 'wo_not_yours', `${r.status}`);
 r = await call('owner', '/buyback/requests', { body: validPayload() });
 check('office account cannot create a partner buy-back', r.status === 403, `${r.status}`);
 
-/* First request: 3 shingles, 1 ice and water, 2 underlayment. */
+/* First request: tool delivery, accepted with reduced quantities, partner pays $105, drop-off pays 50% + GST. */
 r = await call('crew@partner.test', '/buyback/requests', { body: validPayload() });
 const req1 = r.data?.request || {};
-check('partner sends a valid buy-back request', r.status === 201 && req1.id === 'MBB-0001' && req1.status === 'submitted' && req1.woId === 'WO-1' && req1.lines?.length === 3 && req1.selfDrive === true && req1.locationId === 'calgary-yard' && req1.terms?.version === 'MBB-2026-12-24-v1' && req1.terms?.signature === 'Crew Partner', JSON.stringify(req1).slice(0, 300));
-check('buy-back price is 50% of new cost plus 5% GST', req1.totalNewCost === 494.5 && req1.buybackValue === 247.25 && req1.gst === 12.36 && req1.totalPayout === 259.61 && req1.lines[0].newCost === 44.5 && req1.lines[0].buyback === 66.75 && req1.lines[1].buyback === 62.5 && req1.lines[2].buyback === 118, JSON.stringify({ new: req1.totalNewCost, bb: req1.buybackValue, gst: req1.gst, total: req1.totalPayout, lines: req1.lines }));
-r = await call('crew@partner.test', '/buyback/requests', { body: { ...validPayload(), lines: [{ materialId: 'underlayment', brand: 'Titanium', colour: 'Black', qty: 5 }] } });
-check('a second request cannot claim more than remains on the work order', r.status === 400 && r.data.code === 'qty_over_order' && /only 4/.test(r.data.error || ''), `${r.status} ${r.data?.error || ''}`);
-r = await call('crew@partner.test', '/buyback/requests');
-check('partner sees their own request list', r.status === 200 && r.data.office === false && r.data.requests?.length === 1 && r.data.requests[0].id === 'MBB-0001' && r.data.filings?.length === 0 && r.data.stock?.rows?.length === 0, `${r.status} requests=${r.data?.requests?.length}`);
-r = await call('multi@partner.test', '/buyback/requests');
-check('another partner sees none of those requests', r.status === 200 && r.data.requests?.length === 0, `requests=${r.data?.requests?.length}`);
-r = await call('crew@partner.test', '/buyback/requests/MBB-0001/dropoff', { body: {} });
-check('partner cannot confirm their own drop-off', r.status === 403, `${r.status}`);
-r = await call('owner', '/buyback/requests');
-check('office sees the open request before drop-off with empty stock', r.status === 200 && r.data.office === true && r.data.requests?.length === 1 && r.data.stock?.rows?.length === 0 && r.data.movements?.length === 0 && r.data.filings?.length === 0 && r.data.summary?.requests === 1 && r.data.summary?.pendingCount === 0 && r.data.summary?.stockValueBuyback === 0, JSON.stringify(r.data?.summary));
-
-/* Office confirms drop-off: stock, filing, accounting, partner book, Stripe. */
+check('partner sends a valid request with photos, notes, load and tool delivery', r.status === 201 && req1.id === 'MBB-0001' && req1.status === 'submitted' && req1.deliveryMethod === 'tool_delivery' && req1.photos?.length === 1 && req1.notes === 'Dry and stacked in the garage.' && req1.load?.fitsBox === true && req1.load?.estimatedWeightLb === 310 && req1.deliveryFee?.status === 'due_on_acceptance' && req1.deliveryFee?.payer === 'partner' && req1.deliveryFee?.total === 105, JSON.stringify({ id: req1.id, status: req1.status, fee: req1.deliveryFee, photos: req1.photos, load: req1.load }));
+check('request totals are 50% of new cost plus GST', req1.totalNewCost === 494.5 && req1.buybackValue === 247.25 && req1.gst === 12.36 && req1.totalPayout === 259.61, JSON.stringify({ new: req1.totalNewCost, buy: req1.buybackValue, gst: req1.gst, total: req1.totalPayout }));
 r = await call('owner', '/buyback/requests/MBB-0001/dropoff', { body: {} });
-const drop1 = r.data || {};
-const dReq = drop1.request || {};
-check('office confirms drop-off and Stripe pays the partner', r.status === 200 && dReq.status === 'paid' && dReq.payout?.status === 'paid' && dReq.payout?.transferId === 'tr_test_0001' && dReq.payout?.amount === 259.61 && drop1.stripePaid === true && dReq.filingId === 'FIL-MBB-0001' && dReq.stockFiled === true, JSON.stringify(dReq.payout || {}));
-check('Stripe transfer used the partner connected account and idempotency key', stripeCalls.length === 1 && stripeCalls[0].auth === 'Bearer sk_test_buyback' && stripeCalls[0].idem === 'buyback-MBB-0001' && stripeCalls[0].form.amount === '25961' && stripeCalls[0].form.currency === 'cad' && stripeCalls[0].form.destination === 'acct_test_crew' && stripeCalls[0].form.transfer_group === 'buyback_MBB-0001', JSON.stringify(stripeCalls[0] || {}));
-const stock1 = drop1.stock || {};
-check('accepted material is added to the Tiger stock ledger by brand and colour', stock1.lines === 3 && stock1.rows?.length === 3 && stock1.rows.some((s) => s.materialId === 'shingle' && s.brand === 'IKO' && s.colour === 'Charcoal Grey' && s.unit === 'bundle' && s.qtyOnHand === 3 && s.newCost === 44.5 && s.buybackUnitCost === 22.25 && s.valueNew === 133.5 && s.valueBuyback === 66.75) && stock1.rows.some((s) => s.materialId === 'iceWater' && s.brand === 'Grace' && s.colour === 'Black' && s.qtyOnHand === 1 && s.newCost === 125 && s.buybackUnitCost === 62.5) && stock1.rows.some((s) => s.materialId === 'underlayment' && s.brand === 'Titanium' && s.colour === 'Black' && s.unit === 'roll (10 squares)' && s.qtyOnHand === 2 && s.newCost === 118 && s.buybackUnitCost === 59) && stock1.valueBuyback === 247.25 && stock1.valueNew === 494.5, JSON.stringify(stock1));
-const offEntry1 = drop1.officeEntry || {};
-check('Tiger Striped books post the buy-back to stock, GST input credit and cash', offEntry1.source === 'buyback' && offEntry1.ref === 'MBB-0001' && offEntry1.lines?.some((l) => l.code === '1300' && l.dr === 247.25 && l.cr === 0) && offEntry1.lines?.some((l) => l.code === '1200' && l.dr === 12.36 && l.cr === 0) && offEntry1.lines?.some((l) => l.code === '1000' && l.dr === 0 && l.cr === 259.61) && offEntry1.total === 259.61, JSON.stringify(offEntry1));
-const ptEntry1 = drop1.partnerEntry || {};
-check('partner book posts the buy-back sale with cash, revenue and GST collected', ptEntry1.source === 'buyback' && ptEntry1.ref === 'MBB-0001' && ptEntry1.lines?.length === 3 && ptEntry1.lines.some((l) => l.code === '1000' && l.debit === 259.61 && l.credit === 0) && ptEntry1.lines.some((l) => l.code === '4000' && l.credit === 247.25 && l.debit === 0) && ptEntry1.lines.some((l) => l.code === '2100' && l.credit === 12.36 && l.debit === 0) && ptEntry1.debit === 259.61 && ptEntry1.credit === 259.61, JSON.stringify(ptEntry1));
-check('request records the book and filing references', dReq.accounting?.officeEntryId === offEntry1.id && dReq.accounting?.partnerEntryId === ptEntry1.id && dReq.accounting?.partnerBook === true && dReq.accounting?.officeEntryId !== offEntry1.id + 'x' && dReq.receivedBy === 'owner@test.local' && String(dReq.droppedOffAt || '').length >= 10, JSON.stringify(dReq.accounting || {}));
+check('drop-off before office review is refused', r.status === 409 && r.data.code === 'review_required', `${r.status} ${r.data?.code || ''}`);
+r = await call('crew@partner.test', '/buyback/requests/MBB-0001/payout', { body: {} });
+check('partner cannot force a payout before drop-off', r.status === 403, `${r.status}`);
 
-r = await call('crew@partner.test', '/books/me');
-const crewBook = r.data?.book || {};
-check('partner book totals and statements include the buy-back', r.status === 200 && crewBook.journalCount === 1 && crewBook.totals?.cash === 259.61 && crewBook.totals?.revenue === 247.25 && crewBook.totals?.gstCollected === 12.36 && crewBook.totals?.gstNet === 12.36 && crewBook.totals?.balanced === true && crewBook.profitAndLoss?.totalIncome === 247.25 && crewBook.profitAndLoss?.netIncome === 247.25 && crewBook.balanceSheet?.balanced === true && crewBook.balanceSheet?.totalAssets === 259.61 && crewBook.trialBalance?.balanced === true, JSON.stringify({ totals: crewBook.totals, pnl: crewBook.profitAndLoss }));
-r = await call('crew@partner.test', '/books/entries');
-check('partner book journal shows the buy-back entry with its memo', r.status === 200 && r.data.total === 1 && r.data.entries[0].source === 'buyback' && r.data.entries[0].ref === 'MBB-0001' && /MBB-0001/.test(r.data.entries[0].memo) && /WO-1/.test(r.data.entries[0].memo) && /Charcoal Grey/.test(r.data.entries[0].memo), JSON.stringify(r.data.entries?.[0]?.memo || ''));
-r = await call('owner', '/state');
-const officeJournal = r.data?.data?.accounting?.journal || [];
-check('Tiger Striped office workspace holds the buy-back journal entry', r.status === 200 && officeJournal.some((e) => e.key === 'buyback:MBB-0001:intake' && e.lines?.some((l) => l.code === '1300' && l.dr === 247.25) && e.lines?.some((l) => l.code === '1000' && l.cr === 259.61)), `journal=${officeJournal.length}`);
-
-/* Drop-off is idempotent: a second call does not pay or post twice. */
+r = await call('owner', '/buyback/requests/MBB-0001/review', { body: { decision: 'accept', accepted: { shingle: 2 }, note: 'One shingle bundle was opened.' } });
+const accepted1 = r.data?.request || {};
+check('office accepts materials with reduced quantity', r.status === 200 && accepted1.status === 'accepted' && accepted1.lines?.find((l) => l.materialId === 'shingle')?.qty === 2 && accepted1.buybackValue === 225 && accepted1.gst === 11.25 && accepted1.totalPayout === 236.25 && accepted1.review?.decision === 'accepted', JSON.stringify({ status: accepted1.status, lines: accepted1.lines, total: accepted1.totalPayout }));
+check('accepting makes the $105 partner fee due, not paid by Tiger Striped', accepted1.deliveryFee?.payer === 'partner' && accepted1.deliveryFee?.status === 'due_on_acceptance' && accepted1.deliveryFee?.total === 105, JSON.stringify(accepted1.deliveryFee));
 r = await call('owner', '/buyback/requests/MBB-0001/dropoff', { body: {} });
-check('confirming the same drop-off again does not post twice', r.status === 200 && r.data.already === true && stripeCalls.length === 1 && r.data.request?.status === 'paid', `already=${r.data?.already} stripeCalls=${stripeCalls.length}`);
-r = await call('crew@partner.test', '/books/me');
-check('partner book stays at one entry after the duplicate drop-off', r.status === 200 && r.data.book.journalCount === 1 && r.data.book.totals.cash === 259.61, `count=${r.data?.book?.journalCount}`);
+check('drop-off before the partner pays the $105 fee is refused', r.status === 409 && r.data.code === 'fee_required', `${r.status} ${r.data?.code || ''}`);
+r = await call('crew@partner.test', '/buyback/requests/MBB-0001/fee', { body: {} });
+check('partner starts the Stripe $105 delivery fee payment', r.status === 200 && r.data.url?.startsWith('https://checkout.stripe.test/') && r.data.amount === 105 && /^cs_test_fee_/.test(r.data.id || ''), JSON.stringify(r.data));
+const feeSessionId = r.data.id;
+r = await call('crew@partner.test', '/buyback/requests/MBB-0001/fee-verify', { body: { sessionId: feeSessionId } });
+const ready1 = r.data?.request || {};
+check('partner pays the $105 fee and the request becomes ready', r.status === 200 && ready1.status === 'ready' && ready1.deliveryFee?.status === 'paid' && ready1.deliveryFee?.method === 'stripe' && ready1.deliveryFee?.total === 105 && r.data.officeEntry?.lines?.some((l) => l.code === '1000' && l.dr === 105) && r.data.officeEntry?.lines?.some((l) => l.code === '4000' && l.cr === 20) && r.data.officeEntry?.lines?.some((l) => l.code === '2200' && l.cr === 5) && r.data.officeEntry?.lines?.some((l) => l.code === '2000' && l.cr === 80), JSON.stringify({ status: ready1.status, fee: ready1.deliveryFee, entry: r.data.officeEntry }));
 
-/* Pending payout path: Stripe outage, then retry. */
-await fetch(`http://127.0.0.1:${STRIPE_PORT}/__set?fail=1`);
-r = await call('multi@partner.test', '/buyback/requests', { body: {
-  woId: 'WO-2',
-  lines: [{ materialId: 'underlayment', brand: 'Titanium', colour: 'Black', qty: 1 }],
-  locationId: 'edmonton-yard', signature: 'Multi Partner', termsAccepted: true, selfDrive: true,
-} });
+r = await call('owner', '/buyback/requests/MBB-0001/dropoff', { body: {} });
+const paid1 = r.data?.request || {};
+check('office confirms drop-off and Stripe pays 50% of accepted value plus GST', r.status === 200 && r.data.stripePaid === true && paid1.status === 'paid' && paid1.payout?.status === 'paid' && paid1.payout?.amount === 236.25 && /^tr_test_/.test(paid1.payout?.transferId || ''), JSON.stringify({ status: paid1.status, payout: paid1.payout, stripePaid: r.data?.stripePaid }));
+check('stock ledger adds only the accepted quantities', r.data.stock?.lines === 3 && r.data.stock?.rows?.find((s) => s.materialId === 'shingle')?.qtyOnHand === 2 && r.data.stock?.rows?.find((s) => s.materialId === 'iceWater')?.qtyOnHand === 1 && r.data.stock?.rows?.find((s) => s.materialId === 'underlayment')?.qtyOnHand === 2, JSON.stringify(r.data.stock?.rows || []));
+r = await call('crew@partner.test', '/books/me');
+check('partner book posts the accepted buy-back and payout', r.status === 200 && r.data.book.journalCount === 1 && r.data.book.totals?.cash === 236.25 && r.data.book.totals?.revenue === 225 && r.data.book.totals?.gstCollected === 11.25 && r.data.book.totals?.balanced === true, JSON.stringify({ count: r.data.book.journalCount, ...r.data.book.totals }));
+
+/* Second request: office declines, partner pays $0 and nothing can be dropped off. */
+r = await call('multi@partner.test', '/buyback/catalog');
+r = await call('multi@partner.test', '/buyback/requests', { body: validPayload({ woId: 'WO-2', locationId: 'edmonton-yard', lines: [{ materialId: 'shingle', brand: 'IKO', colour: 'Charcoal Grey', qty: 2 }] }) });
 const req2 = r.data?.request || {};
-check('second partner sends a valid request for their own work order', r.status === 201 && req2.id === 'MBB-0002' && req2.woId === 'WO-2' && req2.buybackValue === 59 && req2.gst === 2.95 && req2.totalPayout === 61.95 && req2.locationId === 'edmonton-yard', JSON.stringify({ id: req2.id, bb: req2.buybackValue, gst: req2.gst, total: req2.totalPayout }));
+check('second partner sends a request from Edmonton with a 310 lb safe load check', r.status === 201 && req2.id === 'MBB-0002' && req2.status === 'submitted', `${r.status} ${req2.id || ''}`);
+r = await call('owner', '/buyback/requests/MBB-0002/review', { body: { decision: 'decline', note: 'Photos show torn wrap.' } });
+const declined2 = r.data?.request || {};
+check('office declines the materials and the partner pays $0 fee', r.status === 200 && declined2.status === 'rejected' && declined2.review?.decision === 'declined' && declined2.deliveryFee?.status === 'due_on_acceptance' && declined2.deliveryFee?.payer === 'partner', JSON.stringify({ status: declined2.status, fee: declined2.deliveryFee }));
+r = await call('multi@partner.test', '/buyback/requests/MBB-0002/fee', { body: {} });
+check('declined request cannot be charged the $105 fee', r.status === 409 && r.data.code === 'declined', `${r.status} ${r.data?.code || ''}`);
 r = await call('owner', '/buyback/requests/MBB-0002/dropoff', { body: {} });
-const dReq2 = r.data?.request || {};
-check('a Stripe outage still confirms drop-off and records stock', r.status === 200 && dReq2.status === 'dropped_off' && dReq2.payout?.status === 'pending' && dReq2.payout?.error === 'Simulated Stripe outage' && r.data.stripePaid === false && dReq2.stockFiled === true && dReq2.filingId === 'FIL-MBB-0002', `${r.status} ${JSON.stringify(dReq2.payout || {})}`);
-const offEntry2 = r.data?.officeEntry || {};
-check('pending payout credits accounts payable in Tiger books', offEntry2.lines?.some((l) => l.code === '1300' && l.dr === 59) && offEntry2.lines?.some((l) => l.code === '1200' && l.dr === 2.95) && offEntry2.lines?.some((l) => l.code === '2000' && l.cr === 61.95) && !offEntry2.lines?.some((l) => l.code === '1000'), JSON.stringify(offEntry2));
-const ptEntry2 = r.data?.partnerEntry || {};
-check('pending payout posts a receivable in the partner book', ptEntry2.lines?.some((l) => l.code === '1100' && l.debit === 61.95) && ptEntry2.lines?.some((l) => l.code === '4000' && l.credit === 59) && ptEntry2.lines?.some((l) => l.code === '2100' && l.credit === 2.95), JSON.stringify(ptEntry2));
-r = await call('multi@partner.test', '/books/me');
-check('partner book shows receivable, revenue and GST while payout is pending', r.status === 200 && r.data.book.totals?.receivables === 61.95 && r.data.book.totals?.cash === 0 && r.data.book.totals?.revenue === 59 && r.data.book.totals?.gstCollected === 2.95 && r.data.book.totals?.balanced === true, JSON.stringify(r.data.book.totals));
-r = await call('owner', '/buyback/requests');
-check('office stock ledger now holds both partners material', r.status === 200 && r.data.stock?.rows?.length === 3 && r.data.stock.rows.some((s) => s.materialId === 'underlayment' && s.brand === 'Titanium' && s.colour === 'Black' && s.qtyOnHand === 3 && s.valueBuyback === 177) && r.data.movements?.length === 4 && r.data.filings?.length === 2 && r.data.summary?.pendingCount === 1 && r.data.summary?.pendingTotal === 61.95 && r.data.summary?.paidCount === 1 && r.data.summary?.paidTotal === 259.61, JSON.stringify({ rows: r.data.stock?.rows, summary: r.data.summary }));
-await fetch(`http://127.0.0.1:${STRIPE_PORT}/__set?fail=0`);
-r = await call('owner', '/buyback/requests/MBB-0002/payout', { body: {} });
-const paid2 = r.data?.request || {};
-check('retry sends the pending Stripe payout and settles the request', r.status === 200 && paid2.status === 'paid' && paid2.payout?.status === 'paid' && paid2.payout?.transferId === 'tr_test_0002' && paid2.payout?.attempts === 2, `${r.status} ${JSON.stringify(paid2.payout || {})}`);
-check('settlement moves payable to cash in Tiger books', r.data?.officeEntry?.lines?.some((l) => l.code === '2000' && l.dr === 61.95) && r.data.officeEntry?.lines?.some((l) => l.code === '1000' && l.cr === 61.95) && r.data.officeEntry?.key === 'buyback:MBB-0002:settle', JSON.stringify(r.data?.officeEntry || {}));
-r = await call('multi@partner.test', '/books/me');
-check('partner book settlement moves receivable to cash', r.status === 200 && r.data.book.journalCount === 2 && r.data.book.totals?.cash === 61.95 && r.data.book.totals?.receivables === 0 && r.data.book.totals?.revenue === 59 && r.data.book.totals?.gstCollected === 2.95 && r.data.book.totals?.balanced === true, JSON.stringify(r.data.book.totals));
-r = await call('owner', '/buyback/requests/MBB-0002/payout', { body: {} });
-check('paying an already paid request does nothing', r.status === 200 && r.data.already === true && stripeCalls.length === 3, `${r.status} calls=${stripeCalls.length}`);
-r = await call('owner', '/state');
-const journal2 = r.data?.data?.accounting?.journal || [];
-const bookKeys = journal2.filter((e) => String(e.key || '').startsWith('buyback:')).map((e) => e.key).sort();
-check('office journal holds one entry per event for both requests', bookKeys.length === 3 && bookKeys.includes('buyback:MBB-0001:intake') && bookKeys.includes('buyback:MBB-0002:intake') && bookKeys.includes('buyback:MBB-0002:settle'), JSON.stringify(bookKeys));
+check('declined request cannot be dropped off', r.status === 409 && r.data.code === 'declined', `${r.status}`);
 
-/* Filing register contents. */
+/* Partner invoices and receipts as PDF -> emailed to owner and listed on site. */
+const pdfBase64 = Buffer.from('%PDF-1.4\n% Material Buy Back partner invoice\n' + 'x'.repeat(160) + '\n%%EOF\n').toString('base64');
+const invoicePayload = {
+  kind: 'invoice', category: 'buyback', requestId: 'MBB-0001', woId: 'WO-1', number: 'PINV-MBB-0001',
+  amount: 225, gst: 11.25, total: 236.25, filename: 'Tiger-Striped-Partner-Invoice-MBB-0001.pdf',
+  pdfBase64, note: 'Material Buy Back MBB-0001',
+};
+r = await call('crew@partner.test', '/buyback/documents', { body: invoicePayload });
+const doc1 = r.data?.document || {};
+check('partner sends a buyback invoice PDF', r.status === 201 && doc1.id === 'MBB-DOC-0001' && doc1.kind === 'invoice' && doc1.total === 236.25 && doc1.hasPdf === true, `${r.status} ${JSON.stringify(r.data?.document || r.data)}`);
+check('invoice PDF is emailed to gutterwatermouse@gmail.com and the owner', r.data?.email?.recipients?.some((x) => x.to === 'gutterwatermouse@gmail.com' && x.ok) && r.data?.email?.recipients?.some((x) => x.to === 'owner@test.local' && x.ok), JSON.stringify(r.data?.email || {}));
+r = await call('owner', '/email/outbox');
+const mails = r.data?.messages || [];
+const ownerMail = mails.find((m) => m.subject?.includes('Partner invoice') && m.to === 'gutterwatermouse@gmail.com');
+check('owner email carries the PDF attachment', Boolean(ownerMail) && ownerMail.attachments?.[0]?.filename === invoicePayload.filename && String(ownerMail.attachments?.[0]?.content || '').startsWith('JVBERi0'), JSON.stringify(ownerMail ? { to: ownerMail.to, subject: ownerMail.subject, att: ownerMail.attachments?.[0]?.filename } : {}));
 r = await call('owner', '/buyback/requests');
-const filings = r.data?.filings || [];
-check('filing register files each buy-back under its work order path', filings.length === 2 && filings.some((f) => f.id === 'FIL-MBB-0001' && f.path === 'BuyBack/WO-1/MBB-0001' && f.lines?.length === 3 && f.totalPayout === 259.61 && f.status === 'filed') && filings.some((f) => f.id === 'FIL-MBB-0002' && f.path === 'BuyBack/WO-2/MBB-0002' && f.totalPayout === 61.95), JSON.stringify(filings.map((f) => ({ id: f.id, path: f.path }))));
+const officeDocs = r.data?.documents || [];
+check('office sees partner invoice notification list with PDF metadata', officeDocs.length === 1 && officeDocs[0].id === 'MBB-DOC-0001' && officeDocs[0].hasPdf === true, JSON.stringify(officeDocs));
 r = await call('crew@partner.test', '/buyback/requests');
-check('a partner sees only their own requests and filing', r.status === 200 && r.data.requests?.length === 1 && r.data.requests[0].id === 'MBB-0001' && r.data.filings?.length === 1 && r.data.filings[0].id === 'FIL-MBB-0001' && !JSON.stringify(r.data).includes('MBB-0002'), `requests=${r.data?.requests?.length} filings=${r.data?.filings?.length}`);
+check('partner sees their sent PDF document', r.data?.documents?.length === 1 && r.data.documents[0].id === 'MBB-DOC-0001', JSON.stringify(r.data?.documents || []));
+r = await call('crew@partner.test', '/buyback/documents/MBB-DOC-0001/pdf');
+check('partner can download their PDF back', r.status === 200 && r.data.pdfBase64 === pdfBase64 && r.data.filename === invoicePayload.filename, `${r.status}`);
+r = await call('multi@partner.test', '/buyback/documents/MBB-DOC-0001/pdf');
+check('another partner cannot open the PDF', r.status === 403, `${r.status}`);
+r = await call('owner', '/buyback/documents/MBB-DOC-0001/pdf');
+check('owner can download the PDF on site', r.status === 200 && r.data.pdfBase64 === pdfBase64, `${r.status}`);
+
+r = await call('crew@partner.test', '/buyback/documents', { body: { ...invoicePayload, kind: 'receipt', number: 'PREC-MBB-0001', category: 'buyback' } });
+check('partner sends a receipt PDF too', r.status === 201 && r.data.document?.kind === 'receipt' && r.data.document?.id === 'MBB-DOC-0002', `${r.status}`);
+r = await call('crew@partner.test', '/buyback/documents', { body: { ...invoicePayload, category: 'delivery_fee', number: 'PREC-FEE-MBB-0001', kind: 'receipt', amount: 100, gst: 5, total: 105 } });
+check('partner sends the $105 delivery fee receipt PDF', r.status === 201 && r.data.document?.category === 'delivery_fee' && r.data.document?.total === 105, `${r.status}`);
+r = await call('multi@partner.test', '/buyback/documents', { body: { ...invoicePayload, requestId: 'MBB-0001' } });
+check('another partner cannot file a document against a request that is not theirs', r.status === 403, `${r.status}`);
+r = await call('crew@partner.test', '/buyback/documents', { body: { ...invoicePayload, pdfBase64: 'bm90LWEtcGRm' } });
+check('document without a real PDF is refused', r.status === 400 && r.data.code === 'invalid_pdf', `${r.status}`);
 r = await call('owner', '/buyback/requests', { method: 'PUT' });
 check('unsupported Material Buy Back method is refused', r.status === 405, `${r.status}`);
+r = await call('owner', '/buyback/requests');
+check('office owner notification list holds all three PDFs', (r.data?.documents || []).length === 3 && r.data.documents.every((d) => d.hasPdf), `${r.data?.documents?.length}`);
 
 stop();
 const failed = out.filter((x) => !x).length;

@@ -132,6 +132,7 @@
               ${kv("Customer since", c.since || "\u2014")}
               ${kv("Review texts", c.reviewTextOptIn ? "Customer agreed" : "No agreement on file")}
               ${kv("Record", c.id)}
+              ${cfCustomerRows(get(), c)}
             </div>
           </div>
 

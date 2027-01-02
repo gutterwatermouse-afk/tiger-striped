@@ -7,7 +7,7 @@
 // different key makes no code at all.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { totpCode } from '../shared/totp.js';
 
@@ -91,6 +91,25 @@ assert.equal(againBody.twoFactor, true, 'the sign-in did not ask for a code');
 const opened = await post('/login/2fa', { pending: againBody.pending, code: await totpCode(secret) });
 assert.equal(opened.status, 200, `the code was answered ${opened.status}: ${await opened.clone().text()}`);
 console.log('the code still opens the office with the key that sealed it');
+
+/* ---------- 3b. A plain-text secret from before the key is sealed on the next code ---------- */
+
+await stop();
+const legacy = JSON.parse(readFileSync(DATA, 'utf8'));
+legacy.users[OWNER].totpSecret = secret;
+writeFileSync(DATA, JSON.stringify(legacy));
+assert.ok(readFileSync(DATA, 'utf8').includes(secret), 'the test could not seed a plain-text secret');
+await start(KEY);
+const oldLogin = await post('/login', { email: OWNER, password: PASSWORD });
+const oldBody = await oldLogin.json();
+assert.equal(oldBody.twoFactor, true, 'the legacy sign-in did not ask for a code');
+const oldOpen = await post('/login/2fa', { pending: oldBody.pending, code: await totpCode(secret) });
+assert.equal(oldOpen.status, 200, `the legacy code was answered ${oldOpen.status}`);
+const resealedRaw = readFileSync(DATA, 'utf8');
+const resealedUser = JSON.parse(resealedRaw).users[OWNER];
+assert.ok(String(resealedUser.totpSecret).startsWith('enc:v1:'), 'the plain-text secret was not sealed after the code was accepted');
+assert.ok(!resealedRaw.includes(secret), 'the plain-text secret is still in the record after resealing');
+console.log('a plain-text secret from before the key is sealed after the next correct code');
 
 /* ---------- 4. A copy with another key makes no code ---------- */
 

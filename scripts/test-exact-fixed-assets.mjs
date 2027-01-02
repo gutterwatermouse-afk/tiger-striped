@@ -92,7 +92,7 @@ const seeded = await api('/state', {
   body: JSON.stringify({
     data: {
       cleanSlate: true,
-      resetEpoch: '2026-11-21-zero-9',
+      resetEpoch: '2026-11-21-zero-4',
       customers: [],
       invoices: [],
       escrows: [],

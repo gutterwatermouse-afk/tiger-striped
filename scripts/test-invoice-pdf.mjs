@@ -160,10 +160,8 @@ try {
     const m = /\$([\d,]+\.\d{2})/.exec(text.slice(at, at + 170));
     return m ? Number(m[1].replace(/,/g, '')) : NaN;
   };
-  const payState = await page.evaluate((key) => {
-    const s = JSON.parse(localStorage.getItem(key) || '{}');
-    return (s.invoices || [])[0] || {};
-  }, KEY);
+  const paySaved = await readState(page);
+  const payState = (paySaved.invoices || [])[0] || {};
   const paySavings = Math.round((((Number(payState.rateReturn) || 0) + (Number(payState.profitShare) || 0)) * 1.05) * 100) / 100;
   const payBill = Math.round((Number(payState.amount) || 0) * 1.05 * 100) / 100;
   const checkPaySheet = (text, where) => {

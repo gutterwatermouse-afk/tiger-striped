@@ -46,6 +46,12 @@ export function createSessions(io) {
   const listByEmail = async (email) => {
     const want = String(email || '').trim().toLowerCase();
     if (!want) return [];
+    /* A storage adapter may keep a small list per account, so a sign-in reads
+       one list instead of every session in the bucket. */
+    if (typeof io.listByEmail === 'function') {
+      const rows = await io.listByEmail(want);
+      return (Array.isArray(rows) ? rows : []).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+    }
     const out = [];
     for (const key of await io.list()) {
       const sid = String(key).replace(/\.json$/, '');
@@ -62,6 +68,7 @@ export function createSessions(io) {
   const delByEmail = async (email) => {
     const want = String(email || '').trim().toLowerCase();
     if (!want) return 0;
+    if (typeof io.delByEmail === 'function') return Number(await io.delByEmail(want)) || 0;
     let gone = 0;
     for (const key of await io.list()) {
       const sid = String(key).replace(/\.json$/, '');
@@ -74,5 +81,18 @@ export function createSessions(io) {
     return gone;
   };
 
-  return { get, put, del, delByEmail, listByEmail };
+  /* Every stored sign-in row, for the owner's read-only counter. It reads
+     only; expired rows are filtered where the count is made. */
+  const listAll = async () => {
+    const out = [];
+    for (const key of await io.list()) {
+      const sid = String(key).replace(/\.json$/, '');
+      if (!SAFE.test(sid)) continue;
+      const row = await get(sid);
+      if (row) out.push({ sid, ...row });
+    }
+    return out;
+  };
+
+  return { get, put, del, delByEmail, listByEmail, listAll };
 }

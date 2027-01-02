@@ -24,6 +24,7 @@ const RULES = {
   publicWrite: [{ limit: 60, ms: MINUTE }, { limit: 600, ms: HOUR }],
   adsTrack: [{ limit: 180, ms: MINUTE }, { limit: 900, ms: HOUR }],
   webhook: [{ limit: 300, ms: MINUTE }, { limit: 6000, ms: HOUR }],
+  apiKey: [{ limit: 300, ms: MINUTE }, { limit: 6000, ms: HOUR }],
   scim: [{ limit: 600, ms: MINUTE }, { limit: 12000, ms: HOUR }],
   publicDefault: [{ limit: 120, ms: MINUTE }, { limit: 1200, ms: HOUR }],
   watch: [{ limit: 60, ms: MINUTE }, { limit: 600, ms: HOUR }],
@@ -80,7 +81,9 @@ export const doorLimit = ({ cls, key, now = Date.now() }) => {
    address, even when the browser also holds a session cookie. */
 export const publicDoorClass = (first, second, third, method) => {
   if (first === 'health') return 'health';
-  if ((first === 'dpa' || first === 'location') && method === 'GET') return 'publicRead';
+  if (first === 'v1' && method === 'GET') return 'apiKey';
+  if ((first === 'dpa' || first === 'location' || first === 'vendors' || first === 'vendors.txt' || first === 'dependencies' || first === 'dependencies.txt' || first === 'pci' || first === 'pci.txt' || first === 'gdpr' || first === 'gdpr.txt' || first === 'policies' || first === 'policies.txt' || first === 'encryption' || first === 'encryption.txt' || first === 'trust' || first === 'trust.txt' || first === 'questionnaire' || first === 'questionnaire.txt' || first === 'questionnaire.csv') && method === 'GET') return 'publicRead';
+  if (first === 'audit' && (second === 'retention' || second === 'retention.txt') && method === 'GET') return 'publicRead';
   if (first === 'status' && method === 'GET') return 'publicRead';
   if (first === 'public') return 'publicRead';
   if (first === 'share') {
@@ -101,6 +104,7 @@ export const publicDoorClass = (first, second, third, method) => {
   if (first === 'watch' && second === 'report' && method === 'POST') return 'watch';
   if (first === 'booking' && !second && method === 'POST') return 'booking';
   if (first === 'quote-accept' && method === 'POST') return 'publicWrite';
+  if (first === 'quote-pick' && method === 'POST') return 'publicWrite';
   if (first === 'email' && second === 'webhook' && method === 'POST') return 'webhook';
   if (first === 'ads' && second === 'track' && method === 'POST') return 'adsTrack';
   if (first === 'ads' && second === 'tier') return method === 'GET' ? 'publicRead' : (method === 'POST' ? 'publicWrite' : null);
@@ -122,12 +126,14 @@ export const officeDoorClass = (first, second, method) => {
   if (first === 'email' && !second && method === 'POST') return 'emailSend';
   if ((first === 'team' && method === 'POST')
     || first === 'backups'
+    || first === 'bulk-import'
     || first === 'export'
     || (first === 'erase' && method === 'POST')
     || (first === 'retention' && method === 'POST')
-    || (first === 'audit' && (second === 'export' || second === 'freeze'))
+    || (first === 'audit' && (second === 'export' || second === 'freeze' || second === 'opened'))
     || (first === 'incident' && method === 'POST')
-    || (first === 'status' && method === 'POST')) return 'officeHeavy';
+    || (first === 'status' && method === 'POST')
+    || ((first === 'api-keys' || first === 'webhooks' || first === 'approvals' || first === 'pci' || first === 'gdpr' || first === 'policies') && method === 'POST')) return 'officeHeavy';
   return 'signedIn';
 };
 

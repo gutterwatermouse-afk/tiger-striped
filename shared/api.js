@@ -1,6 +1,6 @@
 // The office API, written once against Web-standard Request/Response so the same
 // routes run on the local server and on Cloudflare.
-import { assemble, split, rowHash, hasRows, leanData, leanFrom, rowCounts, rowIndexOf, isRowCounts, KEPT_IN_LEAN, prepareAudit, auditCutoff, AUDIT_KEEP_MONTHS, auditOrder, sealAuditLines, verifyAuditChain } from './rows.js';
+import { assemble, split, rowHash, hasRows, leanData, leanFrom, rowCounts, rowIndexOf, isRowCounts, KEPT_IN_LEAN, prepareAudit, auditCutoff, AUDIT_KEEP_MONTHS, auditOrder, sealAuditLines, resealAuditLines, auditRepairSafe, verifyAuditChain } from './rows.js';
 import { cookieReader, cookieHeader, hashPassword, randomId } from './auth.js';
 import { publicPartnerData } from './shares.js';
 import { payRun, rerun, t4s, pd7a, register, reviewPack, filingChecklist } from './payroll.js';
@@ -13,13 +13,27 @@ import { SCIM_USER_SCHEMA, SCIM_LIST_SCHEMA, SCIM_ERROR_SCHEMA, scimTokenHash, s
 import { roleTableOf, peopleOf, roleOf, cleanRoleInput, screenView, restoreScreenHidden, screenRowAllowed } from './roles.js';
 import { adminAllowlistOf, cleanAllowlist, ipInList, adminIpBlocked, ADMIN_IP_MESSAGE } from './ip-allowlist.js';
 import { buildOfficeExport, officeZipStream, ZIP_MAX_BYTES } from './office-export.js';
+import { buildAccountingExport, accountingZipStream } from './accounting-export.js';
+import { CUSTOM_FIELD_TARGETS, CUSTOM_FIELD_TYPES, CUSTOM_FIELD_LIMITS, customFieldsOf, planCustomFieldAction } from './custom-fields.js';
+import { APPROVAL_LIMITS, APPROVAL_DEFAULT_RULE, approvalsOf, planApprovalAction, planInvoiceGate, docBelongsToHeld } from './approvals.js';
 import { RETENTION_TYPES, cleanRetentionInput, retentionMetaOf, planRetention, applyRetention, sweepRetention, summarizeRetention, scrubPhotoRefs } from './retention.js';
 import { findCustomerRecords } from './erasure.js';
 import { DPA_STATUS, DPA_VERSION, DPA_UPDATED, DPA_SECTIONS, SUBPROCESSORS, dpaText } from './dpa.js';
 import { LOCATION_STATUS, LOCATION_VERSION, LOCATION_UPDATED, LOCATION_FACTS, LOCATION_SECTIONS, LOCATION_DECISIONS, locationText } from './location.js';
+import { VENDORS_VERSION, VENDORS_UPDATED, VENDOR_STATUSES, VENDOR_REVIEW_STATUSES, vendorList, vendorSummary, vendorsText } from './vendors.js';
+import { DEPENDENCIES_VERSION, DEPENDENCIES_UPDATED, CHECK_LIMITS, dependencyPayload, dependenciesText, dependencySummary, cleanDependencyCheck } from './dependencies.js';
+import { PCI_VERSION, PCI_UPDATED, PCI_LIMITS, pciPayload, pciText, cleanPciAttestation, cleanPciAttestations } from './pci.js';
+import { GDPR_VERSION, GDPR_UPDATED, GDPR_LIMITS, gdprPayload, gdprText, cleanGdprAttestation, cleanGdprAttestations } from './gdpr.js';
+import { POLICIES_VERSION, POLICIES_UPDATED, policiesPayload, policiesText, cleanPolicySignoff, cleanPolicySignoffs, cleanHipaaDecision, cleanHipaaRecord, policyById } from './policies.js';
+import { ENCRYPTION_VERSION, ENCRYPTION_UPDATED, encryptionPayload, encryptionText } from './encryption.js';
+import { AUDIT_POLICY_VERSION, AUDIT_POLICY_UPDATED, AUDIT_POLICY_READ_LOG_KEEP, auditPolicyPayload, auditPolicyText } from './audit-policy.js';
+import { TRUST_VERSION, TRUST_UPDATED, TRUST_QUESTIONS, trustText } from './trust.js';
+import { QUESTIONNAIRE_VERSION, QUESTIONNAIRE_UPDATED, QUESTIONNAIRE_QUESTIONS, questionnaireSummary, questionnaireSections, questionnaireText, questionnaireCsv } from './questionnaire.js';
 import { clientIp as adTrackIp, publicDoorClass, officeDoorClass, doorLimit } from './rate-limit.js';
 import { copyOffsiteNow, downloadLatestOffsiteBackup, offsiteConfig, offsiteStatusPublic } from './offsite.js';
 import { environmentInfo } from './environment.js';
+import { planBulkImport } from './bulk-import.js';
+import { API_RESOURCES, WEBHOOK_EVENTS, WEBHOOK_EVENT_KEYS, newApiKey, parseApiKeyToken, newWebhookSecret, cleanWebhookUrl, publicKey, recordFor, eventsFromSave, enqueueWebhooks, flushWebhooks, sha256Hex, sameKeyHash } from './webhooks.js';
 
 export { sweepRetention };
 
@@ -84,6 +98,10 @@ const trimAudit = async ({ rows, store }) => {
    list lives on the office record, not in the workspace, so a device save cannot
    wipe it. Audit lines and whole-office restores are never undone this way. */
 const UNDO_KEEP = 40;
+/* A bulk import dry run keeps its token for half an hour, and only the newest
+   few previews are kept so old ones cannot pile up on the office record. */
+const BULK_IMPORT_PREVIEW_MS = 30 * 60_000;
+const BULK_IMPORT_KEEP = 8;
 const UNDO_TITLES = {
   customers: 'Customer', roofingContractors: 'Partner', messengerThreads: 'Message thread',
   roofingReviews: 'Review', documents: 'Document', alerts: 'Alert', invoices: 'Invoice',
@@ -930,6 +948,8 @@ const officeBookSums = (invoices, jobs, payrollRuns, accounting, store, workspac
     }
   }
   total.revenue = booksRevenue(total);
+  total.costs = true;
+  total.closing = true;
   Object.values(months).forEach((part) => { part.revenue = booksRevenue(part); });
   Object.values(days).forEach((part) => { part.revenue = booksRevenue(part); });
   return {
@@ -1201,8 +1221,16 @@ const lockManualPosts = (heldAccounting, incomingAccounting) => {
     }
     keep.push(entry);
   }
-  if (!locked.length) return none;
-  const back = [...kept.values()].filter((entry) => !seenKeys.has(String(entry.key || '')));
+  /* A save that does not carry a manual entry the office holds cannot drop it:
+     manual entries are kept by the office (a correction is a reversal, not a
+     removal), so a fresh phone's first save puts none of them away. */
+  const back = [];
+  for (const [key, entry] of heldByKey) {
+    if (seenKeys.has(key)) continue;
+    if (back.some((one) => String(one.key || '') === key)) continue;
+    back.push(entry);
+  }
+  if (!locked.length && !back.length) return none;
   return { accounting: { ...next, journal: [...keep, ...back] }, locked };
 };
 /* The name a phone gives a typed bank line: the day, the memo and the lines, so
@@ -2930,9 +2958,10 @@ const officeLedgerSums = (invoices, jobs, escrows, payrollRuns, accounting, stor
       add('1000', openingValue > 0 ? openingValue : 0, openingValue < 0 ? -openingValue : 0);
       add('3100', openingValue < 0 ? -openingValue : 0, openingValue > 0 ? openingValue : 0);
     }
-    /* The office holds the opening line, so a device leaves its own copy out. */
-    closing.keys.push('opening');
   }
+  /* The office holds the opening line, even when it is zero, so a device
+     leaves its own copy out. */
+  closing.keys.push('opening');
   return {
     count,
     accounts,
@@ -3706,8 +3735,10 @@ const marketFor = (listing, who) => {
       id: b.id, at: b.at, listingId: b.listingId || listing.id, bidderName: b.bidderName, bidderRole: b.bidderRole,
       amount: b.amount, baseAmount: b.baseAmount, boost: b.boost, tier: b.tier, tierRank: b.tierRank,
       fee: b.fee, feeLabel: b.feeLabel, feeXp: b.feeXp, feeSuperXp: b.feeSuperXp, feeTokens: b.feeTokens,
+      feeMoney: b.feeMoney, feeMoneyBase: b.feeMoneyBase, feeMoneyGst: b.feeMoneyGst,
+      feeMethod: b.feeMethod, stripeSessionId: b.stripeSessionId, feePayment: b.feePayment,
       bidderRewardXp: b.bidderRewardXp, bidderRewardSuperXp: b.bidderRewardSuperXp,
-      tigerProfitXp: b.tigerProfitXp, tigerProfitSuperXp: b.tigerProfitSuperXp,
+      tigerProfitXp: b.tigerProfitXp, tigerProfitSuperXp: b.tigerProfitSuperXp, tigerProfitMoney: b.tigerProfitMoney,
       xpKind: b.xpKind, xpPartnerId: b.xpPartnerId, xpCrew: b.xpCrew, status: b.status,
       ...(b.extendedClock ? { extendedClock: true } : {}),
     };
@@ -3753,6 +3784,17 @@ const marketFor = (listing, who) => {
   } else if (buyer) {
     out.sellerEmail = listing.sellerEmail;
   }
+  const officeViewer = ['admin', 'sales'].includes(lower(who && who.role));
+  if (viewerEmail && (listing.status !== 'sold' || mine || buyer || officeViewer)) {
+    out.chat = marketChatCleanList(listing.chat).slice(-100).map((m) => ({
+      id: m.id, byName: m.byName, byRole: m.byRole, at: m.at, text: m.text,
+    }));
+  }
+  if (listing.status === 'sold' && (mine || buyer || officeViewer)) {
+    const dv = marketDeliveryView(listing);
+    if (dv) out.delivery = dv;
+  }
+  if (buyer) out.buyerName = listing.buyerName;
   const questions = listOf(listing.questions).filter((q) => q && (mine || sameEmail(q.byEmail, who?.email)));
   if (questions.length) {
     out.questions = questions.map((q) => ({
@@ -3825,6 +3867,118 @@ const publicShowcaseData = (workspace) => {
   return { market: { listings }, store: { items }, pawns: { shop } };
 };
 
+/* ---------- Tool Delivery, TIGERS PAW-N and Tiger Store role scopes ----------
+   These three flows start in a customer, partner or crew account and end on the
+   office desk. Each role reads only its own rows (plus open driver jobs for an
+   approved driver and the public shop/shelf), and its save is merged into the
+   office copy row by row so office-only fields cannot be overwritten. */
+const tdRequestOwnedBy = (r, who, cid) => {
+  if (!r || typeof r !== 'object') return false;
+  const email = lower(who && who.email);
+  if (email && [r.email, r.requestedByEmail, r.contactEmail].some((x) => sameEmail(x, email))) return true;
+  return Boolean(cid && r.contractorId && String(r.contractorId) === String(cid));
+};
+const tdOpenRequestForDriver = (r) => Boolean(r && !r.driverId && r.status !== 'Cancelled' && r.status !== 'Completed' && !(r.pickup && r.pickup.buyerSignedAt));
+const tdActiveDriverFor = (tl, who) => {
+  const email = lower(who && who.email);
+  if (!email) return null;
+  return listOf(tl && tl.applications).find((a) => a && a.status === 'Active' && sameEmail(a.email, email)) || null;
+};
+const toolDeliveryScope = (ws, who, cid) => {
+  const raw = ws && ws.toolDelivery && typeof ws.toolDelivery === 'object' ? ws.toolDelivery : {};
+  const email = lower(who && who.email);
+  const apps = listOf(raw.applications);
+  const active = tdActiveDriverFor(raw, who);
+  const own = (r) => tdRequestOwnedBy(r, who, cid);
+  const requests = listOf(raw.requests).filter((r) => r && (own(r) || (active && (tdOpenRequestForDriver(r) || r.driverId === active.id))));
+  const requestIds = new Set(requests.map((r) => String(r.id || '')));
+  const mineApps = apps.filter((a) => a && sameEmail(a.email, email));
+  const appIds = new Set(mineApps.map((a) => String(a.id || '')));
+  const publicApp = (a) => {
+    if (!a || typeof a !== 'object') return a;
+    if (sameEmail(a.email, email)) return cloneJson(a);
+    return { id: a.id, name: a.name, company: a.company, city: a.city, status: a.status, email: '' };
+  };
+  const applications = apps
+    .filter((a) => a && (sameEmail(a.email, email) || (active && a.status === 'Active')))
+    .map(publicApp);
+  const documents = listOf(raw.documents).filter((d) => d && (
+    (d.refId && (requestIds.has(String(d.refId)) || appIds.has(String(d.refId))))
+    || (d.requestId && requestIds.has(String(d.requestId)))
+    || (d.appId && appIds.has(String(d.appId)))
+    || (d.applicationId && appIds.has(String(d.applicationId)))
+    || sameEmail(d.email || d.byEmail, email)
+  ));
+  return {
+    applications,
+    requests: requests.map(cloneJson),
+    documents: documents.map(cloneJson),
+    counters: cloneJson(raw.counters && typeof raw.counters === 'object' ? raw.counters : {}),
+    driverViewId: '',
+  };
+};
+const pawnsScope = (ws, who) => {
+  const raw = ws && ws.pawns && typeof ws.pawns === 'object' && !Array.isArray(ws.pawns) ? ws.pawns : {};
+  const email = lower(who && who.email);
+  return {
+    submissions: listOf(raw.submissions).filter((s) => s && sameEmail(s.sellerEmail, email)).map(cloneJson),
+    layaways: listOf(raw.layaways).filter((l) => l && sameEmail(l.buyerEmail, email)).map(cloneJson),
+    shop: listOf(raw.shop).map((item) => {
+      const row = cloneJson(item);
+      if (row && typeof row === 'object') {
+        delete row.buyerEmail;
+        delete row.buyerName;
+      }
+      return row;
+    }),
+    seq: cloneJson(raw.seq && typeof raw.seq === 'object' ? raw.seq : {}),
+    seeded: true,
+  };
+};
+const tigerStoreCustomerScope = (ws, who, record) => {
+  const ts = ws && ws.tigerStore && typeof ws.tigerStore === 'object' ? ws.tigerStore : {};
+  const email = lower(who && who.email);
+  const rid = String((record && record.id) || '');
+  const ownOrder = (o) => Boolean(o && (sameEmail(o.buyerEmail, email) || (rid && String(o.buyerId || '') === rid)));
+  const ownGift = (g) => Boolean(g && (sameEmail(g.buyerEmail, email) || sameEmail(g.recipientEmail, email)));
+  const ownKey = (key) => lower(key) === email || (rid && String(key) === rid);
+  const carts = {};
+  const rawCarts = ts.carts && typeof ts.carts === 'object' && !Array.isArray(ts.carts) ? ts.carts : {};
+  for (const key of Object.keys(rawCarts)) if (ownKey(key)) carts[key] = cloneJson(rawCarts[key]);
+  const cartCodes = {};
+  const rawCodes = ts.cartCodes && typeof ts.cartCodes === 'object' && !Array.isArray(ts.cartCodes) ? ts.cartCodes : {};
+  for (const key of Object.keys(rawCodes)) if (ownKey(key)) cartCodes[key] = String(rawCodes[key] || '');
+  return {
+    items: listOf(ts.items).map(cloneJson),
+    orders: listOf(ts.orders).filter(ownOrder).map(cloneJson),
+    carts,
+    cartCodes,
+    ads: listOf(ts.ads).filter((a) => a && (sameEmail(a.advertiserEmail, email) || (rid && String(a.contractorId || '') === rid))),
+    adPayments: listOf(ts.adPayments).filter((p) => p && (sameEmail(p.advertiserEmail, email) || (rid && String(p.contractorId || '') === rid))),
+    giftCards: listOf(ts.giftCards).filter(ownGift).map(cloneJson),
+    savedAddresses: listOf(ts.savedAddresses).filter((a) => a && sameEmail(a.email, email)),
+  };
+};
+const tsApplyOrderStock = (liveItems, addedOrders) => {
+  const items = listOf(liveItems).map(cloneJson);
+  for (const o of addedOrders) {
+    if (!o || typeof o !== 'object') continue;
+    const qty = Math.max(1, Math.round(Number(o.qty) || 1));
+    const item = items.find((it) => it && String(it.id) === String(o.itemId));
+    if (!item) continue;
+    const stockNum = item.stock === null || item.stock === undefined || item.stock === '' ? null : Number(item.stock);
+    if (stockNum !== null && Number.isFinite(stockNum) && stockNum >= 0) {
+      o.stockBeforeSale = stockNum;
+      o.stockCountedAtSale = true;
+      item.stock = Math.max(0, stockNum - qty);
+    } else {
+      o.stockBeforeSale = null;
+      o.stockCountedAtSale = false;
+    }
+  }
+  return items;
+};
+
 /* What a customer session may read: their own file, their own jobs, quotes,
    reviews and the public market. Never the office books or anyone else's file. */
 const customerWorkspace = (workspace, who) => {
@@ -3861,12 +4015,12 @@ const customerWorkspace = (workspace, who) => {
     referrals: listOf(ws.referrals).filter((r) => r && sameEmail(r.owner, email)),
     alerts: listOf(ws.alerts).filter((a) => a && (sameEmail(a.customerEmail, email) || (Array.isArray(a.roles) && a.roles.includes('customer')))),
     salesChats: myChats,
+    supportTiers: Array.isArray(ws.supportTiers) ? JSON.parse(JSON.stringify(ws.supportTiers)) : [],
+    supportRequests: listOf(ws.supportRequests).filter((r) => r && sameEmail(r.byEmail, email)).slice(0, 50),
     market: { listings: listOf(ws.market?.listings).map((l) => marketFor(l, who)).filter(Boolean) },
-    tigerStore: {
-      ads: listOf(ws.tigerStore && ws.tigerStore.ads).filter((a) => a && (sameEmail(a.advertiserEmail, email) || (record && String(a.contractorId || '') === String(record.id)))),
-      adPayments: listOf(ws.tigerStore && ws.tigerStore.adPayments).filter((p) => p && (sameEmail(p.advertiserEmail, email) || (record && String(p.contractorId || '') === String(record.id)))),
-      savedAddresses: listOf(ws.tigerStore && ws.tigerStore.savedAddresses).filter((a) => a && sameEmail(a.email, email)),
-    },
+    tigerStore: tigerStoreCustomerScope(ws, who, record),
+    pawns: pawnsScope(ws, who),
+    toolDelivery: toolDeliveryScope(ws, who, ''),
     premium: premiumForRole(ws, email),
     roofing: {
       workOrders: jobs.map(customerWorkOrder).filter(Boolean),
@@ -3942,9 +4096,10 @@ const cleanQuestion = (raw, who) => {
    published table, the seller may raise the floor once before any bid, and a
    paid sale must match a real bid or a buy-now price. */
 const MARKET_BID_TIER_RULES = {
-  xp: { tier: 1, cost: 250, payWith: 'xp', label: 'XP bid', costLabel: '250 XP', rewardXp: 50, rewardSuperXp: 0, profitXp: 200, profitSuperXp: 0 },
-  super: { tier: 2, cost: 425, payWith: 'super', label: 'Super XP bid', costLabel: '425 Super XP', rewardXp: 0, rewardSuperXp: 75, profitXp: 0, profitSuperXp: 350 },
-  token: { tier: 3, cost: 850, payWith: 'token', label: 'Token bid', costLabel: '1 super token', rewardXp: 0, rewardSuperXp: 150, profitXp: 0, profitSuperXp: 700 },
+  xp: { tier: 1, cost: 250, payWith: 'xp', label: 'XP bid', costLabel: '250 XP', rewardXp: 50, rewardSuperXp: 0, profitXp: 200, profitSuperXp: 0, profitMoney: 0 },
+  super: { tier: 2, cost: 425, payWith: 'super', label: 'Super XP bid', costLabel: '425 Super XP', rewardXp: 0, rewardSuperXp: 75, profitXp: 0, profitSuperXp: 350, profitMoney: 0 },
+  token: { tier: 3, cost: 850, payWith: 'token', label: 'Token bid', costLabel: '1 super token', rewardXp: 0, rewardSuperXp: 150, profitXp: 0, profitSuperXp: 700, profitMoney: 0 },
+  money: { tier: 4, cost: 5.25, base: 5, gst: 0.25, payWith: 'money', label: 'Money bid', costLabel: '$5.25 CAD', rewardXp: 0, rewardSuperXp: 0, profitXp: 0, profitSuperXp: 0, profitMoney: 5 },
 };
 const MARKET_FLOOR_BOOST_RULES = {
   'floor-xp': { pct: 0.03, cost: 250, payWith: 'xp', tokens: 0, costLabel: '250 XP', label: 'XP floor boost' },
@@ -4009,9 +4164,13 @@ const marketBidClean = (live, raw, who, now) => {
     if (Math.abs(base - hi) <= 0.004 && tier.tier <= (Number(lead.tierRank) || 0)) return null;
     if (sameEmail(lead.bidderEmail, email)) return null;
   }
+  const rawMethod = String(raw.feeMethod || '').toLowerCase();
+  if (tier.payWith === 'money' && !['etransfer', 'stripe'].includes(rawMethod)) return null;
+  if (tier.payWith === 'money' && rawMethod === 'stripe' && !/^cs_[A-Za-z0-9_]{6,200}$/.test(String(raw.stripeSessionId || ''))) return null;
   let boostOut = null;
   const rb = raw.boost && typeof raw.boost === 'object' ? raw.boost : null;
   if (rb) {
+    if (tier.payWith === 'money') return null;
     const br = MARKET_BID_BOOST_RULES[String(rb.id || '')];
     if (!br || !lead) return null;
     if (br.maxBase && base >= br.maxBase) return null;
@@ -4028,9 +4187,21 @@ const marketBidClean = (live, raw, who, now) => {
     id, at, listingId: String(live.id || ''), bidderEmail: email, bidderName: safeText(who.name || raw.bidderName || 'Bidder', 80),
     bidderRole: storeText(raw.bidderRole, 20), amount, baseAmount: base, boost: boostOut,
     tier: String(raw.tier), tierRank: tier.tier, fee: tier.cost, feeLabel: tier.costLabel,
-    feeXp: tier.payWith === 'xp' ? tier.cost : 0, feeSuperXp: tier.payWith === 'xp' ? 0 : tier.cost,
-    feeTokens: tier.payWith === 'token' ? 1 : 0, bidderRewardXp: tier.rewardXp, bidderRewardSuperXp: tier.rewardSuperXp,
-    tigerProfitXp: tier.profitXp, tigerProfitSuperXp: tier.profitSuperXp,
+    feeXp: tier.payWith === 'xp' ? tier.cost : 0,
+    feeSuperXp: tier.payWith === 'xp' || tier.payWith === 'money' ? 0 : tier.cost,
+    feeTokens: tier.payWith === 'token' ? 1 : 0,
+    feeMoney: tier.payWith === 'money' ? tier.cost : 0,
+    feeMoneyBase: tier.payWith === 'money' ? tier.base : 0,
+    feeMoneyGst: tier.payWith === 'money' ? tier.gst : 0,
+    feeMethod: tier.payWith === 'money' ? rawMethod : '',
+    stripeSessionId: tier.payWith === 'money' && rawMethod === 'stripe' ? String(raw.stripeSessionId || '') : '',
+    feePayment: tier.payWith === 'money' ? {
+      method: rawMethod, amount: tier.cost, base: tier.base, gst: tier.gst, currency: 'CAD',
+      status: rawMethod === 'stripe' ? 'paid' : 'recorded', at,
+      ...(rawMethod === 'stripe' ? { stripeSessionId: String(raw.stripeSessionId || '') } : {}),
+    } : null,
+    bidderRewardXp: tier.rewardXp, bidderRewardSuperXp: tier.rewardSuperXp,
+    tigerProfitXp: tier.profitXp, tigerProfitSuperXp: tier.profitSuperXp, tigerProfitMoney: tier.profitMoney,
     xpKind: storeText(raw.xpKind, 20), xpPartnerId: storeText(raw.xpPartnerId, 80), xpCrew: storeText(raw.xpCrew, 80),
     status: 'leading', ...(raw.extendedClock ? { extendedClock: true } : {}),
   };
@@ -4089,6 +4260,159 @@ const marketSettleClean = (live, inc, who, now, office = false) => {
   };
 };
 
+/* ---------- Tiger Market live auction chat and sale/delivery contract ----------
+   A live auction carries a chat thread. Messages are short, tied to the signed-in
+   author and kept on the listing so every account and the office see the same
+   thread. Once an item is sold, only the buyer, seller and office can see the
+   delivery record: both names and addresses, the chosen handover or Canada Post
+   option, the TBD shipping price, and each party's own typed signature. */
+const MARKET_DELIVERY_RULES = {
+  pickup: { label: 'Pickup in person', priceLabel: 'No shipping charge' },
+  dropoff: { label: 'Drop off in person', priceLabel: 'No shipping charge' },
+  cp_regular: { label: 'Canada Post Regular Parcel', priceLabel: 'TBD via Canada Post' },
+  cp_xpress: { label: 'Canada Post Xpresspost', priceLabel: 'TBD via Canada Post' },
+};
+const MARKET_DELIVERY_AGREEMENT = 'TSM-BSD-2026-12';
+const marketDeliveryRule = (id) => MARKET_DELIVERY_RULES[String(id || '')] || null;
+const marketDeliveryParty = (raw, fallbackName = '') => {
+  const p = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    name: safeText(p.name || fallbackName, 80),
+    address: safeText(p.address, 160),
+    city: safeText(p.city, 80),
+    province: safeText(p.province || 'Alberta', 40) || 'Alberta',
+    postal: safeText(p.postal, 20).toUpperCase(),
+    phone: safeText(p.phone, 40),
+  };
+};
+const marketDeliveryPartyReady = (p, needPostal) => Boolean(
+  p && p.name.length >= 2 && p.address.length >= 4 && p.city.length >= 2
+  && (!needPostal || /^[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d$/.test(String(p.postal || ''))),
+);
+const marketDeliveryReady = (delivery) => {
+  const rule = marketDeliveryRule(delivery && delivery.method);
+  if (!rule) return false;
+  const needPostal = String(delivery.method).startsWith('cp_');
+  return marketDeliveryPartyReady(delivery.seller, needPostal) && marketDeliveryPartyReady(delivery.buyer, needPostal);
+};
+const marketDeliveryView = (listing) => {
+  const d = listing && listing.delivery && typeof listing.delivery === 'object' && !Array.isArray(listing.delivery) ? listing.delivery : null;
+  if (!d) return null;
+  const rule = marketDeliveryRule(d.method);
+  const cleanSig = (sig) => {
+    if (!sig || typeof sig !== 'object' || !safeText(sig.name, 80)) return null;
+    return {
+      name: safeText(sig.name, 80),
+      at: storeText(sig.at, 40) || '',
+      agreement: MARKET_DELIVERY_AGREEMENT,
+    };
+  };
+  return {
+    method: rule ? String(d.method) : '',
+    methodLabel: rule ? rule.label : '',
+    priceLabel: rule ? rule.priceLabel : 'Choose a delivery option',
+    shippingCost: null,
+    seller: marketDeliveryParty(d.seller, listing.sellerName || ''),
+    buyer: marketDeliveryParty(d.buyer, listing.buyerName || ''),
+    buyerSigned: cleanSig(d.buyerSigned),
+    sellerSigned: cleanSig(d.sellerSigned),
+    updatedAt: storeText(d.updatedAt, 40) || '',
+    updatedBy: storeText(d.updatedBy, 120) || '',
+  };
+};
+const marketDeliveryMerge = (live, incoming, who, now, office = false) => {
+  if (!live || String(live.status || 'live') !== 'sold') return marketDeliveryView(live);
+  const email = lower(who && who.email);
+  const isSeller = sameEmail(live.sellerEmail, email);
+  const isBuyer = sameEmail(live.buyerEmail, email);
+  if (!isSeller && !isBuyer && !office) return marketDeliveryView(live);
+  const hasExisting = Boolean(live.delivery && typeof live.delivery === 'object');
+  const hasIncoming = Boolean(incoming && typeof incoming === 'object' && !Array.isArray(incoming));
+  if (!hasExisting && !hasIncoming) return null;
+  const nowIso = new Date(now).toISOString();
+  const existing = marketDeliveryView(live) || {
+    method: '', methodLabel: '', priceLabel: 'Choose a delivery option', shippingCost: null,
+    seller: marketDeliveryParty(null, live.sellerName || ''), buyer: marketDeliveryParty(null, live.buyerName || ''),
+    buyerSigned: null, sellerSigned: null, updatedAt: '', updatedBy: '',
+  };
+  const inc = hasIncoming ? incoming : {};
+  const out = cloneJson(existing);
+  if (inc.method !== undefined) {
+    const rule = marketDeliveryRule(inc.method);
+    if (rule) {
+      out.method = String(inc.method);
+      out.methodLabel = rule.label;
+      out.priceLabel = rule.priceLabel;
+    }
+  }
+  if (inc.seller && typeof inc.seller === 'object' && (isSeller || office)) out.seller = marketDeliveryParty(inc.seller, live.sellerName || '');
+  if (inc.buyer && typeof inc.buyer === 'object' && (isBuyer || office)) out.buyer = marketDeliveryParty(inc.buyer, live.buyerName || '');
+  out.shippingCost = null;
+  const materialChanged = JSON.stringify(existing.method) !== JSON.stringify(out.method)
+    || JSON.stringify(existing.seller) !== JSON.stringify(out.seller)
+    || JSON.stringify(existing.buyer) !== JSON.stringify(out.buyer);
+  const prevBuyerSig = existing.buyerSigned;
+  const prevSellerSig = existing.sellerSigned;
+  if (materialChanged) {
+    out.buyerSigned = null;
+    out.sellerSigned = null;
+  }
+  const acceptSig = (rawSig, prevSig, allow) => {
+    if (!allow || !rawSig || typeof rawSig !== 'object' || !marketDeliveryReady(out)) return null;
+    const name = safeText(rawSig.name, 80);
+    if (name.length < 2) return null;
+    const incomingAt = storeText(rawSig.at, 40);
+    /* A stale copy of the signature the office already holds is not a new
+       signing. Only a fresh signature can sign or re-sign the contract. */
+    if (prevSig && prevSig.name === name && (!incomingAt || incomingAt === prevSig.at)) return null;
+    return { name, at: nowIso, agreement: MARKET_DELIVERY_AGREEMENT };
+  };
+  const newBuyerSig = acceptSig(inc.buyerSigned, prevBuyerSig, isBuyer);
+  if (newBuyerSig) out.buyerSigned = newBuyerSig;
+  const newSellerSig = acceptSig(inc.sellerSigned, prevSellerSig, isSeller);
+  if (newSellerSig) out.sellerSigned = newSellerSig;
+  if (materialChanged || newBuyerSig || newSellerSig) {
+    out.updatedAt = nowIso;
+    out.updatedBy = safeText((who && (who.name || who.email)) || 'Member', 120);
+  }
+  return (out.method || out.seller.name || out.seller.address || out.buyer.name || out.buyer.address || out.buyerSigned || out.sellerSigned) ? out : null;
+};
+const marketChatCleanList = (rows) => listOf(rows).filter((r) => r && typeof r === 'object' && r.id && safeText(r.text, 500)).map((r) => ({
+  id: safeId(r.id, 'MC'),
+  byEmail: lower(r.byEmail),
+  byName: safeText(r.byName || 'Member', 60) || 'Member',
+  byRole: ['seller', 'buyer', 'office', 'member'].includes(String(r.byRole || '')) ? String(r.byRole) : 'member',
+  at: storeText(r.at, 40),
+  text: safeText(r.text, 500),
+})).filter((r) => r.text.length >= 1);
+const marketChatRoleFor = (live, who) => {
+  if (sameEmail(live.sellerEmail, who && who.email)) return 'seller';
+  if (sameEmail(live.buyerEmail, who && who.email)) return 'buyer';
+  if (['admin', 'sales'].includes(lower(who && who.role))) return 'office';
+  return 'member';
+};
+const marketChatMerge = (live, incoming, who, now, allow = true) => {
+  const existing = marketChatCleanList(live && live.chat).slice(-200);
+  const email = lower(who && who.email);
+  if (!email || !allow || String((live && live.status) || 'live') === 'sold') return existing;
+  const seen = new Set(existing.map((m) => m.id));
+  const out = existing.slice();
+  for (const raw of listOf(incoming)) {
+    if (!raw || typeof raw !== 'object' || out.length >= 200) continue;
+    const text = safeText(raw.text, 500);
+    if (text.length < 1) continue;
+    const id = safeId(raw.id, 'MC');
+    if (seen.has(id)) continue;
+    if (raw.byEmail && !sameEmail(raw.byEmail, email)) continue;
+    out.push({
+      id, byEmail: email, byName: safeText(who.name || raw.byName || 'Member', 60) || 'Member',
+      byRole: marketChatRoleFor(live, who), at: new Date(now).toISOString(), text,
+    });
+    seen.add(id);
+  }
+  return out;
+};
+
 /* Only a sale by the caller, a question from the caller, or an answer from the
    seller is applied. Everything else in a stale browser copy is ignored, so a
    customer can never rewrite somebody else's listing or its money. */
@@ -4096,9 +4420,9 @@ const applyListingAction = (server, incoming, who) => {
   const email = lower(who.email);
   const mine = sameEmail(server.sellerEmail, email);
   if (!incoming || typeof incoming !== 'object') return;
-  if (server.status === 'sold') return;
+  const wasLive = server.status !== 'sold';
   const nowMs = Date.now();
-  if (mine && incoming.stock !== undefined) {
+  if (wasLive && mine && incoming.stock !== undefined) {
     const wanted = storeMarketStock(incoming.stock);
     const current = server.stock === undefined ? null : server.stock;
     if (wanted.ok && wanted.value !== current) {
@@ -4107,21 +4431,29 @@ const applyListingAction = (server, incoming, who) => {
       server.stockUpdatedBy = safeText(who.name || who.email || 'Seller', 80);
     }
   }
-  if (mine) {
+  if (wasLive && mine) {
     const boost = marketBoostClean(server, incoming, who, nowMs);
     if (boost) Object.assign(server, boost);
-  } else {
+  } else if (wasLive) {
     const liveBids = listOf(server.bids).filter(Boolean);
     let bidsChanged = false;
     const nextBids = liveBids.map(cloneJson);
     for (const raw of listOf(incoming.bids)) {
       if (!raw || !raw.id || !sameEmail(raw.bidderEmail, email)) continue;
       if (liveBids.some((b) => b && String(b.id) === String(raw.id)) || nextBids.some((b) => String(b.id) === String(raw.id))) continue;
-      nextBids.push(cloneJson(raw));
+      const cleanBid = marketBidClean(server, raw, who, nowMs);
+      if (!cleanBid) continue;
+      nextBids.push(cleanBid);
       bidsChanged = true;
     }
     if (bidsChanged) {
-      server.bids = nextBids;
+      const lead = marketLeadOf({ bids: nextBids });
+      server.bids = nextBids.map((b) => ({ ...b, status: lead && String(b.id) === String(lead.id) ? 'leading' : 'outbid' }));
+      server.bidCount = nextBids.length;
+      if (lead) {
+        server.lastBidAt = lead.at || new Date(nowMs).toISOString();
+        server.highestBid = round2(Number(lead.amount) || 0);
+      }
       const incEnd = Date.parse(incoming.auctionEndsAt || '');
       const liveEnd = Date.parse(server.auctionEndsAt || '');
       if (Number.isFinite(incEnd) && incEnd > (Number.isFinite(liveEnd) ? liveEnd : 0) && incEnd > nowMs && incEnd <= nowMs + 48 * 3600 * 1000) {
@@ -4129,39 +4461,48 @@ const applyListingAction = (server, incoming, who) => {
       }
     }
   }
-  const settle = marketSettleClean(server, incoming, who, nowMs, false);
+  const settle = wasLive ? marketSettleClean(server, incoming, who, nowMs, false) : null;
   if (settle) {
     Object.assign(server, settle);
     if (Array.isArray(server.bids)) {
       server.bids = server.bids.map((b) => (b ? { ...b, status: String(b.id) === String(server.winningBidId) ? 'won' : (b.status === 'won' ? 'outbid' : b.status) } : b));
     }
-    if (!mine) return;
   }
-  const serverQuestions = listOf(server.questions);
-  const incomingQuestions = listOf(incoming.questions);
-  const known = new Set(serverQuestions.map((q) => q?.id));
-  let added = 0;
-  incomingQuestions.forEach((q) => {
-    if (!q || known.has(q.id)) return;
-    if (serverQuestions.length + added >= 100) return;
-    if (mine || added >= 5) return;
-    const clean = cleanQuestion(q, who);
-    if (!clean) return;
-    serverQuestions.push(clean);
-    known.add(clean.id);
-    added += 1;
-  });
-  if (mine) {
+  if (wasLive && incoming.chat !== undefined) {
+    const mergedChat = marketChatMerge(server, incoming.chat, who, nowMs, true);
+    if (mergedChat.length || Array.isArray(server.chat)) server.chat = mergedChat;
+  }
+  if (wasLive) {
+    const serverQuestions = listOf(server.questions);
+    const incomingQuestions = listOf(incoming.questions);
+    const known = new Set(serverQuestions.map((q) => q?.id));
+    let added = 0;
     incomingQuestions.forEach((q) => {
-      const target = serverQuestions.find((x) => x.id === q?.id);
-      if (!target) return;
-      const reply = safeText(q.reply, 400);
-      if (reply.length < 2 || reply === String(target.reply || '')) return;
-      target.reply = reply;
-      target.replyAt = new Date().toISOString();
+      if (!q || known.has(q.id)) return;
+      if (serverQuestions.length + added >= 100) return;
+      if (mine || added >= 5) return;
+      const clean = cleanQuestion(q, who);
+      if (!clean) return;
+      serverQuestions.push(clean);
+      known.add(clean.id);
+      added += 1;
     });
+    if (mine) {
+      incomingQuestions.forEach((q) => {
+        const target = serverQuestions.find((x) => x.id === q?.id);
+        if (!target) return;
+        const reply = safeText(q.reply, 400);
+        if (reply.length < 2 || reply === String(target.reply || '')) return;
+        target.reply = reply;
+        target.replyAt = new Date().toISOString();
+      });
+    }
+    if (serverQuestions.length) server.questions = serverQuestions;
   }
-  if (serverQuestions.length) server.questions = serverQuestions;
+  if (incoming.delivery !== undefined) {
+    const delivery = marketDeliveryMerge(server, incoming.delivery, who, nowMs, false);
+    if (delivery) server.delivery = delivery;
+  }
 };
 
 const mergeCustomerMarket = (workspace, incoming, who) => {
@@ -4190,6 +4531,406 @@ const mergeCustomerMarket = (workspace, incoming, who) => {
     next.unshift(clean.listing);
   }
   return { ok: true, market: { ...serverMarket, listings: next } };
+};
+
+/* Tool Delivery role merge: the office copy plus this account's own requests,
+   own driver application and (for an approved driver) jobs taken on the desk.
+   Office approval fields and money fields stay on the office copy. */
+const mergeToolDeliveryRole = (liveTl, incTl, who, cid) => {
+  if (!incTl || typeof incTl !== 'object') return liveTl;
+  const live = liveTl && typeof liveTl === 'object' ? liveTl : { applications: [], requests: [], documents: [], counters: {} };
+  const out = {
+    applications: listOf(live.applications).map(cloneJson),
+    requests: listOf(live.requests).map(cloneJson),
+    documents: listOf(live.documents).map(cloneJson),
+    counters: { ...(live.counters && typeof live.counters === 'object' ? live.counters : {}) },
+    driverViewId: '',
+  };
+  const email = lower(who && who.email);
+  if (!email && !cid) return live;
+  const activeDriver = tdActiveDriverFor(live, who);
+  let changed = false;
+
+  /* Applications: only the caller's own application can be added. The caller
+     may update their own screening details and sign the driver agreement, but
+     never set their own status, office signature or decline note. */
+  const appDirty = [];
+  const appFields = ['name', 'company', 'phone', 'city', 'licenceClass', 'licenceNumber', 'licenceExpiry', 'vehicle', 'plate', 'plateClass', 'cityLicence', 'insurer', 'liability', 'autoExpiry', 'cargoPolicy', 'cargoAmount', 'cargoExpiry', 'wcbClearance', 'wcbDate', 'crcDate', 'crcResult', 'crcRef', 'crcFile', 'abstractDate', 'abstractDemerits', 'abstractSuspensions', 'abstractConvictions', 'abstractRef', 'abstractFile', 'lift75', 'liftCapacity', 'consent', 'ownVehicle', 'noHumans', 'truth'];
+  for (const raw of listOf(incTl.applications)) {
+    if (!raw || !raw.id) continue;
+    const id = safeId(raw.id, 'TDD');
+    const liveRow = out.applications.find((a) => a && String(a.id) === String(raw.id));
+    if (!liveRow) {
+      if (!sameEmail(raw.email, email)) continue;
+      const clean = cloneJson(raw);
+      clean.id = id;
+      clean.email = email;
+      clean.status = 'Screening';
+      clean.agreement = null;
+      clean.officeSignature = null;
+      clean.declineNote = '';
+      clean.docId = '';
+      clean.at = clean.at || new Date().toISOString();
+      out.applications.unshift(clean);
+      changed = true;
+      continue;
+    }
+    if (!sameEmail(liveRow.email, email)) continue;
+    if (JSON.stringify(raw) === JSON.stringify(liveRow)) continue;
+    const merged = cloneJson(liveRow);
+    for (const key of appFields) {
+      if (raw[key] !== undefined && JSON.stringify(raw[key]) !== JSON.stringify(liveRow[key])) merged[key] = cloneJson(raw[key]);
+    }
+    if (raw.agreement && typeof raw.agreement === 'object' && raw.agreement.driverSignedAt && !(liveRow.agreement && liveRow.agreement.driverSignedAt)) {
+      merged.agreement = {
+        driverSignedName: safeText(raw.agreement.driverSignedName || liveRow.name, 120),
+        driverSignedAt: safeText(raw.agreement.driverSignedAt, 40) || new Date().toISOString(),
+        version: safeText(raw.agreement.version, 40),
+        role: String(raw.agreement.role || 'driver'),
+      };
+      if (['Screening', 'Awaiting office'].includes(String(liveRow.status || 'Screening'))) merged.status = 'Awaiting office';
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(liveRow)) {
+      out.applications = out.applications.map((a) => (a && String(a.id) === String(raw.id) ? merged : a));
+      changed = true;
+    }
+  }
+  void appDirty;
+
+  /* Requests: add the caller's new request; update jobs assigned to the active
+     driver (accept, pickup/drop-off, check-ins, trip) or the requester's own
+     buyer signatures. The office copy keeps rate, driver assignment and payout
+     fields unless the active driver takes an open job or signs a stage. */
+  for (const raw of listOf(incTl.requests)) {
+    if (!raw || !raw.id) continue;
+    const id = String(raw.id);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) continue;
+    const liveRow = out.requests.find((r) => r && String(r.id) === id);
+    if (!liveRow) {
+      if (!tdRequestOwnedBy(raw, who, cid)) continue;
+      const clean = cloneJson(raw);
+      clean.id = id;
+      clean.requestedByEmail = email || lower(clean.requestedByEmail);
+      clean.email = email || lower(clean.email);
+      clean.contactEmail = clean.contactEmail || clean.email;
+      if (cid) clean.contractorId = cid;
+      clean.driverId = null;
+      clean.driverName = '';
+      clean.status = 'Open';
+      clean.payoutStatus = 'Pending';
+      clean.kmStatus = 'pending';
+      clean.kmApprovedBy = '';
+      clean.kmApprovedAt = '';
+      clean.kmConfirmedByRole = '';
+      clean.kmChanged = false;
+      if (clean.flat === true) {
+        clean.kmStatus = 'accepted';
+        clean.kmApprovedBy = 'Same-city flat rate';
+        clean.kmApprovedAt = clean.at || new Date().toISOString();
+        clean.rate = tdFlatRateClean(clean.rate, clean.flatRate);
+        clean.customerTotal = Number(clean.rate.customerTotal) || 105;
+      }
+      clean.pickup = { ...(clean.pickup && typeof clean.pickup === 'object' ? clean.pickup : {}), buyerSignedAt: '', buyerSignedName: '', driverSignedAt: '', driverSignedName: '' };
+      clean.dropoff = { ...(clean.dropoff && typeof clean.dropoff === 'object' ? clean.dropoff : {}), buyerSignedAt: '', buyerSignedName: '', driverSignedAt: '', driverSignedName: '', driverNote: '', buyerCondition: '', buyerNote: '' };
+      clean.checkIns = [];
+      clean.checkinOverrides = [];
+      clean.trip = null;
+      clean.tripHistory = [];
+      clean.route = clean.route && typeof clean.route === 'object' ? clean.route : null;
+      clean.routeStatus = clean.route ? 'saved' : (clean.routeStatus || 'pending');
+      clean.at = clean.at || new Date().toISOString();
+      if (out.requests.length >= 400) continue;
+      out.requests.unshift(clean);
+      changed = true;
+      continue;
+    }
+    if (JSON.stringify(raw) === JSON.stringify(liveRow)) continue;
+    const own = tdRequestOwnedBy(liveRow, who, cid);
+    const assignedDriver = Boolean(activeDriver && liveRow.driverId && String(liveRow.driverId) === String(activeDriver.id));
+    const openForDriver = Boolean(activeDriver && tdOpenRequestForDriver(liveRow));
+    if (!own && !assignedDriver && !openForDriver) continue;
+    let merged = cloneJson(liveRow);
+    if (assignedDriver || openForDriver) {
+      for (const key of ['driverId', 'driverName', 'pickup', 'dropoff', 'route', 'routeStatus', 'status', 'kmStatus', 'kmApprovedBy', 'kmApprovedAt', 'kmConfirmedByRole', 'kmChanged', 'kmRequested', 'distanceKm', 'rate', 'checkIns', 'checkinOverrides', 'trip', 'tripHistory', 'tracking', 'driverTracking', 'progress', 'jobDocId']) {
+        if (raw[key] !== undefined && JSON.stringify(raw[key]) !== JSON.stringify(liveRow[key])) merged[key] = cloneJson(raw[key]);
+      }
+      if (liveRow.flat === true && liveRow.rate) merged.rate = cloneJson(liveRow.rate);
+      if (merged.driverId && !assignedDriver) {
+        if (!activeDriver || String(merged.driverId) !== String(activeDriver.id)) {
+          merged.driverId = liveRow.driverId;
+          merged.driverName = liveRow.driverName;
+        } else merged.driverName = activeDriver.name;
+      }
+      if (liveRow.status === 'Cancelled' || (liveRow.status === 'Completed' && !assignedDriver)) merged.status = liveRow.status;
+    } else {
+      /* Requester side: buyer terms, buyer signatures, cancel while no driver
+         has the job, and route updates before pickup. */
+      if (raw.buyerTerms && JSON.stringify(raw.buyerTerms) !== JSON.stringify(liveRow.buyerTerms)) merged.buyerTerms = cloneJson(raw.buyerTerms);
+      for (const sideKey of ['pickup', 'dropoff']) {
+        const side = raw[sideKey] && typeof raw[sideKey] === 'object' ? raw[sideKey] : null;
+        if (!side) continue;
+        const cur = merged[sideKey] && typeof merged[sideKey] === 'object' ? { ...merged[sideKey] } : {};
+        for (const f of ['buyerSignedAt', 'buyerSignedName', 'buyerCondition', 'buyerNote']) {
+          if (side[f] !== undefined && JSON.stringify(side[f]) !== JSON.stringify((liveRow[sideKey] || {})[f])) cur[f] = cloneJson(side[f]);
+        }
+        merged[sideKey] = cur;
+      }
+      if (String(raw.status) === 'Cancelled' && !liveRow.driverId && !['Completed', 'Cancelled'].includes(String(liveRow.status || ''))) merged.status = 'Cancelled';
+      if (raw.route && typeof raw.route === 'object' && JSON.stringify(raw.route) !== JSON.stringify(liveRow.route) && !liveRow.driverId) {
+        merged.route = cloneJson(raw.route);
+        merged.routeStatus = 'saved';
+      }
+      if (raw.buyerDocId && !liveRow.buyerDocId) merged.buyerDocId = safeText(raw.buyerDocId, 80);
+      merged.driverId = liveRow.driverId;
+      merged.driverName = liveRow.driverName;
+      merged.rate = liveRow.rate;
+      merged.payoutStatus = liveRow.payoutStatus;
+      merged.status = liveRow.status === 'Cancelled' ? liveRow.status : merged.status;
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(liveRow)) {
+      out.requests = out.requests.map((r) => (r && String(r.id) === id ? merged : r));
+      changed = true;
+    }
+  }
+
+  /* Contract documents tied to the caller's requests or application. */
+  const reqIds = new Set(out.requests.map((r) => String(r.id || '')));
+  const appIds = new Set(out.applications.filter((a) => sameEmail(a.email, email)).map((a) => String(a.id || '')));
+  const docIds = new Set(out.documents.map((d) => String((d && d.id) || '')));
+  for (const raw of listOf(incTl.documents)) {
+    if (!raw || !raw.id || docIds.has(String(raw.id))) continue;
+    const tied = (raw.refId && (reqIds.has(String(raw.refId)) || appIds.has(String(raw.refId))))
+      || (raw.requestId && reqIds.has(String(raw.requestId)))
+      || (raw.appId && appIds.has(String(raw.appId)))
+      || (raw.applicationId && appIds.has(String(raw.applicationId)));
+    if (!tied) continue;
+    out.documents.unshift(cloneJson(raw));
+    docIds.add(String(raw.id));
+    changed = true;
+  }
+  if (out.documents.length > 240) out.documents = out.documents.slice(0, 240);
+  return changed ? out : live;
+};
+const tdFlatRateClean = (rate, flatRate) => ({
+  flat: true,
+  baseFare: 100,
+  gstRate: 0.05,
+  gst: 5,
+  customerTotal: 105,
+  tigerFee: 20,
+  tigerKeeps: 20,
+  driverPay: 80,
+  driverGets: 80,
+  cityKey: safeText(rate && rate.cityKey, 40) || 'calgary',
+  cityName: safeText(rate && rate.cityName, 60) || 'Calgary',
+  ratePerKm: 0,
+  distanceKm: 0,
+  distanceCharge: 0,
+  pickupFee: 0,
+  dropoffFee: 0,
+  driverFees: 0,
+  tigerDistanceFee: 0,
+  tigerLabourFee: 0,
+  tigerFeeFull: 20,
+  premiumDiscount: 0,
+  premium: false,
+  authority: 'Same-city flat Tool Delivery rate',
+  capType: 'Flat rate $100 + GST $5 = $105',
+  ...(flatRate && typeof flatRate === 'object' ? { flatRate: cloneJson(flatRate) } : {}),
+});
+
+/* TIGERS PAW-N role merge: own submissions and layaways, plus the shop item
+   status that moves with a buy or layaway. Offers, funding and loan statuses
+   stay on the office copy. */
+const mergePawnsRole = (liveP, incP, who) => {
+  if (!incP || typeof incP !== 'object') return liveP;
+  const live = liveP && typeof liveP === 'object' && !Array.isArray(liveP) ? liveP : {};
+  const email = lower(who && who.email);
+  if (!email) return live;
+  let liveSubs = listOf(live.submissions).map(cloneJson);
+  let liveLays = listOf(live.layaways).map(cloneJson);
+  const liveShop = listOf(live.shop).map(cloneJson);
+  let changed = false;
+
+  for (const raw of listOf(incP.submissions)) {
+    if (!raw || !raw.id) continue;
+    const id = String(raw.id);
+    const liveRow = liveSubs.find((s) => s && String(s.id) === id);
+    if (!liveRow) {
+      if (!sameEmail(raw.sellerEmail, email)) continue;
+      const clean = cloneJson(raw);
+      clean.id = safeId(raw.id, 'TP');
+      clean.sellerEmail = email;
+      clean.adminStatus = 'pending';
+      clean.at = clean.at || new Date().toISOString();
+      delete clean.contract;
+      delete clean.docId;
+      liveSubs.unshift(clean);
+      changed = true;
+      continue;
+    }
+    if (!sameEmail(liveRow.sellerEmail, email)) continue;
+    if (JSON.stringify(raw) === JSON.stringify(liveRow)) continue;
+    const merged = cloneJson(liveRow);
+    const lc = liveRow.contract && typeof liveRow.contract === 'object' ? liveRow.contract : null;
+    const rc = raw.contract && typeof raw.contract === 'object' ? raw.contract : null;
+    if (lc && rc) {
+      const statusAllowed = (from, to) => (from === 'sent' && ['declined', 'signed'].includes(to)) || (from === 'signed' && to === 'in_transit') || from === to;
+      if (rc.status && rc.status !== lc.status && statusAllowed(String(lc.status || ''), String(rc.status || ''))) merged.contract.status = rc.status;
+      for (const key of ['acceptedAt', 'signedAt', 'declinedAt', 'termsVersion', 'signature', 'deliveryMethod', 'sellerCity', 'flatDelivery', 'toolDelivery']) {
+        if (rc[key] !== undefined && JSON.stringify(rc[key]) !== JSON.stringify(lc[key])) merged.contract[key] = cloneJson(rc[key]);
+      }
+      if (rc.shipping && typeof rc.shipping === 'object' && ['signed', 'in_transit'].includes(String(lc.status || ''))) merged.contract.shipping = cloneJson(rc.shipping);
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(liveRow)) {
+      liveSubs = liveSubs.map((s) => (s && String(s.id) === id ? merged : s));
+      changed = true;
+    }
+  }
+
+  for (const raw of listOf(incP.layaways)) {
+    if (!raw || !raw.id) continue;
+    const id = String(raw.id);
+    const liveRow = liveLays.find((l) => l && String(l.id) === id);
+    if (!liveRow) {
+      if (!sameEmail(raw.buyerEmail, email)) continue;
+      const item = liveShop.find((s) => s && String(s.id) === String(raw.itemId));
+      if (!item || String(item.status || 'available') !== 'available') continue;
+      const clean = cloneJson(raw);
+      clean.id = safeId(raw.id, 'TPL');
+      clean.buyerEmail = email;
+      clean.status = 'active';
+      clean.at = clean.at || new Date().toISOString();
+      clean.payments = [{ kind: 'deposit', amount: round2(Number(clean.down) || 0), at: clean.at }];
+      liveLays.unshift(clean);
+      changed = true;
+      continue;
+    }
+    if (!sameEmail(liveRow.buyerEmail, email)) continue;
+    if (JSON.stringify(raw) === JSON.stringify(liveRow)) continue;
+    const merged = cloneJson(liveRow);
+    if (String(liveRow.status) === 'active' && ['paid', 'cancelled'].includes(String(raw.status))) {
+      merged.status = raw.status;
+      if (raw.status === 'paid') {
+        merged.paidAt = new Date().toISOString();
+        merged.payments = listOf(liveRow.payments).concat([{ kind: 'balance', amount: round2(Number(liveRow.balance) || 0), at: merged.paidAt }]);
+      } else merged.cancelledAt = new Date().toISOString();
+    }
+    if (JSON.stringify(merged) !== JSON.stringify(liveRow)) {
+      liveLays = liveLays.map((l) => (l && String(l.id) === id ? merged : l));
+      changed = true;
+    }
+  }
+
+  /* Shop status moves only for the item the caller bought, is holding on
+     layaway, or paid off. Price and description stay on the office shelf. */
+  let nextShop = liveShop;
+  for (const raw of listOf(incP.shop)) {
+    if (!raw || !raw.id) continue;
+    const liveItem = liveShop.find((s) => s && String(s.id) === String(raw.id));
+    if (!liveItem) continue;
+    if (JSON.stringify(raw) === JSON.stringify(liveItem)) continue;
+    const myLay = liveLays.find((l) => l && String(l.itemId) === String(raw.id) && sameEmail(l.buyerEmail, email));
+    const allowed = Boolean(
+      (myLay && (['layaway', 'sold', 'available'].includes(String(raw.status)) || String(raw.layawayId || '') === String(myLay.id)))
+      || (sameEmail(liveItem.buyerEmail, email) && String(liveItem.status) === 'sold')
+      || (String(liveItem.status || 'available') === 'available' && String(raw.status) === 'sold' && sameEmail(raw.buyerEmail, email))
+    );
+    if (!allowed) continue;
+    const merged = cloneJson(liveItem);
+    for (const key of ['status', 'soldAt', 'buyerEmail', 'buyerName', 'salePrice', 'saleType', 'layawayId']) {
+      if (raw[key] !== undefined) merged[key] = cloneJson(raw[key]);
+    }
+    if (sameEmail(raw.buyerEmail, email)) merged.buyerEmail = email;
+    if (String(merged.status) === 'sold' && String(liveItem.status || 'available') === 'available') merged.soldAt = merged.soldAt || new Date().toISOString();
+    if (String(merged.status) === 'available') { merged.buyerEmail = ''; merged.buyerName = ''; }
+    if (JSON.stringify(merged) !== JSON.stringify(liveItem)) changed = true;
+    nextShop = nextShop.map((s) => (s && String(s.id) === String(raw.id) ? merged : s));
+  }
+  if (!changed) return live;
+  const seq = live.seq && typeof live.seq === 'object' ? { ...live.seq } : {};
+  const incSeq = incP.seq && typeof incP.seq === 'object' ? incP.seq : {};
+  for (const key of ['submission', 'contract', 'layaway', 'shop']) {
+    seq[key] = Math.max(Number(seq[key]) || 0, Number(incSeq[key]) || 0);
+  }
+  return { ...live, submissions: liveSubs, layaways: liveLays, shop: nextShop, seq, seeded: true };
+};
+
+/* Tiger Store role merge for a customer: own orders, carts, gift cards and
+   saved addresses, plus the shelf stock that drops when an own order is added.
+   Ads and ad payments are handled by the caller beside this merge. */
+const mergeTigerStoreCustomer = (liveTs, incTs, who, record) => {
+  if (!incTs || typeof incTs !== 'object') return liveTs;
+  const live = liveTs && typeof liveTs === 'object' ? liveTs : {};
+  const email = lower(who && who.email);
+  if (!email) return live;
+  const rid = String((record && record.id) || '');
+  const ownOrder = (o) => Boolean(o && (sameEmail(o.buyerEmail, email) || (rid && String(o.buyerId || '') === rid)));
+  const ownGift = (g) => Boolean(g && (sameEmail(g.buyerEmail, email) || sameEmail(g.recipientEmail, email)));
+  const liveOrders = listOf(live.orders);
+  const knownIds = new Set(liveOrders.map((o) => String((o && o.id) || '')));
+  const addedOrders = [];
+  for (const raw of listOf(incTs.orders)) {
+    if (!raw || !raw.id || knownIds.has(String(raw.id)) || !sameEmail(raw.buyerEmail, email)) continue;
+    const clean = cloneJson(raw);
+    clean.id = safeId(raw.id, 'TSO');
+    clean.buyerEmail = email;
+    clean.buyerRole = 'customer';
+    if (rid) clean.buyerId = rid;
+    clean.qty = Math.max(1, Math.min(20, Math.round(Number(clean.qty) || 1)));
+    clean.amountDue = Math.max(0, round2(Number(clean.amountDue) || 0));
+    clean.subtotal = Math.max(0, round2(Number(clean.subtotal) || 0));
+    clean.creditUsed = Math.max(0, round2(Number(clean.creditUsed) || 0));
+    clean.at = clean.at || new Date().toISOString();
+    if (!clean.shipTo || typeof clean.shipTo !== 'object') clean.shipTo = {};
+    addedOrders.push(clean);
+    knownIds.add(String(clean.id));
+  }
+  let out = { ...live };
+  if (addedOrders.length) {
+    const items = tsApplyOrderStock(live.items, addedOrders);
+    out.items = items;
+    out.orders = [...addedOrders, ...liveOrders];
+  }
+  const ownKey = (key) => lower(key) === email || (rid && String(key) === rid);
+  const liveCarts = live.carts && typeof live.carts === 'object' && !Array.isArray(live.carts) ? { ...live.carts } : {};
+  const incCarts = incTs.carts && typeof incTs.carts === 'object' && !Array.isArray(incTs.carts) ? incTs.carts : {};
+  let cartChanged = false;
+  for (const key of Object.keys(incCarts)) {
+    if (!ownKey(key)) continue;
+    const rows = listOf(incCarts[key]).filter((row) => row && row.itemId).map((row) => ({
+      itemId: String(row.itemId),
+      gender: String(row.gender || 'Male'),
+      size: String(row.size || ''),
+      pay: row.pay === 'xp' ? 'xp' : 'cash',
+      qty: Math.max(1, Math.min(20, Math.round(Number(row.qty) || 1))),
+    })).slice(0, 60);
+    if (JSON.stringify(rows) !== JSON.stringify(liveCarts[key] || [])) {
+      if (rows.length) liveCarts[key] = rows;
+      else delete liveCarts[key];
+      cartChanged = true;
+    }
+  }
+  for (const key of Object.keys(liveCarts)) {
+    if (ownKey(key) && !(key in incCarts)) {
+      delete liveCarts[key];
+      cartChanged = true;
+    }
+  }
+  if (cartChanged) out.carts = liveCarts;
+  const liveGifts = listOf(live.giftCards);
+  const giftIds = new Set(liveGifts.map((g) => String((g && g.id) || '')));
+  const addedGifts = [];
+  for (const raw of listOf(incTs.giftCards)) {
+    if (!raw || !raw.id || giftIds.has(String(raw.id)) || !ownGift(raw) || !sameEmail(raw.buyerEmail, email)) continue;
+    const clean = cloneJson(raw);
+    clean.id = safeId(raw.id, 'TSG');
+    clean.buyerEmail = email;
+    addedGifts.push(clean);
+    giftIds.add(String(clean.id));
+  }
+  if (addedGifts.length) out.giftCards = [...addedGifts, ...liveGifts];
+  return out;
 };
 
 /* A customer save is merged into the office copy piece by piece. The office
@@ -4384,7 +5125,15 @@ const mergeCustomerWorkspace = (workspace, incoming, who) => {
       const keep = listOf(serverTs.savedAddresses).filter((a) => a && !sameEmail(a.email, email));
       serverTs.savedAddresses = [...keep, ...cleanSavedAddressList(incomingTs.savedAddresses, email)];
     }
+    ws.tigerStore = mergeTigerStoreCustomer(serverTs, incomingTs, who, record);
   }
+
+  /* Tool Delivery requests and driver applications from this customer account,
+     plus TIGERS PAW-N submissions, layaways and shop buys. */
+  const mergedTl = mergeToolDeliveryRole(ws.toolDelivery, incoming.toolDelivery, who, '');
+  if (mergedTl !== ws.toolDelivery) ws.toolDelivery = mergedTl;
+  const mergedPawns = mergePawnsRole(ws.pawns, incoming.pawns, who);
+  if (mergedPawns !== ws.pawns) ws.pawns = mergedPawns;
 
   const inRoof = incoming.roofing && typeof incoming.roofing === 'object' ? incoming.roofing : {};
 
@@ -5040,6 +5789,7 @@ const staffWorkspace = (workspace, who, role) => {
     dailyProgress: listOf(roof.dailyProgress).filter((r) => r && ownJobIds.has(r.woId)),
     safetySignoffs: listOf(roof.safetySignoffs).filter((r) => r && ownJobIds.has(r.woId)),
     crewLog: listOf(roof.crewLog).filter((r) => r && ownJobIds.has(r.woId)),
+    crewStatsNotes: listOf(roof.crewStatsNotes).filter((r) => r && String(r.partnerId || '') === cid),
     documents: listOf(roof.documents).filter(docAllowed),
     emails: listOf(roof.emails).filter((m) => m && ownJobIds.has(m.woId) && (sameEmail(m.to, who?.email) || sameEmail(m.from, who?.email))),
     subscriptions: {
@@ -5079,6 +5829,7 @@ const staffWorkspace = (workspace, who, role) => {
     ownerEmail: ws.ownerEmail,
     ownerName: ws.ownerName,
     adminEpoch: ws.adminEpoch,
+    customFields: customFieldsOf(ws),
     role,
     permissions: ws.permissions && typeof ws.permissions === 'object' ? { roles: ws.permissions.roles || {}, people: {} } : { roles: {}, people: {} },
     roofing: outRoof,
@@ -5098,9 +5849,13 @@ const staffWorkspace = (workspace, who, role) => {
     messenger: { ...(ws.messenger && typeof ws.messenger === 'object' ? ws.messenger : {}), threads },
     market: { listings },
     tigerStore: staffTigerStore(ws, who, cid, role),
+    pawns: pawnsScope(ws, who),
+    toolDelivery: toolDeliveryScope(ws, who, cid),
     premium: premiumForRole(ws, who.email),
     tradesbook: book,
     salesChats: {},
+    supportTiers: Array.isArray(ws.supportTiers) ? JSON.parse(JSON.stringify(ws.supportTiers)) : [],
+    supportRequests: listOf(ws.supportRequests).filter((r) => r && sameEmail(r.byEmail, who?.email)).slice(0, 50),
     receiptScans: isWorker ? [] : listOf(ws.receiptScans).filter((r) => r && String(r.personId || '') === cid),
   };
 };
@@ -5128,6 +5883,8 @@ const salesWorkspace = (workspace, who) => {
     outRoof.subscriptions = { ...roof.subscriptions, seatPayments: mine };
   }
   const copy = { ...ws, roofing: outRoof };
+  copy.supportTiers = Array.isArray(ws.supportTiers) ? JSON.parse(JSON.stringify(ws.supportTiers)) : [];
+  copy.supportRequests = listOf(ws.supportRequests).slice(0, 200).map(cloneJson);
   if (Array.isArray(ws.audit)) copy.audit = ws.audit.filter((line) => !PARTNER_TRAIL_HIDDEN.test(`${line?.action || ''} ${line?.outcome || ''}`));
   if (Array.isArray(ws.alerts)) copy.alerts = ws.alerts.filter((a) => salesAlertVisible(a, who, salesId));
   if (ws.messenger && typeof ws.messenger === 'object' && Array.isArray(ws.messenger.threads)) {
@@ -5345,13 +6102,24 @@ const mergeMarketRole = (liveMarket, baseMarket, incMarket, who) => {
       if (bStr === undefined && sameEmail(l.sellerEmail, email)) { out.unshift(cloneJson(l)); changed = true; }
       continue;
     }
+    const wasLive = String(liveL.status || 'live') !== 'sold';
     if (sameEmail(liveL.sellerEmail, email)) {
-      if (bStr !== JSON.stringify(l)) { out = out.map((x) => x && x.id === l.id ? cloneJson(l) : x); changed = true; }
+      if (bStr !== JSON.stringify(l)) {
+        const nowMs = Date.now();
+        const nextL = cloneJson(l);
+        const mergedChat = marketChatMerge(liveL, l.chat, who, nowMs, true);
+        if (mergedChat.length) nextL.chat = mergedChat; else delete nextL.chat;
+        const mergedDelivery = marketDeliveryMerge(liveL, l.delivery, who, nowMs, false);
+        if (mergedDelivery) nextL.delivery = mergedDelivery; else delete nextL.delivery;
+        out = out.map((x) => x && x.id === l.id ? nextL : x);
+        changed = true;
+      }
       continue;
     }
     const baseL = baseList.find((x) => x && x.id === l.id) || {};
     const merged = cloneJson(liveL);
-    const settle = marketSettleClean(liveL, l, who, Date.now(), false);
+    const nowMs = Date.now();
+    const settle = marketSettleClean(liveL, l, who, nowMs, false);
     if (settle) {
       Object.assign(merged, settle);
     } else {
@@ -5362,16 +6130,26 @@ const mergeMarketRole = (liveMarket, baseMarket, incMarket, who) => {
       }
       const liveBids = listOf(liveL.bids).filter(Boolean);
       const nextBids = liveBids.map(cloneJson);
+      let bidsAdded = false;
+      const nowMs = Date.now();
       for (const raw of listOf(l.bids)) {
         if (!raw || !raw.id || !sameEmail(raw.bidderEmail, email)) continue;
         if (nextBids.some((b) => b && String(b.id) === String(raw.id))) continue;
-        nextBids.push(cloneJson(raw));
+        const cleanBid = marketBidClean(liveL, raw, who, nowMs);
+        if (!cleanBid) continue;
+        nextBids.push(cleanBid);
+        bidsAdded = true;
       }
-      if (nextBids.length !== liveBids.length) {
-        merged.bids = nextBids;
+      if (bidsAdded) {
+        const lead = marketLeadOf({ bids: nextBids });
+        merged.bids = nextBids.map((b) => ({ ...b, status: lead && String(b.id) === String(lead.id) ? 'leading' : 'outbid' }));
+        merged.bidCount = nextBids.length;
+        if (lead) {
+          merged.lastBidAt = lead.at || new Date(nowMs).toISOString();
+          merged.highestBid = round2(Number(lead.amount) || 0);
+        }
         const incEnd = Date.parse(l.auctionEndsAt || '');
         const liveEnd = Date.parse(liveL.auctionEndsAt || '');
-        const nowMs = Date.now();
         if (Number.isFinite(incEnd) && incEnd > (Number.isFinite(liveEnd) ? liveEnd : 0) && incEnd > nowMs && incEnd <= nowMs + 48 * 3600 * 1000) {
           merged.auctionEndsAt = new Date(incEnd).toISOString();
         }
@@ -5389,6 +6167,14 @@ const mergeMarketRole = (liveMarket, baseMarket, incMarket, who) => {
       if (b && b.id && sameEmail(b.byEmail, email) && !incQs.some((q) => q && q.id === b.id)) qs = qs.filter((x) => !x || x.id !== b.id);
     }
     merged.questions = qs;
+    if (wasLive && l.chat !== undefined) {
+      const mergedChat = marketChatMerge(liveL, l.chat, who, nowMs, true);
+      if (mergedChat.length) merged.chat = mergedChat; else delete merged.chat;
+    }
+    if (l.delivery !== undefined) {
+      const mergedDelivery = marketDeliveryMerge(merged, l.delivery, who, nowMs, false);
+      if (mergedDelivery) merged.delivery = mergedDelivery;
+    }
     if (JSON.stringify(merged) !== JSON.stringify(liveL)) { out = out.map((x) => x && x.id === l.id ? merged : x); changed = true; }
   }
   const incIds = new Set(incList.map((l) => l && l.id));
@@ -5598,7 +6384,26 @@ const mergeTigerStoreRole = (liveTs, baseTs, incTs, who, cid) => {
   const out = { ...live };
   out.ads = mergeRoleList(live.ads, base.ads, incTs.ads, (row) => ownAd(row), (liveRow, row) => ownAd(liveRow) || ownAd(row));
   out.adPayments = mergeRoleList(live.adPayments, base.adPayments, incTs.adPayments, (row) => ownAd(row), (liveRow, row) => ownAd(liveRow) || ownAd(row));
-  out.orders = mergeRoleList(live.orders, base.orders, incTs.orders, (row) => ownOrder(row), () => false);
+  const liveOrders = listOf(live.orders);
+  const baseOrders = listOf(base.orders);
+  const addedOrders = listOf(incTs.orders)
+    .filter((row) => row && row.id && ownOrder(row) && !liveOrders.some((o) => o && String(o.id) === String(row.id)) && !baseOrders.some((o) => o && String(o.id) === String(row.id)))
+    .map((row) => {
+      const clean = cloneJson(row);
+      clean.id = safeId(row.id, 'TSO');
+      clean.qty = Math.max(1, Math.min(20, Math.round(Number(clean.qty) || 1)));
+      clean.amountDue = Math.max(0, round2(Number(clean.amountDue) || 0));
+      clean.subtotal = Math.max(0, round2(Number(clean.subtotal) || 0));
+      clean.creditUsed = Math.max(0, round2(Number(clean.creditUsed) || 0));
+      clean.at = clean.at || new Date().toISOString();
+      return clean;
+    });
+  if (addedOrders.length) {
+    out.items = tsApplyOrderStock(live.items, addedOrders);
+    out.orders = [...addedOrders, ...liveOrders];
+  } else {
+    out.orders = liveOrders;
+  }
   out.giftCards = mergeRoleList(live.giftCards, base.giftCards, incTs.giftCards, (row) => ownGift(row), (liveRow, row) => ownGift(liveRow) || ownGift(row));
   const ownCartKey = (key) => lower(key) === email || (who?.id && String(key) === String(who.id)) || (cid && String(key) === cid);
   const liveCarts = live.carts && typeof live.carts === 'object' ? { ...live.carts } : {};
@@ -5633,8 +6438,8 @@ const mergeStaffWorkspace = (live, payload, who) => {
     const liveById = new Map(liveJobs.map((w) => [w && w.id, w]));
     let jobsChanged = false;
     const nextJobs = [...liveJobs];
-    const STAFF_JOB_FIELDS = ['status', 'installed', 'counts', 'progressPct', 'photos', 'progressPhotos', 'sitePhotos', 'dailyReports', 'reportedPct', 'reportedAt', 'completedAt', 'completedBy', 'completedPct', 'completionNote', 'completionSignature', 'completionPhotos', 'warrantyRegistered', 'contractorContract', 'ticket', 'siteCheckins', 'checkIns', 'crewStart', 'crewStartDate', 'crewArrival'];
-    const WORKER_JOB_FIELDS = ['siteCheckins', 'checkIns', 'ticket', 'crewArrival'];
+    const STAFF_JOB_FIELDS = ['status', 'installed', 'crewInstalled', 'counts', 'progressPct', 'photos', 'progressPhotos', 'sitePhotos', 'dailyReports', 'reportedPct', 'reportedAt', 'completedAt', 'completedBy', 'completedPct', 'completionNote', 'completionSignature', 'completionPhotos', 'warrantyRegistered', 'contractorContract', 'ticket', 'siteCheckins', 'checkIns', 'crewStart', 'crewStartDate', 'crewArrival'];
+    const WORKER_JOB_FIELDS = ['siteCheckins', 'checkIns', 'ticket', 'crewArrival', 'crewInstalled', 'installed'];
     const arrivalRows = [];
     for (const incJob of incJobs) {
       if (!incJob || !incJob.id) continue;
@@ -5758,6 +6563,10 @@ const mergeStaffWorkspace = (live, payload, who) => {
     if (JSON.stringify(incRoof.crewLog) !== JSON.stringify(baseRoof.crewLog)) {
       outRoof.crewLog = mergeRoleList(liveRoof.crewLog, baseRoof.crewLog, incRoof.crewLog, (row) => ownJobAllowed(row), null);
     }
+    if (JSON.stringify(incRoof.crewStatsNotes) !== JSON.stringify(baseRoof.crewStatsNotes)) {
+      const ownNote = (row) => Boolean(row && String(row.partnerId || '') === cid);
+      outRoof.crewStatsNotes = mergeRoleList(liveRoof.crewStatsNotes, baseRoof.crewStatsNotes, incRoof.crewStatsNotes, ownNote, (liveRow, row) => ownNote(liveRow) && ownNote(row));
+    }
     if (JSON.stringify(incRoof.documents) !== JSON.stringify(baseRoof.documents)) {
       const docCanAdd = (row) => {
         if (!ownJobAllowed(row)) return false;
@@ -5840,6 +6649,14 @@ const mergeStaffWorkspace = (live, payload, who) => {
   if (JSON.stringify(inc.tigerStore) !== JSON.stringify(base.tigerStore)) {
     const mergedTs = mergeTigerStoreRole(ws.tigerStore, base.tigerStore, inc.tigerStore, who, cid);
     if (mergedTs !== ws.tigerStore) ws.tigerStore = mergedTs;
+  }
+  if (JSON.stringify(inc.toolDelivery) !== JSON.stringify(base.toolDelivery)) {
+    const mergedTl = mergeToolDeliveryRole(ws.toolDelivery, inc.toolDelivery, who, cid);
+    if (mergedTl !== ws.toolDelivery) ws.toolDelivery = mergedTl;
+  }
+  if (JSON.stringify(inc.pawns) !== JSON.stringify(base.pawns)) {
+    const mergedPawns = mergePawnsRole(ws.pawns, inc.pawns, who);
+    if (mergedPawns !== ws.pawns) ws.pawns = mergedPawns;
   }
   if (JSON.stringify(inc.tradesbook) !== JSON.stringify(base.tradesbook)) {
     const mergedBook = mergeTradesbook(ws.tradesbook, base.tradesbook, inc.tradesbook, who);
@@ -6836,7 +7653,7 @@ const safetyGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
     for (const job of list) if (job && typeof job === 'object' && job.id) jobs.set(String(job.id), job);
   }
   const albertaToday = safetyAlbertaDay(now);
-  const today = new Set([albertaToday, new Date(now).toISOString().slice(0, 10)]);
+  const today = new Set([albertaToday]);
   const staff = Boolean(who && ['admin', 'sales', 'contractor', 'worker'].includes(who.role));
   const office = Boolean(who && (who.role === 'admin' || who.role === 'sales'));
   const signKey = (row) => `${String(row.woId || '').trim()}|${String(row.date || '').trim()}|${String(row.name || '').trim().toLowerCase()}`;
@@ -7339,9 +8156,10 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
       roofChanged = true;
     }
 
-    /* Sales seats: $400 + $20 GST = $420 for the current month, linked to the
-       signed-in sales associate or recorded by the office. One payment covers
-       one sales account for one month. Paid state needs that payment row. */
+    /* Sales seats follow the team plan: 1 salesman = 1 seat at $400 + GST,
+       2 salesmen = 2 seats at $800 + GST, 3+ salesmen = 3 seats at $2,500 + GST.
+       One team payment covers every sales account on the roster for the month.
+       Paid state needs that payment row. */
     const incSubs = roof.subscriptions && typeof roof.subscriptions === 'object' ? roof.subscriptions : null;
     const liveSubs = prevRoof.subscriptions && typeof prevRoof.subscriptions === 'object' ? prevRoof.subscriptions : null;
     const liveSeats = listOf(liveSubs?.seatPayments);
@@ -7352,7 +8170,19 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
       const liveRoster = listOf(prevRoof.salesStaff);
       const incRoster = listOf(roof.salesStaff);
       const usedMonths = new Set();
-      for (const p of liveSeats) if (p && p.role === 'Sales' && p.salesId) usedMonths.add(`${String(p.salesId)}|${String(p.month || '')}`);
+      const usedTeamMonths = new Set();
+      for (const p of liveSeats) {
+        if (!(p && p.role === 'Sales')) continue;
+        if (p.salesId) usedMonths.add(`${String(p.salesId)}|${String(p.month || '')}`);
+        if (p.salesTeam) usedTeamMonths.add(String(p.month || ''));
+      }
+      const salesRosterForPlan = incRoster.filter((a) => a && a.id).length >= liveRoster.filter((a) => a && a.id).length ? incRoster : liveRoster;
+      const salesTeamCount = salesRosterForPlan.filter((a) => a && a.id).length;
+      const salesPlanForServer = salesTeamCount <= 1
+        ? { seats: 1, base: 400, gst: 20 }
+        : salesTeamCount === 2
+          ? { seats: 2, base: 800, gst: 40 }
+          : { seats: 3, base: 2500, gst: 125 };
       const usedPartnerMonths = new Set();
       for (const p of liveSeats) if (p && p.contractorId && String(p.role || '') !== 'Sales') usedPartnerMonths.add(`${String(p.contractorId)}|${String(p.month || '')}`);
       const liveContractors = listOf(prevRoof.contractors);
@@ -7371,15 +8201,18 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
             if (String(salesIdFor(prev, who) || '') !== salesId || !sameEmail(who.email, rosterRec.email)) continue;
           } else if (!office) continue;
           if (String(raw.month || '') !== monthKeyNow) continue;
-          if (usedMonths.has(`${salesId}|${monthKeyNow}`)) continue;
-          if (Number(raw.amount) !== STORE_SALES_SEAT_TOTAL || Number(raw.base) !== STORE_SALES_SEAT_BASE || Number(raw.gst) !== STORE_SALES_SEAT_GST) continue;
-          if (Number(raw.seats ?? 1) !== 1) continue;
+          const isTeamPayment = Boolean(raw.salesTeam) || salesPlanForServer.seats > 1;
+          if (isTeamPayment ? usedTeamMonths.has(monthKeyNow) : usedMonths.has(`${salesId}|${monthKeyNow}`)) continue;
+          if (Number(raw.amount) !== Number((salesPlanForServer.base + salesPlanForServer.gst).toFixed(2)) || Number(raw.base) !== salesPlanForServer.base || Number(raw.gst) !== salesPlanForServer.gst) continue;
+          if (Number(raw.seats ?? salesPlanForServer.seats) !== salesPlanForServer.seats) continue;
           const at = nowIso;
           usedMonths.add(`${salesId}|${monthKeyNow}`);
+          usedTeamMonths.add(monthKeyNow);
           acceptedSeats.push({
-            id, at, amount: STORE_SALES_SEAT_TOTAL, base: STORE_SALES_SEAT_BASE, gst: STORE_SALES_SEAT_GST,
+            id, at, amount: Number((salesPlanForServer.base + salesPlanForServer.gst).toFixed(2)), base: salesPlanForServer.base, gst: salesPlanForServer.gst,
             salesId, salesEmail: lower(rosterRec.email || ''), salesName: storeText(rosterRec.name, 120), role: 'Sales', contractorId: null,
-            month: monthKeyNow, seats: 1, label: storeText(raw.label, 160) || `${rosterRec.name || rosterRec.email || salesId} · sales seat · ${monthKeyNow}`,
+            salesTeam: isTeamPayment, month: monthKeyNow, seats: salesPlanForServer.seats,
+            label: storeText(raw.label, 160) || (isTeamPayment ? `Sales team · ${salesTeamCount} salesman${salesTeamCount === 1 ? '' : 'en'} · ${salesPlanForServer.seats} seat${salesPlanForServer.seats === 1 ? '' : 's'} · ${monthKeyNow}` : `${rosterRec.name || rosterRec.email || salesId} · sales seat · ${monthKeyNow}`),
           });
           continue;
         }
@@ -7392,16 +8225,18 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
         } else if (!office) continue;
         if (String(raw.month || '') !== monthKeyNow) continue;
         if (usedPartnerMonths.has(`${contractorId}|${monthKeyNow}`)) continue;
-        const partnerFee = partnerRec.mainPartner && partnerRec.mainPartner.active ? 2500 : 400;
-        const partnerBase = Math.round(partnerFee * 100) / 100;
+        const partnerMain = Boolean(partnerRec.mainPartner && partnerRec.mainPartner.active);
+        const partnerWorkers = Math.max(0, Math.round(Number(partnerRec.crew) || 0));
+        const partnerSeatPlan = partnerMain ? { seats: 1, fee: 2500 } : partnerWorkers <= 4 ? { seats: 1, fee: 400 } : partnerWorkers <= 8 ? { seats: 2, fee: 800 } : { seats: 3, fee: 2500 };
+        const partnerBase = Math.round(partnerSeatPlan.fee * 100) / 100;
         const partnerGst = Math.round(partnerBase * 0.05 * 100) / 100;
         const partnerTotal = Math.round((partnerBase + partnerGst) * 100) / 100;
         if (Number(raw.amount) !== partnerTotal || Number(raw.base) !== partnerBase || Number(raw.gst) !== partnerGst) continue;
-        if (Number(raw.seats ?? 1) !== 1) continue;
+        if (Number(raw.seats ?? partnerSeatPlan.seats) !== partnerSeatPlan.seats) continue;
         usedPartnerMonths.add(`${contractorId}|${monthKeyNow}`);
         acceptedSeats.push({
           id, at: nowIso, amount: partnerTotal, base: partnerBase, gst: partnerGst, contractorId,
-          month: monthKeyNow, seats: 1,
+          month: monthKeyNow, seats: partnerSeatPlan.seats,
           label: storeText(raw.label, 160) || `${partnerRec.company || partnerRec.name || contractorId} · partner subscription · ${monthKeyNow}`,
         });
       }
@@ -7413,12 +8248,12 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
           const held = liveRoster.find((x) => x && String(x.id) === String(a.id));
           if (!held) return a;
           const out = { ...clone(a) };
-          const paidRow = acceptedSeats.find((p) => p.role === 'Sales' && String(p.salesId) === String(a.id));
+          const paidRow = acceptedSeats.find((p) => p.role === 'Sales' && (p.salesTeam || String(p.salesId) === String(a.id)));
           if (paidRow) {
             out.seatPaidMonth = paidRow.month;
             out.seatPaidAt = paidRow.at;
             out.seatPaidAmount = paidRow.amount;
-            out.seatSeats = 1;
+            out.seatSeats = paidRow.seats;
             out.seatMethod = storeText(a.seatMethod, 80) || 'Interac e-Transfer';
             out.subscription = 'active';
           } else {
@@ -7441,7 +8276,7 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
             out.seatPaidMonth = paidRow.month;
             out.seatPaidAt = paidRow.at;
             out.seatPaidAmount = paidRow.amount;
-            out.seatSeats = 1;
+            out.seatSeats = paidRow.seats;
             out.seatMethod = storeText(a.seatMethod, 80) || 'Interac e-Transfer';
             out.subscription = 'active';
           } else {
@@ -7480,6 +8315,7 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
       }
       const next = clone(live);
       const seller = sameEmail(live.sellerEmail, who.email);
+      const wasLive = String(live.status || 'live') !== 'sold';
       const curStock = live.stock === undefined ? null : live.stock;
       const wanted = storeMarketStock(incL.stock === undefined ? curStock : incL.stock);
       if ((seller || office) && wanted.ok && wanted.value !== curStock) {
@@ -7491,7 +8327,7 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
         if (live.stockUpdatedAt === undefined) delete next.stockUpdatedAt; else next.stockUpdatedAt = live.stockUpdatedAt;
         if (live.stockUpdatedBy === undefined) delete next.stockUpdatedBy; else next.stockUpdatedBy = live.stockUpdatedBy;
       }
-      if (String(live.status || 'live') !== 'sold') {
+      if (wasLive) {
         if (seller) {
           const boost = marketBoostClean(live, incL, who, now);
           if (boost) {
@@ -7542,7 +8378,15 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
           }
         }
       }
+      if (wasLive && incL.chat !== undefined) {
+        const mergedChat = marketChatMerge(live, incL.chat, who, now, true);
+        if (mergedChat.length) next.chat = mergedChat; else delete next.chat;
+      }
       if (incL.questions !== undefined) next.questions = clone(incL.questions);
+      if (incL.delivery !== undefined) {
+        const mergedDelivery = marketDeliveryMerge(next, incL.delivery, who, now, office);
+        if (mergedDelivery) next.delivery = mergedDelivery;
+      }
       out.push(next);
     }
     for (const raw of incListings) {
@@ -7558,6 +8402,8 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
         clean.listing.sellerName = storeText(raw.sellerName || 'Partner', 80);
         clean.listing.sellerRole = ['sales', 'contractor', 'worker', 'admin', 'customer'].includes(String(raw.sellerRole || '')) ? String(raw.sellerRole) : 'contractor';
       }
+      const newChat = marketChatMerge({ ...clean.listing, status: 'live' }, raw.chat, who, now, true);
+      if (newChat.length) clean.listing.chat = newChat;
       out.push(clean.listing);
     }
     inc.market = { ...incMarket, listings: out };
@@ -7565,7 +8411,44 @@ const storeGuardWorkspace = (incoming, previous, who, now = Date.now()) => {
   return inc;
 };
 
-export async function handleApi({ request, url, store, auth, shares, email, realtime, appOrigin, sms = null, ownerSetupToken = '', backups = null, rows = null, photos = null, usageSize = null, usageDays = null, storePayments = null, startedAt = 0, environmentOverride = '', offsiteEnv = {} }) {
+/* Read-only count of open sign-ins across every account. New sign-ins live in
+   separate rows (sessions.listAll); older ones still live in the office record.
+   Removed accounts and expired sign-ins do not count. */
+async function activeSignIns(db, sessions, now = Date.now()) {
+  const rows = [];
+  if (sessions && typeof sessions.listAll === 'function') {
+    try {
+      const list = await sessions.listAll();
+      if (Array.isArray(list)) rows.push(...list.filter((row) => row && row.email));
+    } catch (err) {
+      /* count what the office record holds */
+    }
+  }
+  const legacy = db && db.sessions && typeof db.sessions === 'object' ? db.sessions : {};
+  for (const [sid, entry] of Object.entries(legacy)) {
+    if (entry && entry.email) rows.push({ sid, ...entry });
+  }
+  const seen = new Set();
+  const byEmail = new Map();
+  let devices = 0;
+  for (const row of rows) {
+    const email = String(row.email || '').trim().toLowerCase();
+    const user = db && db.users ? db.users[email] : null;
+    if (!email || !user || user.removed || user.scimDisabled) continue;
+    const end = row.exp ? Date.parse(row.exp) : NaN;
+    if (Number.isFinite(end) && end < now) continue;
+    const sid = String(row.sid || '');
+    if (sid) {
+      if (seen.has(sid)) continue;
+      seen.add(sid);
+    }
+    devices += 1;
+    byEmail.set(email, (byEmail.get(email) || 0) + 1);
+  }
+  return { devices, accounts: byEmail.size, byEmail };
+}
+
+export async function handleApi({ request, url, store, auth, sessions = null, shares, email, realtime, appOrigin, sms = null, ownerSetupToken = '', backups = null, rows = null, photos = null, usageSize = null, usageDays = null, storePayments = null, startedAt = 0, environmentOverride = '', offsiteEnv = {}, waitUntil = null }) {
   const method = request.method || 'GET';
   const parts = url.pathname.split('/').filter(Boolean).slice(1);
   const [first, second, third] = parts;
@@ -7622,6 +8505,95 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     const { stamped } = await sealAuditLines([...existing, { ...line, id }]);
     const sealed = stamped.get(String(id)) || line;
     await rows.writeRow('audit', id, sealed, 1, 0).catch(() => null);
+    /* Keep the new line's id in the office's row list, so a later request that
+       reads the trail finds it instead of only the ids it knew before. */
+    if (store && typeof store.update === 'function') {
+      const liveRows = await rows.readAll().catch(() => null);
+      if (liveRows) {
+        const held = rowIndexOf(rows.versions(liveRows));
+        await store.update((next) => {
+          const kept = next.rowIndex && typeof next.rowIndex === 'object' ? next.rowIndex : {};
+          const together = {};
+          for (const collection of rows.COLLECTIONS) {
+            const ids = new Set([...(Array.isArray(kept[collection]) ? kept[collection] : []), ...(held[collection] || [])]);
+            together[collection] = [...ids];
+          }
+          next.rowIndex = together;
+        }).catch(() => null);
+      }
+    }
+  };
+
+  /* Webhook deliveries run after the answer is built: on Cloudflare through the
+     request's waitUntil, and on the laptop server as a background promise. */
+  const runWebhookFlush = () => {
+    const work = flushWebhooks({ store, auth }).catch(() => null);
+    if (typeof waitUntil === 'function') {
+      try {
+        waitUntil(work);
+      } catch (err) {
+        /* the next save or the owner's screen tries again */
+      }
+    }
+    return work;
+  };
+
+  /* API keys and webhooks belong to the owner alone: an administrator account
+     that is not the owner address is turned away. */
+  const ownerOnly = async () => {
+    const who = await signedIn();
+    if (!who) return { error: json(401, { ok: false, error: 'Sign in as the owner to manage API keys and webhooks.' }) };
+    const isOwner = who.role === 'admin' && lower(who.email) === lower(auth.ownerEmail);
+    if (!isOwner) return { error: json(403, { ok: false, error: 'Only the owner can manage API keys and webhooks.' }) };
+    if (who.via !== 'sso' && !who.twoFactor && (await officeNeedsTwoFactor())) {
+      return { error: json(403, { ok: false, twoFactorRequired: true, error: 'Your office requires two-factor. Set it up to manage API keys and webhooks.' }) };
+    }
+    return { who };
+  };
+
+  /* One audit line for an owner change, sealed and shaped like every other line. */
+  const officeAudit = async (who, action, subject, outcome) => {
+    const at = new Date().toISOString();
+    const heldDb = await store.read();
+    const seq = Math.max(Number(heldDb.workspace && heldDb.workspace.auditSeq) || 0, 1042) + 1;
+    const line = {
+      id: `AUD-${randomId(4)}`,
+      ref: `AUD-${seq}`,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action,
+      subject,
+      outcome,
+    };
+    if (rows) {
+      await writeAuditLine(line.id, line);
+      const liveRows = await rows.readAll().catch(() => null);
+      if (liveRows) {
+        const held = rowIndexOf(rows.versions(liveRows));
+        await store.update((next) => {
+          const kept = next.rowIndex && typeof next.rowIndex === 'object' ? next.rowIndex : {};
+          const together = {};
+          for (const collection of rows.COLLECTIONS) {
+            const ids = new Set([...(Array.isArray(kept[collection]) ? kept[collection] : []), ...(held[collection] || [])]);
+            together[collection] = [...ids];
+          }
+          next.rowIndex = together;
+        }).catch(() => null);
+      }
+      await store.update((next) => {
+        const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+        ws.auditSeq = Math.max(Number(ws.auditSeq) || 0, seq);
+      });
+    } else {
+      await store.update((next) => {
+        const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+        ws.audit = [line, ...(Array.isArray(ws.audit) ? ws.audit : [])];
+        ws.auditSeq = Math.max(Number(ws.auditSeq) || 0, seq);
+      });
+    }
+    return line;
   };
 
   const officeNeedsTwoFactor = async () => {
@@ -8304,6 +9276,215 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       },
     });
   }
+  /* The vendor list: every outside service that can touch company data, with
+     the last review the owner recorded. A public read; the reviews are small
+     office notes, not customer records, and no sign-in is needed. */
+  const vendorReviewsOf = (db) => db && db.workspace && db.workspace.vendorReviews && typeof db.workspace.vendorReviews === 'object' && !Array.isArray(db.workspace.vendorReviews) ? db.workspace.vendorReviews : {};
+  if (first === 'vendors' && method === 'GET' && !second) {
+    const db = await store.read();
+    const vendors = vendorList(vendorReviewsOf(db));
+    return json(200, {
+      ok: true,
+      version: VENDORS_VERSION,
+      updated: VENDORS_UPDATED,
+      statuses: VENDOR_REVIEW_STATUSES,
+      allStatuses: VENDOR_STATUSES,
+      summary: vendorSummary(vendors),
+      vendors,
+      at: new Date().toISOString(),
+    });
+  }
+  if (first === 'vendors.txt' && method === 'GET') {
+    const db = await store.read();
+    return new Response(vendorsText(vendorList(vendorReviewsOf(db))), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-vendor-list-${VENDORS_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* Software and patch watch: the direct libraries this build uses, the patch
+     plan, the watch methods and the checks the owner recorded. A public read of
+     small office notes, no customer records and no secrets. */
+  const dependencyChecksOf = (db) => db && db.workspace && Array.isArray(db.workspace.dependencyChecks) ? db.workspace.dependencyChecks : [];
+  if (first === 'dependencies' && method === 'GET' && !second) {
+    const db = await store.read();
+    return json(200, { ok: true, ...dependencyPayload(dependencyChecksOf(db)), at: new Date().toISOString() });
+  }
+  if (first === 'dependencies.txt' && method === 'GET') {
+    const db = await store.read();
+    return new Response(dependenciesText(dependencyChecksOf(db)), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-dependency-watch-${DEPENDENCIES_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* PCI answer (E11): the public answer, the twelve requirements one by one,
+     the gaps and the owner's yearly sign-off. No customer records, no card
+     data and no secrets. */
+  const pciAttestationsOf = (db) => (db && db.workspace && Array.isArray(db.workspace.pciAttestations) ? db.workspace.pciAttestations : []);
+  if (first === 'pci' && method === 'GET' && !second) {
+    const db = await store.read();
+    return json(200, { ok: true, ...pciPayload(pciAttestationsOf(db)), at: new Date().toISOString() });
+  }
+  if (first === 'pci.txt' && method === 'GET' && !second) {
+    const db = await store.read();
+    return new Response(pciText(pciAttestationsOf(db)), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-pci-answer-${PCI_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* GDPR and PIPEDA pack (E12): the privacy notice, breach plan, records of
+     processing, data rights, gaps and the owner's yearly review. Public and
+     read-only; no customer records and no secrets. */
+  const gdprAttestationsOf = (db) => (db && db.workspace && Array.isArray(db.workspace.gdprAttestations) ? db.workspace.gdprAttestations : []);
+  if (first === 'gdpr' && method === 'GET' && !second) {
+    const db = await store.read();
+    return json(200, { ok: true, ...gdprPayload(gdprAttestationsOf(db)), at: new Date().toISOString() });
+  }
+  if (first === 'gdpr.txt' && method === 'GET' && !second) {
+    const db = await store.read();
+    return new Response(gdprText(gdprAttestationsOf(db)), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-gdpr-pipeda-pack-${GDPR_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* Written policies (E3) and the HIPAA decision (E13): the six signed policies
+     and the recorded decision, public and read-only. No customer records and
+     no secrets. */
+  const policySignoffsOf = (db) => (db && db.workspace && db.workspace.policySignoffs && typeof db.workspace.policySignoffs === 'object' ? db.workspace.policySignoffs : {});
+  const hipaaRecordOf = (db) => (db && db.workspace && db.workspace.hipaaDecision && typeof db.workspace.hipaaDecision === 'object' ? db.workspace.hipaaDecision : null);
+  if (first === 'policies' && method === 'GET' && !second) {
+    const db = await store.read();
+    return json(200, { ok: true, ...policiesPayload(policySignoffsOf(db), hipaaRecordOf(db)), at: new Date().toISOString() });
+  }
+  if (first === 'policies.txt' && method === 'GET' && !second) {
+    const db = await store.read();
+    return new Response(policiesText(policySignoffsOf(db), hipaaRecordOf(db)), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-written-policies-${POLICIES_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* Encryption statement (E9): what is encrypted, by whom and with what, the
+     live status of two-factor sealing and the off-site copy, and the gaps.
+     Public and read-only; no customer records and no secret values. */
+  if (first === 'encryption' && method === 'GET' && !second) {
+    return json(200, {
+      ok: true,
+      ...encryptionPayload({
+        twoFactorSealed: Boolean(auth.sealed),
+        offsiteConfigured: Boolean(offsiteConfig(offsiteEnv).configured),
+        checkedAt: new Date().toISOString(),
+      }),
+      at: new Date().toISOString(),
+    });
+  }
+  if (first === 'encryption.txt' && method === 'GET' && !second) {
+    const liveStatus = {
+      twoFactorSealed: Boolean(auth.sealed),
+      offsiteConfigured: Boolean(offsiteConfig(offsiteEnv).configured),
+      checkedAt: new Date().toISOString(),
+    };
+    return new Response(encryptionText(encryptionPayload(liveStatus)), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-encryption-statement-${ENCRYPTION_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* Audit trail retention and read rule (E10): the written rule, public and
+     read-only. No customer records and no secrets. */
+  if (first === 'audit' && second === 'retention' && method === 'GET' && !third) {
+    return json(200, { ...auditPolicyPayload(), at: new Date().toISOString() });
+  }
+  if (first === 'audit' && second === 'retention.txt' && method === 'GET' && !third) {
+    return new Response(auditPolicyText(), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-audit-retention-${AUDIT_POLICY_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* The trust page: one public page that answers the six buyer questions
+     with links to the evidence held in this build and the gaps named. It reads
+     no customer records; only the count of named services is added. */
+  if (first === 'trust' && method === 'GET' && !second) {
+    return json(200, {
+      ok: true,
+      version: TRUST_VERSION,
+      updated: TRUST_UPDATED,
+      vendorsTotal: SUBPROCESSORS.length,
+      questionnaireTotal: QUESTIONNAIRE_QUESTIONS.length,
+      questions: TRUST_QUESTIONS,
+      text: trustText(),
+      at: new Date().toISOString(),
+    });
+  }
+  if (first === 'trust.txt' && method === 'GET') {
+    return new Response(trustText(), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-trust-page-${TRUST_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  /* The security questionnaire pack: 100 buyer questions answered once from
+     the facts this build holds, with evidence links and gaps named. Public
+     reads only; no customer records are read or changed. */
+  if (first === 'questionnaire' && method === 'GET' && !second) {
+    return json(200, {
+      ok: true,
+      version: QUESTIONNAIRE_VERSION,
+      updated: QUESTIONNAIRE_UPDATED,
+      summary: questionnaireSummary(),
+      sections: questionnaireSections(),
+      questions: QUESTIONNAIRE_QUESTIONS,
+      at: new Date().toISOString(),
+    });
+  }
+  if (first === 'questionnaire.txt' && method === 'GET') {
+    return new Response(questionnaireText(), {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-security-questionnaire-${QUESTIONNAIRE_UPDATED}.txt"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  if (first === 'questionnaire.csv' && method === 'GET') {
+    return new Response(questionnaireCsv(), {
+      status: 200,
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': `attachment; filename="tiger-striped-security-questionnaire-${QUESTIONNAIRE_UPDATED}.csv"`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
   if (first === 'health') {
     const db = await store.read();
     return json(200, {
@@ -8547,6 +9728,16 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       const tables = await rows.readAll().catch(() => null);
       return tables && hasRows(tables) ? assemble((db && db.workspace) || {}, tables) : ((db && db.workspace) || {});
     };
+    const publicDoc = (d) => {
+      if (!d || typeof d !== 'object') return null;
+      const { pdfBase64, ...meta } = d;
+      return { ...meta, hasPdf: Boolean(pdfBase64) };
+    };
+    const buybackDocs = (bb, office, partnerId) => listOf(bb.documents)
+      .filter((d) => d && (office || String(d.partnerId) === String(partnerId)))
+      .slice()
+      .reverse()
+      .map(publicDoc);
     const payPartnerByStripe = async (req, partner) => {
       if (!storePayments || typeof storePayments.buybackPayout !== 'function') return { ok: false, error: 'Stripe is not set up yet.' };
       const stripeAccountId = String(partner && partner.stripeAccountId || '').trim();
@@ -8592,6 +9783,58 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       return { ok: true, entry: built.entry };
     };
 
+    const settleBuybackFee = async (id, opts = {}) => {
+      let result = null;
+      await store.update((doc) => {
+        doc.buyback = doc.buyback && typeof doc.buyback === 'object' && !Array.isArray(doc.buyback) ? doc.buyback : freshBuyback();
+        const live = doc.buyback;
+        live.requests = listOf(live.requests);
+        const req = live.requests.find((r) => r && String(r.id) === String(id)) || null;
+        if (!req) { result = { ok: false, status: 404, code: 'not_found', error: `Buy-back request ${id} was not found.` }; return; }
+        if (req.deliveryMethod !== 'tool_delivery') { result = { ok: false, status: 400, code: 'no_fee', error: 'This request has no delivery fee.' }; return; }
+        if (req.deliveryFee && req.deliveryFee.status === 'paid') { result = { ok: true, already: true, request: req }; return; }
+        if (req.status === 'rejected') { result = { ok: false, status: 409, code: 'declined', error: 'Tiger Striped declined this request. No fee is due.' }; return; }
+        if (!['accepted', 'ready'].includes(req.status)) { result = { ok: false, status: 409, code: 'not_accepted', error: 'Tiger Striped must accept the materials before the $105 delivery fee is due.' }; return; }
+        const now = new Date();
+        const at = now.toISOString();
+        const date = at.slice(0, 10);
+        const officeEntry = postOfficeEntry(doc, {
+          key: `buyback:${req.id}:fee`,
+          date,
+          at,
+          memo: `Partner paid $100 + GST $5 = $105 Material Buy Back delivery fee · ${req.id} · ${req.woId}`,
+          ref: req.id,
+          lines: [
+            { code: '1000', dr: 105, cr: 0 },
+            { code: '4000', dr: 0, cr: 20 },
+            { code: '2200', dr: 0, cr: 5 },
+            { code: '2000', dr: 0, cr: 80 },
+          ],
+        });
+        req.deliveryFee = {
+          ...(req.deliveryFee && typeof req.deliveryFee === 'object' ? req.deliveryFee : {}),
+          status: 'paid',
+          payer: 'partner',
+          base: 100,
+          gst: 5,
+          total: 105,
+          tigerStripedKeeps: 20,
+          driverGets: 80,
+          paidAt: at,
+          method: String(opts.method || 'stripe'),
+          ref: String(opts.ref || ''),
+          sessionId: String(opts.sessionId || ''),
+          recordedBy: String(opts.callerEmail || ''),
+          note: String(opts.note || '').slice(0, 240),
+        };
+        req.status = 'ready';
+        req.accounting = { ...(req.accounting || {}), feeEntryId: officeEntry ? officeEntry.id : '' };
+        result = { ok: true, already: false, request: req, officeEntry };
+      });
+      if (!result) return { ok: false, status: 500, error: 'The delivery fee could not be saved.' };
+      return result;
+    };
+
     if (method === 'GET' && second === 'catalog') {
       const caller = await personNow();
       if (!caller) return json(401, { ok: false, error: 'Sign in to open Material Buy Back.' });
@@ -8619,15 +9862,20 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         const stock = stockSummary(bb.stock || []);
         const paid = (bb.requests || []).filter((r) => r && r.status === 'paid');
         const pending = (bb.requests || []).filter((r) => r && r.status === 'dropped_off');
+        const review = (bb.requests || []).filter((r) => r && r.status === 'submitted');
+        const feeDue = (bb.requests || []).filter((r) => r && r.status === 'accepted');
         return json(200, {
           ok: true,
           office: true,
           requests,
+          documents: buybackDocs(bb, true, ''),
           stock,
           movements: listOf(bb.movements).slice().reverse().slice(0, 250),
           filings,
           summary: {
             requests: (bb.requests || []).length,
+            reviewCount: review.length,
+            feeDueCount: feeDue.length,
             paidCount: paid.length,
             paidTotal: bbRound2(paid.reduce((n, r) => n + (Number(r.totalPayout) || 0), 0)),
             pendingCount: pending.length,
@@ -8655,13 +9903,15 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       const mine = (bb.requests || []).filter((r) => r && String(r.partnerId) === String(partner.id));
       const myPaid = mine.filter((r) => r.status === 'paid');
       const myPending = mine.filter((r) => r.status === 'dropped_off');
-      const myOpen = mine.filter((r) => r.status === 'submitted');
+      const myOpen = mine.filter((r) => ['submitted', 'accepted', 'ready'].includes(r.status));
+      const myFeeDue = mine.filter((r) => r.status === 'accepted' && r.deliveryFee && r.deliveryFee.status !== 'paid');
       const myLive = mine.filter((r) => r.status !== 'rejected');
       return json(200, {
         ok: true,
         office: false,
-        partner: { id: partner.id, company: partner.company || partner.name || partner.id, stripeReady: Boolean(partner.stripeAccountId) },
+        partner: { id: partner.id, company: partner.company || partner.name || partner.id, phone: partner.phone || '', email: partner.email || '', stripeReady: Boolean(partner.stripeAccountId) },
         requests,
+        documents: buybackDocs(bb, false, partner.id),
         workOrders,
         stock: { rows: [], lines: 0, qtyTotal: 0, valueNew: 0, valueBuyback: 0 },
         movements: [],
@@ -8672,6 +9922,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
           paidTotal: bbRound2(myPaid.reduce((n, r) => n + (Number(r.totalPayout) || 0), 0)),
           pendingCount: myPending.length,
           pendingTotal: bbRound2(myPending.reduce((n, r) => n + (Number(r.totalPayout) || 0), 0)),
+          feeDueCount: myFeeDue.length,
           openCount: myOpen.length,
           buybackValue: bbRound2(myLive.reduce((n, r) => n + (Number(r.buybackValue) || 0), 0)),
           qtyReturned: bbRound2(myLive.reduce((n, r) => n + (r.lines || []).reduce((m, l) => m + (Number(l.qty) || 0), 0), 0)),
@@ -8697,20 +9948,296 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       const before = buybackOf(db);
       const firstPass = buildBuybackRequest(before, payload, found.partner, wo, caller);
       if (!firstPass.ok) return json(firstPass.status || 400, { ok: false, code: firstPass.code || 'invalid_request', error: firstPass.error });
+      /* Move condition photos out of the request record into the photo store. */
+      if (photos && typeof photos.extract === 'function') await photos.extract(firstPass.request).catch(() => null);
       let result = null;
       await store.update((doc) => {
         doc.buyback = doc.buyback && typeof doc.buyback === 'object' && !Array.isArray(doc.buyback) ? doc.buyback : freshBuyback();
         const bb = doc.buyback;
-        const built = buildBuybackRequest(bb, payload, found.partner, wo, caller);
-        if (!built.ok) { result = { ok: false, status: built.status || 400, code: built.code || 'invalid_request', error: built.error }; return; }
+        if ((Number(bb.seq) || 0) + 1 !== firstPass.seq) {
+          result = { ok: false, status: 409, code: 'seq_changed', error: 'That request changed while saving. Please send it again.' };
+          return;
+        }
         bb.requests = listOf(bb.requests);
-        bb.requests.push(built.request);
-        bb.seq = built.seq;
-        result = { ok: true, request: built.request };
+        bb.requests.push(firstPass.request);
+        bb.seq = firstPass.seq;
+        result = { ok: true, request: firstPass.request };
       });
       if (!result) return json(500, { ok: false, error: 'The buy-back request could not be saved.' });
       if (!result.ok) return json(result.status || 400, { ok: false, code: result.code, error: result.error });
       return json(201, { ok: true, request: publicBuybackRequest(result.request) });
+    }
+
+    if (method === 'POST' && second === 'requests' && third && parts[3] === 'review') {
+      const caller = await personNow();
+      if (!caller) return json(401, { ok: false, error: 'Sign in to review a buy-back request.' });
+      if (!['admin', 'sales'].includes(caller.role)) return json(403, { ok: false, error: 'Only the Tiger Striped office can accept or decline buy-back materials.' });
+      const id = String(third).trim();
+      const payload = await readJson(request);
+      const decision = String(payload && payload.decision || '').toLowerCase() === 'decline' ? 'decline' : 'accept';
+      const note = String(payload && payload.note || '').trim().slice(0, 400);
+      const acceptedMap = payload && payload.accepted && typeof payload.accepted === 'object' ? payload.accepted : null;
+      let result = null;
+      await store.update((doc) => {
+        doc.buyback = doc.buyback && typeof doc.buyback === 'object' && !Array.isArray(doc.buyback) ? doc.buyback : freshBuyback();
+        const live = doc.buyback;
+        live.requests = listOf(live.requests);
+        const req = live.requests.find((r) => r && String(r.id) === id) || null;
+        if (!req) { result = { ok: false, status: 404, code: 'not_found', error: `Buy-back request ${id} was not found.` }; return; }
+        if (req.status !== 'submitted') { result = { ok: false, status: 409, code: 'already_reviewed', error: `${id} was already reviewed.` }; return; }
+        const now = new Date();
+        const at = now.toISOString();
+        if (decision === 'decline') {
+          req.status = 'rejected';
+          req.review = { decision: 'declined', note, by: String(caller.email || '').toLowerCase(), at };
+          result = { ok: true, request: req };
+          return;
+        }
+        const nextLines = [];
+        let newCents = 0;
+        let buyCents = 0;
+        for (const line of req.lines || []) {
+          const matId = String(line.materialId || '');
+          const requestedQty = Number(line.qty) || 0;
+          const asked = acceptedMap && Object.prototype.hasOwnProperty.call(acceptedMap, matId) ? Number(acceptedMap[matId]) : requestedQty;
+          if (!Number.isFinite(asked) || asked <= 0) continue;
+          const qty = Math.round(Math.min(requestedQty, asked) * 10) / 10;
+          if (qty <= 0) continue;
+          const lineNewCents = Math.round((Number(line.newCost) || 0) * 100 * qty);
+          const lineBuyCents = Math.round(lineNewCents * 0.5);
+          newCents += lineNewCents;
+          buyCents += lineBuyCents;
+          nextLines.push({
+            ...line,
+            qty,
+            lineNewCost: bbRound2(lineNewCents / 100),
+            rate: 0.5,
+            buyback: bbRound2(lineBuyCents / 100),
+          });
+        }
+        if (!nextLines.length) { result = { ok: false, status: 400, code: 'accepted_empty', error: 'Accept at least one material line, or decline the request.' }; return; }
+        const buybackValue = bbRound2(buyCents / 100);
+        const gst = bbRound2((buyCents * 0.05) / 100);
+        const totalPayout = bbRound2(buybackValue + gst);
+        req.lines = nextLines;
+        req.totalNewCost = bbRound2(newCents / 100);
+        req.buybackValue = buybackValue;
+        req.gst = gst;
+        req.totalPayout = totalPayout;
+        req.payout = { ...(req.payout && typeof req.payout === 'object' ? req.payout : {}), status: 'unpaid', provider: 'stripe', amount: totalPayout, transferId: '', paidAt: '', error: '', attempts: 0 };
+        req.status = req.deliveryMethod === 'tool_delivery' ? 'accepted' : 'ready';
+        req.review = { decision: 'accepted', note, by: String(caller.email || '').toLowerCase(), at };
+        result = { ok: true, request: req };
+      });
+      if (!result) return json(500, { ok: false, error: 'The review could not be saved.' });
+      if (!result.ok) return json(result.status || 400, { ok: false, code: result.code, error: result.error });
+      return json(200, { ok: true, request: publicBuybackRequest(result.request) });
+    }
+
+    if (method === 'POST' && second === 'requests' && third && parts[3] === 'fee') {
+      const caller = await personNow();
+      if (!caller) return json(401, { ok: false, error: 'Sign in to pay the delivery fee.' });
+      const id = String(third).trim();
+      const payload = await readJson(request);
+      const office = ['admin', 'sales'].includes(caller.role);
+      if (office && payload && payload.officeRecord === true) {
+        const settled = await settleBuybackFee(id, {
+          method: String(payload.method || 'cash or e-transfer'),
+          ref: `OFFICE-${String(caller.email || '').toLowerCase()}`,
+          callerEmail: caller.email,
+          note: payload.note,
+        });
+        if (!settled.ok) return json(settled.status || 400, { ok: false, code: settled.code, error: settled.error });
+        return json(200, { ok: true, already: Boolean(settled.already), request: publicBuybackRequest(settled.request), officeEntry: settled.officeEntry || null });
+      }
+      if (caller.role !== 'contractor') return json(403, { ok: false, error: 'Only the partner who sent the request can pay the delivery fee.' });
+      const found = await partnerForCaller(caller);
+      if (!found.ok) return json(found.status, { ok: false, error: found.error });
+      const db = await store.read();
+      const bb = buybackOf(db);
+      const held = (bb.requests || []).find((r) => r && String(r.id) === id) || null;
+      if (!held) return json(404, { ok: false, code: 'not_found', error: `Buy-back request ${id} was not found.` });
+      if (String(held.partnerId) !== String(found.partner.id)) return json(403, { ok: false, error: 'That buy-back request is not yours.' });
+      if (held.deliveryMethod !== 'tool_delivery') return json(400, { ok: false, code: 'no_fee', error: 'This request has no delivery fee.' });
+      if (held.deliveryFee && held.deliveryFee.status === 'paid') return json(200, { ok: true, already: true, request: publicBuybackRequest(held) });
+      if (held.status === 'rejected') return json(409, { ok: false, code: 'declined', error: 'Tiger Striped declined this request. No fee is due.' });
+      if (held.status !== 'accepted') return json(409, { ok: false, code: 'not_accepted', error: 'Tiger Striped must accept the materials before the $105 delivery fee is due.' });
+      if (!storePayments || typeof storePayments.startBuybackFee !== 'function') return json(503, { ok: false, error: 'Stripe card payment is not set up yet.' });
+      const started = await storePayments.startBuybackFee({
+        requestId: held.id,
+        email: found.partner.email || held.partnerEmail || caller.email || '',
+        origin: appOrigin || url.origin,
+      });
+      if (!started.ok) return json(502, { ok: false, error: started.error || 'Stripe could not start the card payment.' });
+      return json(200, { ok: true, url: started.url, id: started.id || '', provider: 'stripe', amount: 105 });
+    }
+
+    if (method === 'POST' && second === 'requests' && third && parts[3] === 'fee-verify') {
+      const caller = await personNow();
+      if (!caller) return json(401, { ok: false, error: 'Sign in to finish paying the delivery fee.' });
+      const id = String(third).trim();
+      const payload = await readJson(request);
+      const db = await store.read();
+      const bb = buybackOf(db);
+      const held = (bb.requests || []).find((r) => r && String(r.id) === id) || null;
+      if (!held) return json(404, { ok: false, code: 'not_found', error: `Buy-back request ${id} was not found.` });
+      const office = ['admin', 'sales'].includes(caller.role);
+      if (!office) {
+        if (caller.role !== 'contractor') return json(403, { ok: false, error: 'Only the partner who sent the request can pay the delivery fee.' });
+        const found = await partnerForCaller(caller);
+        if (!found.ok) return json(found.status, { ok: false, error: found.error });
+        if (String(held.partnerId) !== String(found.partner.id)) return json(403, { ok: false, error: 'That buy-back request is not yours.' });
+      }
+      if (held.deliveryMethod !== 'tool_delivery') return json(400, { ok: false, code: 'no_fee', error: 'This request has no delivery fee.' });
+      if (held.deliveryFee && held.deliveryFee.status === 'paid') return json(200, { ok: true, already: true, request: publicBuybackRequest(held), stripePaid: true });
+      if (held.status !== 'accepted') return json(409, { ok: false, code: 'not_accepted', error: 'Tiger Striped must accept the materials before the $105 delivery fee is due.' });
+      if (!storePayments || typeof storePayments.verifyBuybackFee !== 'function') return json(503, { ok: false, error: 'Stripe is not set up yet.' });
+      const sessionId = String(payload && payload.sessionId || '').trim();
+      const checked = await storePayments.verifyBuybackFee({ sessionId });
+      if (!checked.ok) return json(402, { ok: false, code: 'stripe_fee_unverified', error: checked.error || 'Stripe has not marked the $105 fee as paid.' });
+      if (String(checked.session.requestId || '') !== held.id) return json(400, { ok: false, code: 'wrong_request', error: 'That Stripe payment belongs to a different buy-back request.' });
+      const settled = await settleBuybackFee(id, {
+        method: 'stripe',
+        ref: String(checked.session.paymentIntent || checked.session.id || sessionId),
+        sessionId: String(checked.session.id || sessionId),
+        callerEmail: caller.email,
+      });
+      if (!settled.ok) return json(settled.status || 400, { ok: false, code: settled.code, error: settled.error });
+      return json(200, { ok: true, already: Boolean(settled.already), request: publicBuybackRequest(settled.request), officeEntry: settled.officeEntry || null, stripePaid: true });
+    }
+
+    if (method === 'POST' && second === 'documents' && !third) {
+      const caller = await personNow();
+      if (!caller) return json(401, { ok: false, error: 'Sign in to send an invoice or receipt.' });
+      if (caller.role !== 'contractor') return json(403, { ok: false, error: 'Only a signed-in partner account can send invoices and receipts to Tiger Striped.' });
+      const found = await partnerForCaller(caller);
+      if (!found.ok) return json(found.status, { ok: false, error: found.error });
+      const payload = await readJson(request);
+      const kind = String(payload && payload.kind || '').toLowerCase() === 'receipt' ? 'receipt' : 'invoice';
+      const category = String(payload && payload.category || '').toLowerCase() === 'work' ? 'work' : String(payload && payload.category || '').toLowerCase() === 'delivery_fee' ? 'delivery_fee' : 'buyback';
+      const number = String(payload && payload.number || '').trim().slice(0, 60) || `${kind === 'invoice' ? 'INV' : 'REC'}-${Date.now()}`;
+      const woId = String(payload && payload.woId || '').trim().slice(0, 80);
+      const requestId = String(payload && payload.requestId || '').trim().slice(0, 80);
+      const note = String(payload && payload.note || '').trim().slice(0, 500);
+      const amount = bbRound2(Number(payload && payload.amount) || 0);
+      const gst = bbRound2(Number(payload && payload.gst) || 0);
+      const total = bbRound2(Number(payload && payload.total) || amount + gst);
+      const filename = (String(payload && payload.filename || '').trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || `Tiger-Striped-${kind === 'invoice' ? 'Invoice' : 'Receipt'}-${number}.pdf`).slice(0, 120);
+      const pdfBase64 = String(payload && payload.pdfBase64 || '').replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+      if (pdfBase64.length < 100 || pdfBase64.length > 6000000) return json(400, { ok: false, code: 'invalid_pdf', error: 'The PDF is missing or too large.' });
+      let head = '';
+      try { head = atob(pdfBase64.slice(0, 12)); } catch { return json(400, { ok: false, code: 'invalid_pdf', error: 'The PDF is not valid.' }); }
+      if (!head.startsWith('%PDF')) return json(400, { ok: false, code: 'invalid_pdf', error: 'The attachment must be a PDF file.' });
+      const db = await store.read();
+      if (requestId) {
+        const req = (buybackOf(db).requests || []).find((r) => r && String(r.id) === requestId) || null;
+        if (!req) return json(404, { ok: false, code: 'not_found', error: `Buy-back request ${requestId} was not found.` });
+        if (String(req.partnerId) !== String(found.partner.id)) return json(403, { ok: false, error: 'That buy-back request is not yours.' });
+      }
+      if (woId) {
+        const wos = await buybackWorkOrders(await liveWorkspaceOf(db));
+        const wo = wos.find((w) => w && String(w.id) === woId) || null;
+        if (!wo) return json(404, { ok: false, code: 'wo_not_found', error: `Work order ${woId} was not found.` });
+        if (!jobOwned(wo, found.partner.id)) return json(403, { ok: false, code: 'wo_not_yours', error: 'That work order is not yours.' });
+      }
+      let savedDoc = null;
+      await store.update((doc) => {
+        doc.buyback = doc.buyback && typeof doc.buyback === 'object' && !Array.isArray(doc.buyback) ? doc.buyback : freshBuyback();
+        const live = doc.buyback;
+        live.documents = listOf(live.documents);
+        const seq = (Number(live.docSeq) || 0) + 1;
+        live.docSeq = seq;
+        const at = new Date().toISOString();
+        savedDoc = {
+          id: `MBB-DOC-${String(seq).padStart(4, '0')}`,
+          at,
+          kind,
+          category,
+          partnerId: String(found.partner.id),
+          partnerCompany: String(found.partner.company || found.partner.name || found.partner.id),
+          partnerEmail: String(found.partner.email || caller.email || '').toLowerCase(),
+          woId,
+          requestId,
+          number,
+          filename,
+          amount,
+          gst,
+          total,
+          note,
+          createdBy: String(caller.email || '').toLowerCase(),
+          pdfBase64,
+          email: null,
+        };
+        live.documents.push(savedDoc);
+      });
+      if (!savedDoc) return json(500, { ok: false, error: 'The document could not be saved.' });
+      const freshDb = await store.read();
+      const ws = await liveWorkspaceOf(freshDb);
+      const recipients = [];
+      const addRecipient = (value) => {
+        const address = String(value || '').trim().toLowerCase();
+        if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) && !recipients.includes(address)) recipients.push(address);
+      };
+      addRecipient('gutterwatermouse@gmail.com');
+      addRecipient(auth && auth.ownerEmail);
+      addRecipient(ws && ws.ownerEmail);
+      addRecipient(ws && ws.profile && ws.profile.contactEmail);
+      listOf(ws && ws.staffAccounts).filter((s) => s && s.role === 'admin' && s.active !== false).forEach((s) => addRecipient(s.email));
+      const results = [];
+      if (email && typeof email.send === 'function' && recipients.length) {
+        const label = kind === 'invoice' ? 'Partner invoice' : 'Partner receipt';
+        const categoryLabel = category === 'work' ? 'Finished work' : category === 'delivery_fee' ? 'Delivery fee receipt' : 'Material Buy Back';
+        const subject = `${label} · ${savedDoc.partnerCompany} · ${number} · $${total.toFixed(2)}`;
+        const text = [
+          `${label} from ${savedDoc.partnerCompany} (${savedDoc.partnerEmail})`,
+          '',
+          `Document: ${number}`,
+          `Type: ${categoryLabel}`,
+          woId ? `Work order: ${woId}` : '',
+          requestId ? `Buy-back request: ${requestId}` : '',
+          `Amount: $${amount.toFixed(2)}`,
+          gst ? `GST: $${gst.toFixed(2)}` : '',
+          `Total: $${total.toFixed(2)}`,
+          note ? `Partner note: ${note}` : '',
+          '',
+          'The PDF is attached. Open Material Buy Back in the office portal to see the owner notification and download the PDF.',
+          '',
+          'Tiger Striped',
+        ].filter((line) => line !== '').join('\n');
+        for (const to of recipients) {
+          try {
+            const sent = await email.send({ to, subject, text, attachments: [{ filename: savedDoc.filename, content: pdfBase64, contentType: 'application/pdf' }] });
+            results.push({ to, ok: true, id: sent && sent.id || '', mode: email.mode ? email.mode() : '' });
+          } catch (err) {
+            results.push({ to, ok: false, error: String(err && err.message || err) });
+          }
+        }
+      }
+      const emailSummary = { recipients: results, sent: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, at: new Date().toISOString() };
+      await store.update((doc) => {
+        doc.buyback = doc.buyback && typeof doc.buyback === 'object' && !Array.isArray(doc.buyback) ? doc.buyback : freshBuyback();
+        const liveDoc = listOf(doc.buyback.documents).find((d) => d && d.id === savedDoc.id);
+        if (liveDoc) liveDoc.email = emailSummary;
+      });
+      savedDoc.email = emailSummary;
+      return json(201, { ok: true, document: publicDoc(savedDoc), email: emailSummary });
+    }
+
+    if (method === 'GET' && second === 'documents' && third && parts[3] === 'pdf') {
+      const caller = await personNow();
+      if (!caller) return json(401, { ok: false, error: 'Sign in to open a PDF.' });
+      const id = String(third).trim();
+      const db = await store.read();
+      const docRec = listOf(buybackOf(db).documents).find((d) => d && String(d.id) === id) || null;
+      if (!docRec) return json(404, { ok: false, error: 'That document was not found.' });
+      const office = ['admin', 'sales'].includes(caller.role);
+      if (!office) {
+        if (caller.role !== 'contractor') return json(403, { ok: false, error: 'That document belongs to the office and the partner who sent it.' });
+        const found = await partnerForCaller(caller);
+        if (!found.ok) return json(found.status, { ok: false, error: found.error });
+        if (String(docRec.partnerId) !== String(found.partner.id)) return json(403, { ok: false, error: 'That document is not yours.' });
+      }
+      return json(200, { ok: true, id: docRec.id, filename: docRec.filename, pdfBase64: docRec.pdfBase64 });
     }
 
     if (method === 'POST' && second === 'requests' && third && parts[3] === 'dropoff') {
@@ -8723,9 +10250,13 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       const bb = buybackOf(db);
       const held = (bb.requests || []).find((r) => r && String(r.id) === id) || null;
       if (!held) return json(404, { ok: false, code: 'not_found', error: `Buy-back request ${id} was not found.` });
-      if (held.status !== 'submitted') {
+      if (held.status === 'dropped_off' || held.status === 'paid') {
         return json(200, { ok: true, already: true, request: publicBuybackRequest(held), stock: stockSummary(bb.stock || []) });
       }
+      if (held.status === 'rejected') return json(409, { ok: false, code: 'declined', error: 'Tiger Striped declined this request. It cannot be dropped off.' });
+      if (held.status === 'submitted') return json(409, { ok: false, code: 'review_required', error: 'Tiger Striped must accept or decline the materials before drop-off.' });
+      if (held.status === 'accepted') return json(409, { ok: false, code: 'fee_required', error: 'The partner must pay the $105 delivery fee before the driver takes the materials.' });
+      if (held.status !== 'ready') return json(409, { ok: false, code: 'not_ready', error: 'This buy-back is not ready for drop-off.' });
       const ws = await liveWorkspaceOf(db);
       const partners = await buybackPartners(ws);
       const partner = partners.find((c) => c && String(c.id) === String(held.partnerId)) || { id: held.partnerId, company: held.partnerCompany, email: held.partnerEmail };
@@ -8738,7 +10269,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         live.requests = listOf(live.requests);
         const req = live.requests.find((r) => r && String(r.id) === id);
         if (!req) { result = { ok: false, status: 404, code: 'not_found', error: `Buy-back request ${id} was not found.` }; return; }
-        if (req.status !== 'submitted') { result = { ok: true, already: true, request: req }; return; }
+        if (req.status !== 'ready') { result = { ok: false, status: 409, code: 'not_ready', error: 'Tiger Striped must accept the materials and the partner must pay the $105 delivery fee before drop-off.' }; return; }
         const now = new Date();
         const at = now.toISOString();
         const date = at.slice(0, 10);
@@ -8762,6 +10293,10 @@ export async function handleApi({ request, url, store, auth, shares, email, real
           buybackValue: req.buybackValue,
           gst: req.gst,
           totalPayout: req.totalPayout,
+          deliveryFee: req.deliveryFee || null,
+          load: req.load || null,
+          photos: req.photos || [],
+          notes: req.notes || '',
         };
         live.filings = listOf(live.filings).filter((f) => f && f.id !== filing.id);
         live.filings.push(filing);
@@ -8925,6 +10460,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     || (first === 'payments' && second === 'config')
     || (first === 'email' && second === 'webhook' && method === 'POST')
     || (first === 'quote-accept' && method === 'POST')
+    || (first === 'quote-pick' && method === 'POST')
     || (first === 'sso' && (second === 'status' || second === 'start' || second === 'callback'))
     || (first === 'booking' && !second && method === 'POST');
   if (!twoFactorExempt(first, second, method)) {
@@ -8962,6 +10498,46 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     });
     if (!started.ok) return json(started.error && /not set up/i.test(started.error) ? 503 : 502, { ok: false, error: started.error || 'The payment could not start.' });
     return json(200, { ok: true, url: started.url, id: started.id || '', provider });
+  }
+
+  /* Tiger Market money bid fee. The server holds the fixed $5.25 CAD price, asks
+     Stripe for a Checkout Session, then checks the paid session on return before
+     the browser places the bid. The listing must be live and not the bidder's own. */
+  if (first === 'market' && second === 'payments' && third === 'start' && method === 'POST') {
+    const who = await personNow();
+    if (!who) return json(401, { ok: false, error: 'Sign in to pay for a Tiger Market bid.' });
+    if (!storePayments || typeof storePayments.startMarketBid !== 'function') return json(503, { ok: false, error: 'Stripe is not set up yet.' });
+    const payload = await readJson(request);
+    const listingId = String(payload?.listingId || '').trim();
+    if (!/^[A-Za-z0-9_-]{2,80}$/.test(listingId)) return json(400, { ok: false, error: 'The market listing is missing.' });
+    const db = await store.read();
+    const tables = rows ? await rows.readAll().catch(() => null) : null;
+    const whole = hasRows(tables) ? assemble(db.workspace, tables) : db.workspace;
+    const listing = listOf(whole.market && whole.market.listings).find((l) => l && String(l.id || '') === listingId);
+    if (!listing) return json(404, { ok: false, error: 'That Tiger Market listing was not found.' });
+    if (String(listing.status || 'live') === 'sold') return json(409, { ok: false, error: 'That auction has already closed.' });
+    if (sameEmail(listing.sellerEmail, who.email)) return json(403, { ok: false, error: 'You cannot bid on your own listing.' });
+    const started = await storePayments.startMarketBid({
+      listingId,
+      listingTitle: String(listing.title || payload?.listingTitle || 'Tiger Market item'),
+      email: String(who.email || ''),
+      origin: appOrigin || url.origin,
+    });
+    if (!started.ok) return json(started.error && /not set up/i.test(started.error) ? 503 : 502, { ok: false, error: started.error || 'Stripe could not start the card payment.' });
+    return json(200, { ok: true, url: started.url, id: started.id || '', provider: 'stripe', amount: 5.25 });
+  }
+  if (first === 'market' && second === 'payments' && third === 'verify' && method === 'POST') {
+    const who = await personNow();
+    if (!who) return json(401, { ok: false, error: 'Sign in to finish checking the Tiger Market payment.' });
+    if (!storePayments || typeof storePayments.verifyMarketBid !== 'function') return json(503, { ok: false, error: 'Stripe is not set up yet.' });
+    const payload = await readJson(request);
+    const sessionId = String(payload?.sessionId || '').trim();
+    if (!/^cs_[A-Za-z0-9_]{6,200}$/.test(sessionId)) return json(400, { ok: false, error: 'The Stripe payment reference is not valid.' });
+    const checked = await storePayments.verifyMarketBid({ sessionId });
+    if (!checked.ok) return json(402, { ok: false, error: checked.error || 'Stripe could not confirm that payment.' });
+    const sess = checked.session || {};
+    if (lower(sess.bidderEmail) !== lower(who.email)) return json(403, { ok: false, error: 'That Stripe payment is for another login.' });
+    return json(200, { ok: true, verified: true, session: sess });
   }
 
   /* Advertising tier Stripe check. The server holds the fixed price, asks Stripe
@@ -9316,6 +10892,69 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     return json(200, { ok: true, person: next, crew });
   }
 
+  /* The audit read log (E10): who opened the Audit trail screen and who exported
+     the trail, with the office time. Kept beside the office settings in
+     workspace.auditReads; a device save keeps the office copy. The same person
+     doing the same thing twice inside two minutes is one read. */
+  const auditReadsOfDb = (db) => (db && db.workspace && Array.isArray(db.workspace.auditReads) ? db.workspace.auditReads : []);
+  const noteAuditRead = async (who, action, detail = '', source = 'screen') => {
+    if (!who) return { recorded: false };
+    const at = new Date().toISOString();
+    let recorded = false;
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      const held = Array.isArray(ws.auditReads) ? ws.auditReads : [];
+      const last = held[0];
+      if (last && String(last.byEmail || '') === String(who.email || '') && last.action === action
+        && Date.parse(at) - Date.parse(String(last.at || '')) < 120000) return;
+      const entry = {
+        at,
+        by: String(who.name || who.email || 'Office'),
+        byEmail: String(who.email || ''),
+        role: String(who.role || ''),
+        action,
+        detail: String(detail || '').slice(0, 180),
+        source,
+      };
+      ws.auditReads = [entry, ...held].slice(0, AUDIT_POLICY_READ_LOG_KEEP);
+      recorded = true;
+    });
+    return { recorded, at };
+  };
+  /* The office clock (E10): the office answers with its own time, never the
+     phone's, so a screen can compare the device clock with the office. */
+  if (first === 'audit' && second === 'clock' && method === 'GET' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can read the office clock for the trail.' });
+    const now = new Date();
+    return json(200, {
+      ok: true,
+      at: now.toISOString(),
+      epochMs: now.getTime(),
+      timeZone: 'America/Edmonton',
+      label: 'Office time (America/Edmonton)',
+      toleranceMs: 120000,
+    });
+  }
+  /* The read log: the last reads of the trail, newest first. An administrator
+     asks. Reading the log is not itself written into the log. */
+  if (first === 'audit' && second === 'reads' && method === 'GET' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can read who read the trail.' });
+    const db = await store.read();
+    const reads = auditReadsOfDb(db);
+    return json(200, { ok: true, reads, count: reads.length, limit: AUDIT_POLICY_READ_LOG_KEEP, at: new Date().toISOString() });
+  }
+  /* Opening the Audit trail screen is recorded once, with office time. The
+     screen asks for this when it opens; two asks inside two minutes count once. */
+  if (first === 'audit' && second === 'opened' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can record an audit trail read.' });
+    const result = await noteAuditRead(who, 'Trail opened', 'Audit trail screen opened', 'screen');
+    const db = await store.read();
+    return json(200, { ok: true, recorded: result.recorded, reads: auditReadsOfDb(db), at: result.at || new Date().toISOString() });
+  }
+
   /* The check on the trail: walk every line from the oldest and compare each
      fingerprint with the one it should have. An administrator asks. */
   if (first === 'audit' && second === 'verify' && method === 'GET') {
@@ -9343,6 +10982,87 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       frozen: seal,
       sealOk,
       at: new Date().toISOString(),
+    });
+  }
+
+  /* Repair a trail that is intact but out of time order. New lines are stamped
+     after the newest sealed line now, but older data can still hold lines that
+     were added with an old time and split the chain. Only a line out of place is
+     repaired; a changed or missing fingerprint is refused, because re-sealing it
+     would hide a real change. No line text or time is changed. */
+  if (first === 'audit' && second === 'repair' && method === 'POST') {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can repair the trail.' });
+    if (!rows) return json(409, { ok: false, error: 'This office does not use row storage, so there is no chain to repair.' });
+    const held = await rows.readCollection('audit').catch(() => []);
+    const list = held.filter((row) => row && row.data).map((row) => row.data);
+    if (!list.length) return json(409, { ok: false, error: 'There is no audit line to repair yet.' });
+    const before = await verifyAuditChain(list);
+    if (before.ok) return json(200, { ok: true, repaired: false, relinked: 0, before, after: before });
+    if (before.why !== 'out of place') {
+      return json(409, { ...before, ok: false, repaired: false, error: `The trail has a line that is ${before.why || 'not valid'}, not only a line out of place. It was not re-sealed.` });
+    }
+    if (!(await auditRepairSafe(list))) {
+      return json(409, { ...before, ok: false, repaired: false, error: 'A line is missing or was changed in the split, not only reordered. It was not re-sealed.' });
+    }
+    const resealed = await resealAuditLines(list);
+    const byId = new Map(held.map((row) => [String(row.id), row]));
+    let relinked = 0;
+    for (const line of resealed) {
+      const id = String(line.id || line.ref || '');
+      const row = byId.get(id);
+      if (!row || !row.data) continue;
+      const same = String(row.data.prev || '') === String(line.prev || '')
+        && String(row.data.hash || '') === String(line.hash || '')
+        && String(row.data.at || '') === String(line.at || '')
+        && (row.data.occ === undefined || Number(row.data.occ) === Number(line.occ));
+      if (same) continue;
+      await rows.writeRow('audit', id, line, Number(row.v) + 1, 0);
+      relinked += 1;
+    }
+    const at = new Date().toISOString();
+    const repairId = `AUD-REPAIR-${randomId(4).toUpperCase()}`;
+    await writeAuditLine(repairId, {
+      id: repairId,
+      ref: repairId,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action: 'Audit trail repaired',
+      subject: 'The record of changes',
+      outcome: `Re-sealed ${resealed.length} lines in time order. ${relinked} earlier fingerprints were re-linked because lines had been added out of time order. No line text or time was changed.`,
+    });
+    const afterRows = await rows.readCollection('audit').catch(() => []);
+    const afterLines = afterRows.filter((row) => row && row.data).map((row) => row.data);
+    const after = await verifyAuditChain(afterLines);
+    if (after.ok) {
+      const orderedAfter = auditOrder(afterLines);
+      const newest = orderedAfter.length ? orderedAfter[orderedAfter.length - 1] : null;
+      await store.update((next) => {
+        const prevSeal = next.auditFreeze && typeof next.auditFreeze === 'object' ? next.auditFreeze : {};
+        next.auditFreeze = {
+          at,
+          lines: after.lines,
+          lastHash: String(newest?.hash || ''),
+          by: 'the office',
+          auto: true,
+          times: (Number(prevSeal.times) || 0) + 1,
+          since: String(prevSeal.since || prevSeal.at || at),
+        };
+      });
+    }
+    trailCache = { rev: -1, at: 0, state: '', detail: '' };
+    const db = await store.read();
+    const seal = db.auditFreeze && typeof db.auditFreeze === 'object' ? db.auditFreeze : null;
+    return json(after.ok ? 200 : 500, {
+      ok: after.ok,
+      repaired: after.ok,
+      relinked,
+      before,
+      after,
+      frozen: seal,
+      at,
     });
   }
 
@@ -10138,6 +11858,34 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     });
   }
 
+  /* One accounting export for QuickBooks Online or Xero: invoices.csv,
+     payments.csv, payroll.csv and a short README in one zip. The rows come
+     from the same invoices, receipts and live pay runs the books use. */
+  if (first === 'export' && second === 'accounting' && method === 'GET') {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can download the accounting export.' });
+    const system = String(url.searchParams.get('system') || '').trim().toLowerCase();
+    const from = String(url.searchParams.get('from') || '').trim();
+    const to = String(url.searchParams.get('to') || '').trim();
+    const db = await store.read();
+    const tables = rows ? await rows.readAll().catch(() => null) : null;
+    const whole = rows && tables ? assemble(db.workspace, tables) : (db.workspace && typeof db.workspace === 'object' ? db.workspace : {});
+    const at = new Date().toISOString();
+    const parts = buildAccountingExport({ workspace: whole, system, from, to, who, at });
+    if (parts.error) return json(400, { ok: false, error: parts.error });
+    await officeAudit(who, 'Accounting export downloaded', parts.systemLabel, `${parts.counts.invoices} invoices, ${parts.counts.payments} payments, ${parts.counts.payroll} payroll lines · ${parts.periodLabel} · ${parts.filename}`);
+    return new Response(accountingZipStream(parts, { now: new Date(at) }), {
+      status: 200,
+      headers: {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename="${parts.filename}"`,
+        'cache-control': 'no-store',
+        'x-tiger-counts': JSON.stringify(parts.counts),
+        'x-tiger-system': parts.system,
+      },
+    });
+  }
+
   /* How long each kind of record is kept. The owner sets the days; the daily
      sweep (and the Run now button) removes records older than the rule. */
   if (first === 'retention') {
@@ -10192,6 +11940,345 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       return json(200, { ok: true, ...done });
     }
     return json(405, { ok: false, error: 'not-allowed' });
+  }
+
+  /* Recording a vendor review belongs to the administrator: choose a service
+     from the vendor list, say what the check found, and add an optional short
+     note. The review is kept beside the office settings and one audit line is
+     written. A save never changes customer records or bumps the office rev. */
+  if (first === 'vendors' && second === 'review' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can record a vendor review.' });
+    const payload = await readJson(request);
+    const id = String(payload && payload.id || '').trim();
+    const status = String(payload && payload.status || '').trim();
+    const note = String(payload && payload.note || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    const known = vendorList({});
+    const vendor = known.find((one) => one.id === id);
+    if (!vendor) return json(400, { ok: false, error: 'Choose a service from the vendor list.' });
+    if (!VENDOR_REVIEW_STATUSES.some((one) => one.id === status)) {
+      return json(400, { ok: false, error: 'Choose No change, Watch or Action needed.' });
+    }
+    const at = new Date().toISOString();
+    const review = {
+      at,
+      by: String(who.name || who.email || 'Office'),
+      byEmail: String(who.email || ''),
+      status,
+      note,
+    };
+    let saved = null;
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      const held = ws.vendorReviews && typeof ws.vendorReviews === 'object' && !Array.isArray(ws.vendorReviews) ? ws.vendorReviews : {};
+      saved = { ...held, [id]: review };
+      ws.vendorReviews = saved;
+    });
+    const statusLabel = (VENDOR_REVIEW_STATUSES.find((one) => one.id === status) || {}).label || status;
+    const auditId = `AUD-VEN-${randomId(4).toUpperCase()}`;
+    const line = {
+      id: auditId,
+      ref: auditId,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action: 'Vendor review recorded',
+      subject: 'Vendor list',
+      outcome: `${vendor.name}: ${statusLabel}${note ? ` - ${note}` : ''}`,
+    };
+    if (rows) await writeAuditLine(auditId, line).catch(() => null);
+    else await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(line);
+    }).catch(() => null);
+    const vendors = vendorList(saved);
+    return json(200, {
+      ok: true,
+      review: { ...review, id },
+      version: VENDORS_VERSION,
+      updated: VENDORS_UPDATED,
+      statuses: VENDOR_REVIEW_STATUSES,
+      allStatuses: VENDOR_STATUSES,
+      summary: vendorSummary(vendors),
+      vendors,
+      at,
+    });
+  }
+
+  /* Recording a dependency check belongs to the administrator: the open
+     finding counts from a real check and an optional short note. The check is
+     kept beside the office settings and one audit line is written. A save never
+     changes customer records or bumps the office rev. */
+  if (first === 'dependencies' && second === 'check' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can record a dependency check.' });
+    const payload = await readJson(request);
+    const cleaned = cleanDependencyCheck(payload);
+    if (!cleaned.ok) return json(400, { ok: false, error: cleaned.error });
+    const at = new Date().toISOString();
+    const check = {
+      at,
+      by: String(who.name || who.email || 'Office'),
+      byEmail: String(who.email || ''),
+      ...cleaned.value,
+    };
+    let saved = [];
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      const held = Array.isArray(ws.dependencyChecks) ? ws.dependencyChecks : [];
+      saved = [check, ...held].slice(0, CHECK_LIMITS.keepChecks);
+      ws.dependencyChecks = saved;
+    });
+    const after = dependencyPayload(saved);
+    const auditId = `AUD-DEP-${randomId(4).toUpperCase()}`;
+    const line = {
+      id: auditId,
+      ref: auditId,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action: 'Dependency check recorded',
+      subject: 'Software and patch watch',
+      outcome: `Critical ${check.critical}, High ${check.high}, Moderate ${check.moderate}, Low ${check.low} - ${after.latestStatus.label}${check.note ? ` - ${check.note}` : ''}`,
+    };
+    if (rows) await writeAuditLine(auditId, line).catch(() => null);
+    else await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(line);
+    }).catch(() => null);
+    return json(200, {
+      ok: true,
+      check: { ...check, id: auditId, status: after.latestStatus },
+      version: DEPENDENCIES_VERSION,
+      updated: DEPENDENCIES_UPDATED,
+      statuses: after.statuses,
+      summary: dependencySummary(saved),
+      latest: after.latest,
+      latestStatus: after.latestStatus,
+      checks: saved,
+      at,
+    });
+  }
+
+  /* The yearly PCI answer sign-off belongs to the administrator. The owner
+     types their name, ticks the confirmation box and may record the date or
+     reference of Stripe's attestation letter. The signature is kept beside the
+     office settings, one per year, and one audit line is written. A save never
+     changes customer records or bumps the office rev. */
+  if (first === 'pci' && second === 'sign' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can sign the PCI answer.' });
+    const payload = await readJson(request);
+    const cleaned = cleanPciAttestation(payload);
+    if (!cleaned.ok) return json(400, { ok: false, error: cleaned.error });
+    const at = new Date().toISOString();
+    const record = {
+      ...cleaned.value,
+      at,
+      by: String(who.name || who.email || 'Office'),
+      byEmail: String(who.email || ''),
+      byRole: String(who.role || 'admin'),
+    };
+    let saved = [];
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      const held = Array.isArray(ws.pciAttestations) ? ws.pciAttestations : [];
+      saved = cleanPciAttestations([record, ...held.filter((one) => one && Number(one.year) !== record.year)]).slice(0, PCI_LIMITS.keepAttestations);
+      ws.pciAttestations = saved;
+    });
+    const auditId = `AUD-PCI-${randomId(4).toUpperCase()}`;
+    const line = {
+      id: auditId,
+      ref: auditId,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action: 'PCI answer signed',
+      subject: 'PCI answer (SAQ A)',
+      outcome: `Year ${record.year} · signed by ${record.signedBy}${record.letterRef ? ` · Stripe letter: ${record.letterRef}` : ' · no Stripe letter recorded'}`,
+    };
+    if (rows) await writeAuditLine(auditId, line).catch(() => null);
+    else await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(line);
+    }).catch(() => null);
+    const after = pciPayload(saved);
+    return json(200, {
+      ok: true,
+      ...after,
+      attestation: { ...record, id: auditId },
+      version: PCI_VERSION,
+      updated: PCI_UPDATED,
+      at,
+    });
+  }
+
+  /* The yearly review sign-off for the GDPR and PIPEDA pack belongs to the
+     administrator. The owner types their name, ticks the confirmation box and
+     may record the lawyer's name or review date. The signature is kept beside
+     the office settings, one per year, and one audit line is written. It never
+     changes customer records or bumps the office rev. */
+  if (first === 'gdpr' && second === 'sign' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can sign the GDPR and PIPEDA pack.' });
+    const payload = await readJson(request);
+    const cleaned = cleanGdprAttestation(payload);
+    if (!cleaned.ok) return json(400, { ok: false, error: cleaned.error });
+    const at = new Date().toISOString();
+    const record = {
+      ...cleaned.value,
+      at,
+      by: String(who.name || who.email || 'Office'),
+      byEmail: String(who.email || ''),
+      byRole: String(who.role || 'admin'),
+    };
+    let saved = [];
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      const held = Array.isArray(ws.gdprAttestations) ? ws.gdprAttestations : [];
+      saved = cleanGdprAttestations([record, ...held.filter((one) => one && Number(one.year) !== record.year)]).slice(0, GDPR_LIMITS.keepAttestations);
+      ws.gdprAttestations = saved;
+    });
+    const auditId = `AUD-GDPR-${randomId(4).toUpperCase()}`;
+    const line = {
+      id: auditId,
+      ref: auditId,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action: 'GDPR and PIPEDA pack signed',
+      subject: 'GDPR and PIPEDA pack',
+      outcome: `Year ${record.year} · signed by ${record.signedBy}${record.lawyerNote ? ` · lawyer note: ${record.lawyerNote}` : ' · no lawyer note recorded'}`,
+    };
+    if (rows) await writeAuditLine(auditId, line).catch(() => null);
+    else await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(line);
+    }).catch(() => null);
+    const after = gdprPayload(saved);
+    return json(200, {
+      ok: true,
+      ...after,
+      attestation: { ...record, id: auditId },
+      version: GDPR_VERSION,
+      updated: GDPR_UPDATED,
+      at,
+    });
+  }
+
+  /* Signing one written policy belongs to the administrator. The owner types
+     their name, ticks the confirmation box and may add a review note. One
+     signature is kept per policy, replaced when signed again, and one audit
+     line is written. It never changes customer records or bumps the office rev. */
+  if (first === 'policies' && second === 'sign' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can sign a written policy.' });
+    const payload = await readJson(request);
+    const cleaned = cleanPolicySignoff(payload);
+    if (!cleaned.ok) return json(400, { ok: false, error: cleaned.error });
+    const at = new Date().toISOString();
+    const record = {
+      ...cleaned.value,
+      at,
+      by: String(who.name || who.email || 'Office'),
+      byEmail: String(who.email || ''),
+      byRole: String(who.role || 'admin'),
+    };
+    let saved = {};
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      const held = cleanPolicySignoffs(ws.policySignoffs);
+      saved = cleanPolicySignoffs({ ...held, [record.policyId]: record });
+      ws.policySignoffs = saved;
+    });
+    const policy = policyById(record.policyId);
+    const auditId = `AUD-POL-${randomId(4).toUpperCase()}`;
+    const line = {
+      id: auditId,
+      ref: auditId,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action: 'Policy signed',
+      subject: policy ? policy.title : 'Written policies',
+      outcome: `Year ${record.year} · signed by ${record.signedBy}${record.note ? ` · note: ${record.note}` : ''}`,
+    };
+    if (rows) await writeAuditLine(auditId, line).catch(() => null);
+    else await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(line);
+    }).catch(() => null);
+    const after = policiesPayload(saved, hipaaRecordOf(await store.read()));
+    return json(200, {
+      ok: true,
+      ...after,
+      signature: { ...record, id: auditId },
+      version: POLICIES_VERSION,
+      updated: POLICIES_UPDATED,
+      at,
+    });
+  }
+
+  /* Recording the HIPAA decision belongs to the administrator. Only the
+     decision that the office holds no health information is accepted; holding
+     health information needs a HIPAA-ready host first. One audit line is written
+     and the office rev is not changed. */
+  if (first === 'policies' && second === 'hipaa' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can record the HIPAA decision.' });
+    const payload = await readJson(request);
+    const cleaned = cleanHipaaDecision(payload);
+    if (!cleaned.ok) return json(400, { ok: false, error: cleaned.error });
+    const at = new Date().toISOString();
+    const record = {
+      ...cleaned.value,
+      at,
+      by: String(who.name || who.email || 'Office'),
+      byEmail: String(who.email || ''),
+      byRole: String(who.role || 'admin'),
+    };
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      ws.hipaaDecision = record;
+    });
+    const auditId = `AUD-HIP-${randomId(4).toUpperCase()}`;
+    const line = {
+      id: auditId,
+      ref: auditId,
+      at,
+      actor: who.name || who.email,
+      actorEmail: who.email,
+      actorRole: who.role,
+      action: 'HIPAA decision recorded',
+      subject: 'HIPAA decision',
+      outcome: `No health information held · no HIPAA business associate agreement · recorded by ${record.signedBy}${record.note ? ` · note: ${record.note}` : ''}`,
+    };
+    if (rows) await writeAuditLine(auditId, line).catch(() => null);
+    else await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(line);
+    }).catch(() => null);
+    const fresh = await store.read();
+    const after = policiesPayload(policySignoffsOf(fresh), cleanHipaaRecord(record));
+    return json(200, {
+      ok: true,
+      ...after,
+      decision: { ...record, id: auditId },
+      version: POLICIES_VERSION,
+      updated: POLICIES_UPDATED,
+      at,
+    });
   }
 
   /* The office switch: everyone must use two-factor. An administrator sets it,
@@ -10292,6 +12379,25 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     return json(405, { ok: false, error: 'not-allowed' });
   }
 
+  /* A small read-only counter for the owner: how many accounts are on file and
+     how many devices hold an open sign-in right now. It adds nothing. */
+  if (first === 'owner' && second === 'counts' && method === 'GET') {
+    const who = await personNow();
+    if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can read the owner counter.' });
+    const db = await store.read();
+    const active = await activeSignIns(db, sessions);
+    const users = Object.values(db.users || {}).filter((user) => user && user.email);
+    const ssoOn = ssoPublicOf(ssoConfigOf(db)).enabled;
+    return json(200, {
+      ok: true,
+      at: new Date().toISOString(),
+      accounts: users.length,
+      canSignIn: users.filter((user) => (Boolean(user.hash) || ssoOn) && !user.removed && !user.scimDisabled).length,
+      devicesSignedIn: active.devices,
+      accountsSignedIn: active.accounts,
+    });
+  }
+
   /* The access review: everyone who can sign in, as the office holds them. Only
      the office knows who has a password, who turned two-factor on and who was
      removed, so the list is built here and read by an administrator. It writes
@@ -10301,19 +12407,24 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can take the access review.' });
     const db = await store.read();
     const ssoOn = ssoPublicOf(ssoConfigOf(db)).enabled;
+    const active = await activeSignIns(db, sessions);
     const people = Object.values(db.users || {})
       .filter((user) => user && user.email)
-      .map((user) => ({
-        name: user.name || '',
-        email: String(user.email || '').toLowerCase(),
-        role: user.role || '',
-        roleName: user.roleName || '',
-        status: user.removed || user.scimDisabled ? 'removed' : (user.status || 'active'),
-        canSignIn: (Boolean(user.hash) || ssoOn) && !user.removed && !user.scimDisabled,
-        twoFactor: Boolean(user.totpOn && user.totpSecret),
-        mustChange: Boolean(user.mustChange),
-        created: user.created || '',
-      }))
+      .map((user) => {
+        const email = String(user.email || '').toLowerCase();
+        return {
+          name: user.name || '',
+          email,
+          role: user.role || '',
+          roleName: user.roleName || '',
+          status: user.removed || user.scimDisabled ? 'removed' : (user.status || 'active'),
+          canSignIn: (Boolean(user.hash) || ssoOn) && !user.removed && !user.scimDisabled,
+          twoFactor: Boolean(user.totpOn && user.totpSecret),
+          mustChange: Boolean(user.mustChange),
+          created: user.created || '',
+          devices: active.byEmail.get(email) || 0,
+        };
+      })
       .sort((a, b) => {
         const rank = (p) => (p.role === 'admin' ? 0 : p.role === 'sales' ? 1 : p.role === 'customer' ? 3 : 2);
         return rank(a) - rank(b) || a.email.localeCompare(b.email);
@@ -10330,6 +12441,8 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         canSignIn: people.filter((p) => p.canSignIn).length,
         admins: people.filter((p) => p.canSignIn && p.role === 'admin').length,
         noTwoFactor: people.filter((p) => p.canSignIn && !p.twoFactor).length,
+        devicesSignedIn: active.devices,
+        accountsSignedIn: active.accounts,
       },
     });
   }
@@ -10341,6 +12454,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
   if (first === 'audit' && second === 'trail' && method === 'GET') {
     const who = await personNow();
     if (!who || who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can take the audit file.' });
+    await noteAuditRead(who, 'Trail exported', 'Whole trail CSV taken', 'export').catch(() => null);
     const db = await store.read();
     const whole = rows ? assemble(db.workspace, await rows.readAll()) : db.workspace;
     const live = Array.isArray(whole && whole.audit) ? whole.audit : [];
@@ -10536,25 +12650,45 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     }
     if (who && who.role === 'contractor' && !staffCandidate(db, email) && (payload.kind === 'customer' || customerRecord(db.workspace, email))) {
       who = await auth.upsertUser({ email, name: who.name, role: 'customer', status: 'active' });
-      await store.update((next) => {
-        const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
-        ws.customers = listOf(ws.customers);
-        if (!ws.customers.some((c) => c && sameEmail(c.email, email))) {
-          ws.customers.unshift({
-            id: safeId('', 'C'),
-            name: safeText(who.name, 90) || email,
-            email,
-            phone: safeText(payload.phone, 40),
-            address: safeText(payload.address, 160),
-            city: safeText(payload.city, 60) || 'Calgary',
-            since: String(new Date().getFullYear()),
-            remote: true,
+      const loginTables = rows ? await rows.readAll().catch(() => null) : null;
+      const madeCustomer = {
+        id: safeId('', 'C'),
+        name: safeText(who.name, 90) || email,
+        email,
+        phone: safeText(payload.phone, 40),
+        address: safeText(payload.address, 160),
+        city: safeText(payload.city, 60) || 'Calgary',
+        since: String(new Date().getFullYear()),
+        remote: true,
+      };
+      if (loginTables && (loginTables.customers || []).length) {
+        const whole = assemble(db.workspace, loginTables);
+        const list = listOf(whole.customers);
+        if (!list.some((c) => c && sameEmail(c.email, email))) {
+          const created = { ...madeCustomer, id: safeId('', 'C') };
+          whole.customers = [created, ...list];
+          await rows.writeRow('customers', String(created.id), created, 1, 0).catch(() => null);
+          await store.update((next) => {
+            next.workspace = split(whole).rest;
+            next.rowIndex = null;
+            next.rowCounts = null;
+            next.rev = Number(next.rev) + 1;
+            next.updatedAt = new Date().toISOString();
+            next.updatedBy = email;
           });
-          next.rev = Number(next.rev) + 1;
-          next.updatedAt = new Date().toISOString();
-          next.updatedBy = email;
         }
-      });
+      } else {
+        await store.update((next) => {
+          const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+          ws.customers = listOf(ws.customers);
+          if (!ws.customers.some((c) => c && sameEmail(c.email, email))) {
+            ws.customers.unshift(madeCustomer);
+            next.rev = Number(next.rev) + 1;
+            next.updatedAt = new Date().toISOString();
+            next.updatedBy = email;
+          }
+        });
+      }
     }
     /* An administrator may sign in only from an allowed network while the list
        is on. Other roles are never stopped by this rule. */
@@ -10603,6 +12737,17 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     if (!user || !user.totpSecret) return json(401, { ok: false, error: 'That sign-in ran out. Type your password again.', twoFactor: false });
     const opened = await auth.open(user.totpSecret);
     if (!opened) return json(401, { ok: false, error: 'That sign-in ran out. Type your password again.', twoFactor: false });
+    /* A secret set up before the server held a key is plain text. Once the code
+       is checked, seal it in place so the old readable copy does not stay. */
+    if (auth.sealed && !String(user.totpSecret).startsWith('enc:v1:')) {
+      const resealed = await auth.seal(opened);
+      if (resealed && resealed.startsWith('enc:v1:')) {
+        await store.update((next) => {
+          const record = next.users[email];
+          if (record && record.totpSecret === user.totpSecret) record.totpSecret = resealed;
+        });
+      }
+    }
     let good = await verifyTotp(opened, payload.code);
     if (!good) {
       const hash = await hashRecoveryCode(payload.code);
@@ -10745,7 +12890,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
        found by email, and put a new sign-up (with its review text opt-in)
        into the customer row straight away. */
     const signupTables = rows ? await rows.readAll().catch(() => null) : null;
-    if (hasRows(signupTables)) {
+    if (signupTables && (signupTables.customers || []).length) {
       const whole = assemble(db.workspace, signupTables);
       const list = listOf(whole.customers);
       const existing = list.find((c) => c && sameEmail(c.email, email));
@@ -11737,90 +13882,253 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       return json(400, { ok: false, error: 'That quote link is not one this office sent.' });
     }
     const dollar = (value) => `$${(Number(value) || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const out = await store.update(async (doc) => {
-      const ws = doc.workspace && typeof doc.workspace === 'object' ? doc.workspace : (doc.workspace = {});
-      const roof = ws.roofing && typeof ws.roofing === 'object' ? ws.roofing : (ws.roofing = {});
-      if (!Array.isArray(roof.estimates)) roof.estimates = [];
-      const est = roof.estimates.find((row) => row && (String(row.id) === id || String(row.quoteId || '') === id));
-      if (!est) return { status: 404 };
-      /* The customer's name and the property travel in the link, so a made-up
-         quote number on its own cannot accept somebody else's quote. */
-      const same = (a, b) => !b || String(a || '').trim().toLowerCase() === String(b).trim().toLowerCase();
-      if (!same(est.customer, snap.customer) || !same(est.address, snap.address)) return { status: 403 };
-      if (est.signedAt) return { status: 200, already: true, at: est.signedAt, name: est.signedBy || '', quoteId: est.quoteId || est.id };
-      const at = new Date().toISOString();
-      est.signedAt = at;
-      est.signedBy = name;
-      est.signature = name;
-      est.status = 'signed';
-      est.signedVia = 'quote link';
-      const quote = (Array.isArray(roof.quotes) ? roof.quotes : []).find((row) => row && row.estimateId === est.id);
-      if (quote) {
-        quote.status = 'accepted';
-        quote.acceptedAt = at;
-        quote.signedAt = at;
-        quote.signedBy = name;
+    const db = await store.read();
+    const tables = rows ? await rows.readAll().catch(() => null) : null;
+    const moved = Boolean(rows && (hasRows(tables) || isRowCounts(db.rowCounts) || (db.rowIndex && typeof db.rowIndex === 'object')));
+    const whole = moved ? assemble(db.workspace, tables) : JSON.parse(JSON.stringify(db.workspace || {}));
+    const ws = whole && typeof whole === 'object' ? whole : {};
+    const roof = ws.roofing && typeof ws.roofing === 'object' ? ws.roofing : (ws.roofing = {});
+    if (!Array.isArray(roof.estimates)) roof.estimates = [];
+    const est = roof.estimates.find((row) => row && (String(row.id) === id || String(row.quoteId || '') === id));
+    if (!est) return json(404, { ok: false, error: 'That quote link is out of date.' });
+    const same = (a, b) => !b || String(a || '').trim().toLowerCase() === String(b).trim().toLowerCase();
+    if (!same(est.customer, snap.customer) || !same(est.address, snap.address)) return json(403, { ok: false, error: 'That quote link does not belong to this quote.' });
+    if (est.signedAt) return json(200, { ok: true, already: true, signedAt: est.signedAt, signedBy: est.signedBy || '', quoteId: est.quoteId || est.id });
+    const snapTier = String(snap.packageTier || '').toLowerCase();
+    const linkPicked = ['good', 'better', 'best'].includes(snapTier) && Number(snap.estimate) > 0;
+    if (linkPicked) {
+      est.packageTier = snapTier;
+      est.estimate = Math.round(Number(snap.estimate) * 100) / 100;
+      if (snap.product) est.product = String(snap.product).slice(0, 200);
+    }
+    const at = new Date().toISOString();
+    est.signedAt = at;
+    est.signedBy = name;
+    est.signature = name;
+    est.status = 'signed';
+    est.signedVia = 'quote link';
+    const quote = (Array.isArray(roof.quotes) ? roof.quotes : []).find((row) => row && row.estimateId === est.id);
+    if (quote) {
+      if (linkPicked) {
+        quote.packageTier = snapTier;
+        quote.estimate = est.estimate;
+        if (snap.product) quote.product = est.product;
       }
-      /* Jobs live in their own rows in the cloud, so the job is written through
-         the same row writer the app uses, with its version moved on. */
-      if (rows && est.woId) {
-        const tables = await rows.readAll().catch(() => null);
-        const job = tables && (tables.workOrders || []).find((row) => row && row.id === est.woId);
-        if (job) await rows.writeRow('workOrders', est.woId, { ...job.data, quoteAcceptedAt: at, quoteAcceptedBy: name }, Number(job.v) + 1).catch(() => null);
-      } else if (Array.isArray(roof.workOrders)) {
-        const job = roof.workOrders.find((row) => row && row.id === est.woId);
-        if (job) {
-          job.quoteAcceptedAt = at;
-          job.quoteAcceptedBy = name;
-        }
-      }
-      ws.auditSeq = (Number(ws.auditSeq) || 1042) + 1;
-      const auditId = `AUD-${ws.auditSeq}-${Date.now().toString(36).slice(-5)}`;
-      const auditLine = {
-        id: auditId,
-        ref: `AUD-${ws.auditSeq}`,
-        at,
-        actor: `${name} (customer)`,
-        actorEmail: '',
-        actorRole: 'customer',
-        viaAdmin: null,
-        action: 'Quote accepted from the quote link',
-        subject: est.quoteId || est.id,
-        outcome: `${name} \u00b7 ${dollar(est.estimate)} \u00b7 ${est.address || ''}${est.city ? `, ${est.city}` : ''}`,
+      quote.status = 'accepted';
+      quote.acceptedAt = at;
+      quote.signedAt = at;
+      quote.signedBy = name;
+    }
+    const pickedJob = linkPicked ? { packageTier: est.packageTier, estimate: est.estimate, ...(est.product ? { product: est.product } : {}) } : {};
+    const job = est.woId && Array.isArray(roof.workOrders) ? roof.workOrders.find((row) => row && String(row.id) === String(est.woId)) : null;
+    if (job && !(job.contract && job.contract.signedAt)) {
+      job.quoteAcceptedAt = at;
+      job.quoteAcceptedBy = name;
+      Object.assign(job, pickedJob);
+    }
+    ws.auditSeq = (Number(ws.auditSeq) || 1042) + 1;
+    const auditId = `AUD-${ws.auditSeq}-${Date.now().toString(36).slice(-5)}`;
+    const auditLine = {
+      id: auditId,
+      ref: `AUD-${ws.auditSeq}`,
+      at,
+      actor: `${name} (customer)`,
+      actorEmail: '',
+      actorRole: 'customer',
+      viaAdmin: null,
+      action: 'Quote accepted from the quote link',
+      subject: est.quoteId || est.id,
+      outcome: `${name} \u00b7 ${dollar(est.estimate)} \u00b7 ${est.address || ''}${est.city ? `, ${est.city}` : ''}`,
+    };
+    const alert = {
+      id: `AL-${Date.now().toString(36)}`,
+      tone: 'ok',
+      title: 'Quote accepted',
+      body: `${name} accepted ${est.quoteId || est.id} for ${dollar(est.estimate)} at ${est.address || ''}${est.city ? `, ${est.city}` : ''}.`,
+      at,
+      read: false,
+      icon: 'file',
+      link: est.woId ? `#/job/${est.woId}` : '',
+      roles: null,
+      kind: 'quote',
+      contractorId: '',
+      customerEmail: '',
+      salesId: '',
+      salesEmail: '',
+      action: null,
+    };
+    if (moved && rows) {
+      const metaOf = (collection, rowId) => {
+        const list = Array.isArray(tables && tables[collection]) ? tables[collection] : [];
+        const row = list.find((one) => one && String(one.id) === String(rowId));
+        return { v: (Number(row && row.v) || 0) + 1, o: row && Number.isFinite(Number(row.o)) ? Number(row.o) : 0, found: Boolean(row) };
       };
-      /* The trail lives in rows of its own, so a quote signed from a link adds
-         one small row instead of making the office record heavier. */
-      if (rows) await writeAuditLine(auditId, auditLine);
-      else {
-        if (!Array.isArray(ws.audit)) ws.audit = [];
-        ws.audit.unshift(auditLine);
+      const estMeta = metaOf('roofingEstimates', est.id);
+      await rows.writeRow('roofingEstimates', String(est.id), est, estMeta.v, estMeta.o).catch(() => null);
+      if (quote) {
+        const quoteMeta = metaOf('roofingQuotes', quote.id);
+        await rows.writeRow('roofingQuotes', String(quote.id), quote, quoteMeta.v, quoteMeta.o).catch(() => null);
       }
+      if (job) {
+        const jobMeta = metaOf('workOrders', job.id);
+        await rows.writeRow('workOrders', String(job.id), job, jobMeta.v, jobMeta.o).catch(() => null);
+      }
+      await rows.writeRow('alerts', alert.id, alert, 1, 0).catch(() => null);
+    } else {
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(auditLine);
       if (!Array.isArray(ws.alerts)) ws.alerts = [];
-      ws.alerts.unshift({
-        id: `AL-${Date.now().toString(36)}`,
-        tone: 'ok',
-        title: 'Quote accepted',
-        body: `${name} accepted ${est.quoteId || est.id} for ${dollar(est.estimate)} at ${est.address || ''}${est.city ? `, ${est.city}` : ''}.`,
-        at,
-        read: false,
-        icon: 'file',
-        link: est.woId ? `#/job/${est.woId}` : '',
-        roles: null,
-        kind: 'quote',
-        contractorId: '',
-        customerEmail: '',
-        salesId: '',
-        salesEmail: '',
-        action: null,
-      });
-      doc.rev = (Number(doc.rev) || 0) + 1;
-      doc.updatedAt = at;
-      doc.updatedBy = `${name} (quote link)`;
-      return { status: 200, at, name, quoteId: est.quoteId || est.id };
+      ws.alerts.unshift(alert);
+    }
+    await store.update((next) => {
+      if (moved) {
+        next.workspace = split(whole).rest;
+        next.rowIndex = null;
+        next.rowCounts = null;
+      } else {
+        next.workspace = whole;
+      }
+      next.rev = (Number(next.rev) || 0) + 1;
+      next.updatedAt = at;
+      next.updatedBy = `${name} (quote link)`;
     });
-    if (out.status === 404) return json(404, { ok: false, error: 'That quote link is out of date.' });
-    if (out.status === 403) return json(403, { ok: false, error: 'That quote link does not belong to this quote.' });
-    return json(200, { ok: true, already: Boolean(out.already), signedAt: out.at, signedBy: out.name, quoteId: out.quoteId });
+    if (moved && rows) await writeAuditLine(auditId, auditLine);
+    return json(200, { ok: true, already: false, signedAt: at, signedBy: name, quoteId: est.quoteId || est.id });
+  }
+
+  /* A customer choosing Good, Better or Best from a shared quote link has no
+     account, so the phone sends the choice here with the signed link snapshot.
+     The snapshot is checked against the office record before the quote and its
+     work order take the picked package and price. */
+  if (first === 'quote-pick' && method === 'POST') {
+    const payload = await readJson(request);
+    const id = String(payload?.id || '').trim().slice(0, 80);
+    const tier = String(payload?.tier || '').trim().toLowerCase();
+    if (!id || !['good', 'better', 'best'].includes(tier)) return json(400, { ok: false, error: 'Choose Good, Better or Best.' });
+    const packed = String(payload?.q || '').replace(/-/g, '+').replace(/_/g, '/');
+    let snap = null;
+    try {
+      const raw = atob(packed.padEnd(Math.ceil(packed.length / 4) * 4, '='));
+      snap = JSON.parse(new TextDecoder().decode(Uint8Array.from(raw, (c) => c.charCodeAt(0))));
+    } catch (err) {
+      snap = null;
+    }
+    if (!snap || snap.v !== 1 || (String(snap.id || '') !== id && String(snap.quoteId || '') !== id)) {
+      return json(400, { ok: false, error: 'That quote link is not one this office sent.' });
+    }
+    const pickedEstimate = Math.round((Number(snap.estimate) || 0) * 100) / 100;
+    if (!(pickedEstimate > 0)) return json(400, { ok: false, error: 'That quote link is out of date.' });
+    const dollar = (value) => `$${(Number(value) || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const label = tier[0].toUpperCase() + tier.slice(1);
+    const pickedProduct = String(snap.product || '').slice(0, 200);
+    const db = await store.read();
+    const tables = rows ? await rows.readAll().catch(() => null) : null;
+    const moved = Boolean(rows && (hasRows(tables) || isRowCounts(db.rowCounts) || (db.rowIndex && typeof db.rowIndex === 'object')));
+    const whole = moved ? assemble(db.workspace, tables) : JSON.parse(JSON.stringify(db.workspace || {}));
+    const ws = whole && typeof whole === 'object' ? whole : {};
+    const roof = ws.roofing && typeof ws.roofing === 'object' ? ws.roofing : (ws.roofing = {});
+    if (!Array.isArray(roof.estimates)) roof.estimates = [];
+    const est = roof.estimates.find((row) => row && (String(row.id) === id || String(row.quoteId || '') === id));
+    if (!est) return json(404, { ok: false, error: 'That quote link is out of date.' });
+    const same = (a, b) => !b || String(a || '').trim().toLowerCase() === String(b).trim().toLowerCase();
+    if (!same(est.customer, snap.customer) || !same(est.address, snap.address)) return json(403, { ok: false, error: 'That quote link does not belong to this quote.' });
+    if (est.signedAt) return json(409, { ok: false, error: 'This quote is already accepted. Contact the office for a change order.' });
+    const at = new Date().toISOString();
+    est.packageTier = tier;
+    est.estimate = pickedEstimate;
+    if (pickedProduct) est.product = pickedProduct;
+    const quote = (Array.isArray(roof.quotes) ? roof.quotes : []).find((row) => row && row.estimateId === est.id);
+    if (quote) {
+      quote.packageTier = tier;
+      quote.estimate = pickedEstimate;
+      if (pickedProduct) quote.product = pickedProduct;
+      for (const key of ['procurement', 'officeFee', 'subtotal', 'gst', 'total']) {
+        if (snap[key] != null && Number.isFinite(Number(snap[key]))) quote[key] = Math.round(Number(snap[key]) * 100) / 100;
+      }
+    }
+    const pickedJob = { packageTier: tier, estimate: pickedEstimate, ...(pickedProduct ? { product: pickedProduct } : {}) };
+    const job = est.woId && Array.isArray(roof.workOrders) ? roof.workOrders.find((row) => row && String(row.id) === String(est.woId)) : null;
+    if (job && !(job.contract && job.contract.signedAt)) Object.assign(job, pickedJob);
+    const inv = (Array.isArray(ws.invoices) ? ws.invoices : []).find((row) => row && est.woId && row.woId === est.woId && row.status !== 'paid' && !row.paidAt);
+    if (inv && snap.billPrice != null && snap.total != null) {
+      inv.amount = Math.round(Number(snap.billPrice) * 100) / 100;
+      inv.gst = Math.round((Number(snap.gst) || 0) * 100) / 100;
+      inv.total = Math.round(Number(snap.total) * 100) / 100;
+      inv.procurement = Math.round((Number(snap.procurement) || 0) * 100) / 100;
+      inv.officeFee = Math.round((Number(snap.officeFee) || 0) * 100) / 100;
+    }
+    ws.auditSeq = (Number(ws.auditSeq) || 1042) + 1;
+    const auditId = `AUD-${ws.auditSeq}-${Date.now().toString(36).slice(-5)}`;
+    const auditLine = {
+      id: auditId,
+      ref: `AUD-${ws.auditSeq}`,
+      at,
+      actor: 'Customer (quote link)',
+      actorEmail: '',
+      actorRole: 'customer',
+      viaAdmin: null,
+      action: 'Customer picked package from the quote link',
+      subject: est.quoteId || est.id,
+      outcome: `${label} package \u00b7 ${pickedProduct || est.product || ''} \u00b7 ${dollar(pickedEstimate)} \u00b7 ${est.address || ''}${est.city ? `, ${est.city}` : ''}`,
+    };
+    const alert = {
+      id: `AL-${Date.now().toString(36)}`,
+      tone: 'ok',
+      title: 'Customer picked a package',
+      body: `${label} package \u00b7 ${pickedProduct || est.product || ''} \u00b7 ${dollar(pickedEstimate)} for ${est.address || ''}${est.city ? `, ${est.city}` : ''}.`,
+      at,
+      read: false,
+      icon: 'file',
+      link: est.woId ? `#/job/${est.woId}` : '',
+      roles: null,
+      kind: 'quote',
+      contractorId: '',
+      customerEmail: '',
+      salesId: '',
+      salesEmail: '',
+      action: null,
+    };
+    if (moved && rows) {
+      const metaOf = (collection, rowId) => {
+        const list = Array.isArray(tables && tables[collection]) ? tables[collection] : [];
+        const row = list.find((one) => one && String(one.id) === String(rowId));
+        return { v: (Number(row && row.v) || 0) + 1, o: row && Number.isFinite(Number(row.o)) ? Number(row.o) : 0 };
+      };
+      const estMeta = metaOf('roofingEstimates', est.id);
+      await rows.writeRow('roofingEstimates', String(est.id), est, estMeta.v, estMeta.o).catch(() => null);
+      if (quote) {
+        const quoteMeta = metaOf('roofingQuotes', quote.id);
+        await rows.writeRow('roofingQuotes', String(quote.id), quote, quoteMeta.v, quoteMeta.o).catch(() => null);
+      }
+      if (job) {
+        const jobMeta = metaOf('workOrders', job.id);
+        await rows.writeRow('workOrders', String(job.id), job, jobMeta.v, jobMeta.o).catch(() => null);
+      }
+      if (inv) {
+        const invMeta = metaOf('invoices', inv.id);
+        await rows.writeRow('invoices', String(inv.id), inv, invMeta.v, invMeta.o).catch(() => null);
+      }
+      await rows.writeRow('alerts', alert.id, alert, 1, 0).catch(() => null);
+    } else {
+      if (!Array.isArray(ws.audit)) ws.audit = [];
+      ws.audit.unshift(auditLine);
+      if (!Array.isArray(ws.alerts)) ws.alerts = [];
+      ws.alerts.unshift(alert);
+    }
+    await store.update((next) => {
+      if (moved) {
+        next.workspace = split(whole).rest;
+        next.rowIndex = null;
+        next.rowCounts = null;
+      } else {
+        next.workspace = whole;
+      }
+      next.rev = (Number(next.rev) || 0) + 1;
+      next.updatedAt = at;
+      next.updatedBy = 'Customer (quote link)';
+    });
+    if (moved && rows) await writeAuditLine(auditId, auditLine);
+    return json(200, { ok: true, tier, estimate: pickedEstimate });
   }
 
   /* Online booking: a public form sends one request. The office reads it in
@@ -11852,6 +14160,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
     const ip = adTrackIp(request);
     const now = Date.now();
     const at = new Date(now).toISOString();
+    let pendingAudit = null;
     const out = await store.update(async (doc) => {
       const ws = doc.workspace && typeof doc.workspace === 'object' ? doc.workspace : (doc.workspace = {});
       const roof = ws.roofing && typeof ws.roofing === 'object' ? ws.roofing : (ws.roofing = {});
@@ -11910,7 +14219,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         subject: id,
         outcome: `${service} \u00b7 ${address}${city ? `, ${city}` : ''} \u00b7 ${date} ${slot} \u00b7 ${phone}`,
       };
-      if (rows) await writeAuditLine(auditId, auditLine);
+      if (rows) pendingAudit = { id: auditId, line: auditLine };
       else {
         if (!Array.isArray(ws.audit)) ws.audit = [];
         ws.audit.unshift(auditLine);
@@ -11957,6 +14266,11 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       const officeInbox = String(ws.ownerEmail || (ws.profile && ws.profile.contactEmail) || auth?.ownerEmail || '').trim().toLowerCase();
       return { status: 200, body: { ok: true, id, date, slot, textOptIn }, officeInbox };
     });
+    /* Write the audit row after the workspace save gives up its lock; writing it
+       inside the save would wait on the same lock and never finish. */
+    if (pendingAudit) {
+      try { await writeAuditLine(pendingAudit.id, pendingAudit.line); } catch (err) {}
+    }
     if (out.status === 429) {
       const limited = json(429, out.body);
       limited.headers.set('retry-after', String(out.body.retryAfter || 60));
@@ -12049,6 +14363,669 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       doc.booking.confirm[id] = { at, by: String(caller.email || '').toLowerCase(), sent, mode, error, textOptIn: wantsText };
     });
     return json(200, { ok: true, id, confirmed: true, textOptIn: wantsText, sent, mode, error, at });
+  }
+
+  /* ---------- API keys and webhooks (D2) ----------
+     The owner creates read-only keys and sets one address for each webhook
+     event. A key is shown once; the office keeps only its hash. A webhook
+     secret is sealed when the office has a secret key. */
+  if (first === 'api-keys') {
+    const gate = await ownerOnly();
+    if (gate.error) return gate.error;
+    const { who } = gate;
+    if (method === 'GET' && !second) {
+      const db = await store.read();
+      const keys = (Array.isArray(db.apiKeys) ? db.apiKeys : []).filter((one) => one && one.id).map(publicKey);
+      return json(200, { ok: true, keys });
+    }
+    if (method === 'POST' && !second) {
+      const payload = await readJson(request);
+      const name = safeText(payload.name, 60).replace(/[\u0000-\u001f]+/g, ' ').trim();
+      if (name.length < 2) return json(400, { ok: false, error: 'Give the key a name, like "Accounting sync".' });
+      const db = await store.read();
+      if ((Array.isArray(db.apiKeys) ? db.apiKeys : []).filter((one) => one && !one.revokedAt).length >= 20) {
+        return json(400, { ok: false, error: 'There are 20 active keys already. Revoke one before making another.' });
+      }
+      const made = newApiKey();
+      const hash = await sha256Hex(made.secret);
+      const at = new Date().toISOString();
+      const row = { id: made.id, name, prefix: made.prefix, hash, scopes: ['read'], createdAt: at, createdBy: who.email, lastUsedAt: '', revokedAt: '' };
+      await store.update((next) => {
+        const list = Array.isArray(next.apiKeys) ? next.apiKeys : [];
+        list.unshift(row);
+        next.apiKeys = list.slice(0, 40);
+      });
+      const line = await officeAudit(who, 'API key created', name, `Read-only key ${made.id} for customers, jobs and invoices`);
+      return json(201, { ok: true, key: publicKey(row), token: made.token, audit: line.ref });
+    }
+    if (method === 'POST' && second === 'revoke') {
+      const payload = await readJson(request);
+      const id = String(payload.id || '').trim();
+      if (!id) return json(400, { ok: false, error: 'Choose the key to revoke.' });
+      const db = await store.read();
+      const held = (Array.isArray(db.apiKeys) ? db.apiKeys : []).find((one) => one && one.id === id);
+      if (!held) return json(404, { ok: false, error: 'That API key is not on file.' });
+      if (held.revokedAt) return json(200, { ok: true, already: true, key: publicKey(held) });
+      const at = new Date().toISOString();
+      await store.update((next) => {
+        const found = (Array.isArray(next.apiKeys) ? next.apiKeys : []).find((one) => one && one.id === id);
+        if (found) {
+          found.revokedAt = at;
+          found.revokedBy = who.email;
+        }
+      });
+      const line = await officeAudit(who, 'API key revoked', held.name || id, `Key ${id} no longer reads the office`);
+      return json(200, { ok: true, key: publicKey({ ...held, revokedAt: at }), audit: line.ref });
+    }
+    return json(405, { ok: false, error: 'not-allowed' });
+  }
+
+  if (first === 'webhooks') {
+    const gate = await ownerOnly();
+    if (gate.error) return gate.error;
+    const { who } = gate;
+    if (method === 'GET' && !second) {
+      const db = await store.read();
+      const hooks = [];
+      for (const one of WEBHOOK_EVENTS) {
+        const held = db.webhooks && typeof db.webhooks === 'object' ? db.webhooks[one.key] : null;
+        const secret = held && held.secret ? await auth.open(held.secret).catch(() => '') : '';
+        hooks.push({
+          event: one.key,
+          label: one.label,
+          url: held && held.url ? String(held.url) : '',
+          secret: held && held.url ? String(secret || '') : '',
+          at: held && held.at ? String(held.at) : '',
+          by: held && held.by ? String(held.by) : '',
+        });
+      }
+      const pending = (Array.isArray(db.webhookOutbox) ? db.webhookOutbox : [])
+        .filter((one) => one && one.id)
+        .map((one) => ({ id: one.id, event: one.event, at: one.at, attempts: Number(one.attempts) || 0, nextAt: Number(one.nextAt) || 0 }));
+      const deliveries = (Array.isArray(db.webhookLog) ? db.webhookLog : []).slice(0, 30);
+      if (pending.some((one) => one.nextAt <= Date.now())) runWebhookFlush();
+      return json(200, { ok: true, events: WEBHOOK_EVENTS, webhooks: hooks, deliveries, pending });
+    }
+    if (method === 'POST' && !second) {
+      const payload = await readJson(request);
+      const event = String(payload.event || '').trim();
+      if (!WEBHOOK_EVENT_KEYS.includes(event)) return json(400, { ok: false, error: 'Choose job created, job updated or invoice paid.' });
+      const label = (WEBHOOK_EVENTS.find((one) => one.key === event) || {}).label || event;
+      let address;
+      try {
+        address = cleanWebhookUrl(payload.url);
+      } catch (err) {
+        return json(400, { ok: false, error: String((err && err.message) || 'That webhook address is not usable.') });
+      }
+      const at = new Date().toISOString();
+      if (!address) {
+        const db = await store.read();
+        const had = db.webhooks && db.webhooks[event];
+        if (had) {
+          await store.update((next) => {
+            const hooks = next.webhooks && typeof next.webhooks === 'object' ? { ...next.webhooks } : {};
+            delete hooks[event];
+            next.webhooks = hooks;
+            next.webhookOutbox = (Array.isArray(next.webhookOutbox) ? next.webhookOutbox : []).filter((one) => !one || one.event !== event);
+          });
+          const line = await officeAudit(who, 'Webhook removed', label, `${had.url || 'Address'} no longer receives this event`);
+          return json(200, { ok: true, removed: true, event, audit: line.ref });
+        }
+        return json(200, { ok: true, removed: true, event, already: true });
+      }
+      const db = await store.read();
+      const held = db.webhooks && typeof db.webhooks === 'object' ? db.webhooks[event] : null;
+      let plainSecret = held && held.secret ? await auth.open(held.secret).catch(() => '') : '';
+      const rotate = payload.rotate === true || !plainSecret;
+      if (rotate) plainSecret = newWebhookSecret();
+      const sealed = await auth.seal(plainSecret);
+      await store.update((next) => {
+        const hooks = next.webhooks && typeof next.webhooks === 'object' ? { ...next.webhooks } : {};
+        hooks[event] = { url: address, secret: sealed, at, by: who.email };
+        next.webhooks = hooks;
+        /* An address or secret that just changed does not keep an old retry. */
+        next.webhookOutbox = (Array.isArray(next.webhookOutbox) ? next.webhookOutbox : []).filter((one) => !one || one.event !== event);
+      });
+      const line = await officeAudit(
+        who,
+        'Webhook set',
+        label,
+        `${address}${rotate && held ? ' · new signing secret' : ''}`,
+      );
+      return json(200, {
+        ok: true,
+        event,
+        audit: line.ref,
+        webhook: { event, label, url: address, secret: plainSecret, at, by: who.email },
+      });
+    }
+    return json(405, { ok: false, error: 'not-allowed' });
+  }
+
+  /* The read-only API for other systems: customers, jobs and invoices. The key
+     is a Bearer token; missing, unknown or revoked keys get 401. */
+  /* Custom fields for jobs and customers. Any signed-in staff member may read
+     the definitions so the forms and job pages show the right fields; only an
+     administrator adds, edits, retires or restores a field. */
+  if (first === 'custom-fields' && !second) {
+    if (method === 'GET') {
+      const who = await personNow();
+      if (!who) return json(401, { ok: false, error: 'Sign in to read custom fields.' });
+      if (who.role === 'customer') return json(403, { ok: false, error: 'Custom fields belong to the office.' });
+      const db = await store.read();
+      return json(200, {
+        ok: true,
+        fields: customFieldsOf(db.workspace),
+        limits: CUSTOM_FIELD_LIMITS,
+        targets: CUSTOM_FIELD_TARGETS,
+        types: CUSTOM_FIELD_TYPES,
+      });
+    }
+    if (method === 'POST') {
+      const who = await personNow();
+      if (!who) return json(401, { ok: false, error: 'Sign in to change custom fields.' });
+      if (who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can change custom fields.' });
+      let payload;
+      try {
+        payload = await readJson(request);
+      } catch (err) {
+        return json(400, { ok: false, error: 'That custom field request is not valid.' });
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return json(400, { ok: false, error: 'That custom field request is not valid.' });
+      }
+      const at = new Date().toISOString();
+      const by = String(who.name || who.email || 'office');
+      const newId = `CF-${randomId(3).toUpperCase()}`;
+      const result = await store.update((next) => {
+        const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+        const planned = planCustomFieldAction(customFieldsOf(ws), payload, { by, at, newId });
+        if (planned.error) return planned;
+        if (planned.changed) ws.customFields = planned.fields;
+        return planned;
+      });
+      if (result.error) return json(400, { ok: false, error: result.error });
+      let audit = '';
+      if (result.changed) {
+        const line = await officeAudit(who, result.action, result.subject, result.outcome);
+        audit = line.ref;
+      }
+      return json(result.op === 'created' ? 201 : 200, {
+        ok: true,
+        field: result.field || null,
+        fields: result.fields,
+        changed: Boolean(result.changed),
+        audit,
+      });
+    }
+    return json(405, { ok: false, error: 'not-allowed' });
+  }
+
+  /* Invoice approvals (D5): the owner sets the rule and gives or refuses the
+     yes. Office staff read the rule and the requests; only an administrator
+     changes them. */
+  if (first === 'approvals' && !second) {
+    if (method === 'GET') {
+      const who = await personNow();
+      if (!who) return json(401, { ok: false, error: 'Sign in to read invoice approvals.' });
+      if (!['admin', 'sales'].includes(who.role)) return json(403, { ok: false, error: 'Invoice approvals belong to the office.' });
+      const db = await store.read();
+      const held = approvalsOf(db.workspace);
+      return json(200, {
+        ok: true,
+        rule: held.rule,
+        items: held.items,
+        limits: APPROVAL_LIMITS,
+        defaultRule: APPROVAL_DEFAULT_RULE,
+      });
+    }
+    if (method === 'POST') {
+      const who = await personNow();
+      if (!who) return json(401, { ok: false, error: 'Sign in to change invoice approvals.' });
+      if (who.role !== 'admin') return json(403, { ok: false, error: 'Only an administrator can set the rule or decide an invoice approval.' });
+      let payload;
+      try {
+        payload = await readJson(request);
+      } catch (err) {
+        return json(400, { ok: false, error: 'That approval request is not valid.' });
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return json(400, { ok: false, error: 'That approval request is not valid.' });
+      }
+      const at = new Date().toISOString();
+      const by = String(who.name || who.email || 'office');
+      const result = await store.update((next) => {
+        const planned = planApprovalAction(next.workspace, payload, { by, at });
+        if (planned.error) return planned;
+        if (planned.changed) {
+          next.workspace = next.workspace && typeof next.workspace === 'object' ? next.workspace : {};
+          next.workspace.approvals = planned.approvals;
+        }
+        return planned;
+      });
+      if (result.error) return json(400, { ok: false, error: result.error });
+      let audit = '';
+      if (result.changed) {
+        const line = await officeAudit(who, result.action, result.subject, result.outcome);
+        audit = line.ref;
+      }
+      return json(200, {
+        ok: true,
+        changed: Boolean(result.changed),
+        rule: result.rule || null,
+        item: result.item || null,
+        items: result.items || [],
+        approvals: result.approvals || null,
+        audit,
+      });
+    }
+    return json(405, { ok: false, error: 'not-allowed' });
+  }
+
+  if (first === 'v1') {
+    if (method !== 'GET') return json(405, { ok: false, error: 'The API is read-only. Use GET.' });
+    const header = String(request.headers.get('authorization') || '').trim();
+    const found = /^Bearer\s+(\S+)$/i.exec(header);
+    const parsed = found ? parseApiKeyToken(found[1]) : null;
+    if (!parsed) return json(401, { ok: false, error: 'Use a valid API key in the Authorization header as a Bearer token.' });
+    const db = await store.read();
+    const key = (Array.isArray(db.apiKeys) ? db.apiKeys : []).find((one) => one && one.id === parsed.id);
+    const givenHash = await sha256Hex(parsed.secret);
+    if (!key || key.revokedAt || !sameKeyHash(key.hash, givenHash)) {
+      return json(401, { ok: false, error: 'That API key is not valid.' });
+    }
+    const scopes = Array.isArray(key.scopes) ? key.scopes : ['read'];
+    if (!scopes.includes('read')) return json(403, { ok: false, error: 'That key does not have read access.' });
+    const keyGate = doorLimit({ cls: 'apiKey', key: `key:${key.id}` });
+    if (!keyGate.ok) {
+      const limited = json(429, { ok: false, error: 'Too many requests. Try again shortly.', retryAfter: keyGate.retryAfter });
+      limited.headers.set('retry-after', String(keyGate.retryAfter));
+      return limited;
+    }
+    if (second === 'me' && !third) {
+      return json(200, {
+        ok: true,
+        key: { id: key.id, name: key.name, scopes },
+        resources: API_RESOURCES,
+      });
+    }
+    const resource = API_RESOURCES.find((one) => one === second);
+    if (!resource || third) return json(404, { ok: false, error: 'That resource is not part of this API. Use customers, jobs or invoices.' });
+    const tables = rows ? await rows.readAll().catch(() => null) : null;
+    const live = tables && hasRows(tables) ? assemble(db.workspace, tables) : (db.workspace && typeof db.workspace === 'object' ? db.workspace : {});
+    const records = recordFor(live, resource);
+    const askedLimit = Math.floor(Number(url.searchParams.get('limit')));
+    const limit = Math.min(500, Math.max(1, Number.isFinite(askedLimit) && askedLimit > 0 ? askedLimit : 100));
+    const askedCursor = String(url.searchParams.get('cursor') || '');
+    if (askedCursor && !/^\d+$/.test(askedCursor)) return json(400, { ok: false, error: 'That cursor is not valid.' });
+    const offset = askedCursor ? Number(askedCursor) : 0;
+    const page = records.slice(offset, offset + limit);
+    const nextCursor = offset + page.length < records.length ? String(offset + page.length) : null;
+    const nowMs = Date.now();
+    const lastUsed = Date.parse(String(key.lastUsedAt || '')) || 0;
+    if (!lastUsed || nowMs - lastUsed > 5 * 60_000) {
+      await store.update((next) => {
+        const kept = (Array.isArray(next.apiKeys) ? next.apiKeys : []).find((one) => one && one.id === key.id);
+        if (kept) kept.lastUsedAt = new Date(nowMs).toISOString();
+      }).catch(() => null);
+    }
+    return json(200, {
+      ok: true,
+      resource,
+      count: page.length,
+      total: records.length,
+      nextCursor,
+      records: page,
+    });
+  }
+
+  /* Bulk import: a dry run plans the whole file against the office without
+     writing anything. The import runs only with the dry-run token, and only if
+     the files and the office are still exactly what the dry run saw. */
+  if (first === 'bulk-import') {
+    const caller = await signedIn();
+    if (!caller) return json(401, { ok: false, error: 'Sign in to import customers and jobs.' });
+    if (caller.role !== 'admin' && caller.role !== 'sales') {
+      return json(403, { ok: false, error: 'Only sales staff and administrators can import records.' });
+    }
+    if (caller.via !== 'sso' && !caller.twoFactor && (await officeNeedsTwoFactor())) {
+      return json(403, { ok: false, twoFactorRequired: true, error: 'Your office requires two-factor. Set it up to import records.' });
+    }
+    if (method !== 'POST') return json(405, { ok: false, error: 'not-allowed' });
+    if (second !== 'preview' && second !== 'commit') return json(404, { ok: false, error: 'not-found' });
+    const payload = await readJson(request);
+    const customersCsv = typeof payload.customersCsv === 'string' ? payload.customersCsv : '';
+    const jobsCsv = typeof payload.jobsCsv === 'string' ? payload.jobsCsv : '';
+    if (!customersCsv.trim() && !jobsCsv.trim()) {
+      return json(400, { ok: false, error: 'Choose a customers CSV, a jobs CSV, or both.' });
+    }
+    const db = await store.read();
+    const tables = rows ? await rows.readSome(['customers', 'workOrders']).catch(() => null) : null;
+    const moved = Boolean(rows && (hasRows(tables) || isRowCounts(db.rowCounts) || (db.rowIndex && typeof db.rowIndex === 'object')));
+    const live = moved ? assemble(db.workspace, tables) : prepareAudit(db.workspace || {});
+    const token = second === 'commit' ? String(payload.token || '') : '';
+    const held = token && db.bulkImports && typeof db.bulkImports === 'object' ? db.bulkImports[token] : null;
+    const plannedAt = new Date().toISOString();
+    let planned;
+    try {
+      planned = await planBulkImport({
+        customersCsv,
+        jobsCsv,
+        live,
+        now: second === 'commit' && held && held.now ? held.now : plannedAt,
+        actor: caller.name || caller.email || 'Office',
+      });
+    } catch (err) {
+      return json(400, { ok: false, error: String((err && err.message) || 'The CSV files could not be read.') });
+    }
+    const at = new Date().toISOString();
+    const actorEmail = String(caller.email || '').toLowerCase();
+    if (second === 'preview') {
+      const token = `IMP-${randomId(6).toUpperCase()}`;
+      const nowMs = Date.now();
+      const expiresAt = nowMs + BULK_IMPORT_PREVIEW_MS;
+      await store.update((next) => {
+        const kept = {};
+        const heldImports = next.bulkImports && typeof next.bulkImports === 'object' ? next.bulkImports : {};
+        for (const [key, one] of Object.entries(heldImports)) {
+          if (one && Number(one.expiresAt) > nowMs && Object.keys(kept).length < BULK_IMPORT_KEEP - 1) kept[key] = one;
+        }
+        kept[token] = { at, now: plannedAt, actorEmail, fileHash: planned.fileHash, planHash: planned.planHash, expiresAt, rev: Number(db.rev) || 0 };
+        next.bulkImports = kept;
+      });
+      return json(200, {
+        ok: true,
+        preview: {
+          token,
+          at,
+          expiresAt,
+          summary: planned.summary,
+          issues: planned.issues.slice(0, 50),
+          issueTotal: planned.issueTotal,
+          samples: planned.samples,
+        },
+      });
+    }
+    if (!token || !held) return json(409, { ok: false, error: 'Run the dry run again before importing.' });
+    if (Number(held.expiresAt) <= Date.now()) {
+      return json(409, { ok: false, error: 'That dry run has expired. Run it again before importing.' });
+    }
+    if (String(held.actorEmail || '') !== actorEmail) {
+      return json(403, { ok: false, error: 'Run the dry run with the same account that will import.' });
+    }
+    if (held.fileHash !== planned.fileHash) {
+      return json(409, { ok: false, error: 'The CSV files changed since the dry run. Run the dry run again.' });
+    }
+    if (held.planHash !== planned.planHash) {
+      return json(409, { ok: false, error: 'The office changed since the dry run. Run the dry run again.' });
+    }
+    if (!planned.summary.totals.write) return json(400, { ok: false, error: 'There is nothing new to import.' });
+    const stampAt = new Date().toISOString();
+    const seq = Math.max(Number((live && live.auditSeq) || 0), 1042) + 1;
+    const auditId = `AUD-IMP-${randomId(4)}`;
+    const auditLine = {
+      id: auditId,
+      ref: `AUD-${seq}`,
+      at: stampAt,
+      actor: caller.name || caller.email || 'Office',
+      actorEmail: caller.email || '',
+      actorRole: caller.role,
+      viaAdmin: null,
+      action: 'Bulk import finished',
+      subject: `${planned.summary.totals.write} records`,
+      outcome: `${planned.summary.customers.create} customers added \u00B7 ${planned.summary.customers.update} customers updated \u00B7 ${planned.summary.jobs.create} jobs added \u00B7 ${planned.summary.totals.skipped} skipped`,
+    };
+    let nextRev = Number(db.rev) + 1;
+    if (moved && rows && typeof rows.writeMany === 'function') {
+      const liveParts = split(live).tables;
+      const rowWrites = [];
+      for (const [collection, key] of [['customers', 'customers'], ['workOrders', 'jobs']]) {
+        const actions = planned.plan[key] || [];
+        if (!actions.length) continue;
+        const oldRows = tables[collection] || [];
+        const oldById = new Map(oldRows.map((row) => [String(row.id), row]));
+        const oldData = new Map((liveParts[collection] || []).map((one) => [String(one.id), one]));
+        const orders = oldRows.map((row) => Number(row.o)).filter((value) => Number.isFinite(value));
+        const minO = orders.length ? Math.min(0, ...orders) : 0;
+        const newCount = actions.filter((one) => one.op === 'create').length;
+        let addedAt = 0;
+        const entries = [];
+        for (const action of actions) {
+          const id = String(action.id);
+          if (action.op === 'update') {
+            const old = oldById.get(id) || null;
+            const before = oldData.get(id) || null;
+            const order = old && Number.isFinite(Number(old.o)) ? Number(old.o) : undefined;
+            entries.push({ id, data: action.data, v: (Number(old && old.v) || 0) + 1, o: order });
+            rowWrites.push({ collection, id, data: action.data, v: (Number(old && old.v) || 0) + 1, created: false, before });
+          } else {
+            const order = minO - newCount + addedAt;
+            addedAt += 1;
+            entries.push({ id, data: action.data, v: 1, o: order });
+            rowWrites.push({ collection, id, data: action.data, v: 1, created: true, before: null });
+          }
+        }
+        await rows.writeMany(collection, entries);
+      }
+      await writeAuditLine(auditId, auditLine);
+      let counts = isRowCounts(db.rowCounts) ? { ...db.rowCounts } : null;
+      let rowIndex = null;
+      if (db.rowIndex && typeof db.rowIndex === 'object' && rows.COLLECTIONS.every((name) => Array.isArray(db.rowIndex[name]))) {
+        rowIndex = {};
+        for (const name of rows.COLLECTIONS) rowIndex[name] = [...db.rowIndex[name]];
+      }
+      if (counts) {
+        for (const write of rowWrites) {
+          if (write.created) counts[write.collection] = (Number(counts[write.collection]) || 0) + 1;
+        }
+        counts.audit = (Number(counts.audit) || 0) + 1;
+      }
+      if (rowIndex) {
+        for (const write of rowWrites) {
+          if (write.created && !rowIndex[write.collection].includes(write.id)) rowIndex[write.collection].push(write.id);
+        }
+        if (!rowIndex.audit.includes(auditId)) rowIndex.audit.push(auditId);
+      }
+      const logEntry = {
+        rev: nextRev,
+        rows: rowWrites.map((write) => [
+          write.collection,
+          write.id,
+          write.v,
+          rowHash(write.data),
+          write.before ? Number(write.before.v) || 1 : null,
+          write.before ? rowHash(write.before) : null,
+        ]),
+        gone: [],
+      };
+      await store.update((next) => {
+        const nowMs = Date.now();
+        const kept = {};
+        const heldImports = next.bulkImports && typeof next.bulkImports === 'object' ? next.bulkImports : {};
+        for (const [key, one] of Object.entries(heldImports)) {
+          if (key !== token && one && Number(one.expiresAt) > nowMs && Object.keys(kept).length < BULK_IMPORT_KEEP - 1) kept[key] = one;
+        }
+        next.bulkImports = kept;
+        next.bulkImportLast = { at: stampAt, by: actorEmail, summary: planned.summary };
+        const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : {};
+        ws.auditSeq = Math.max(Number(ws.auditSeq) || 0, seq);
+        next.workspace = ws;
+        if (counts) next.rowCounts = counts;
+        if (rowIndex) next.rowIndex = rowIndex;
+        next.rowLog = [...(Array.isArray(db.rowLog) ? db.rowLog : []), logEntry].slice(-64);
+        next.rev = nextRev;
+        next.updatedAt = stampAt;
+        next.updatedBy = caller.email || 'office';
+      });
+    } else {
+      await store.update((next) => {
+        const nowMs = Date.now();
+        const kept = {};
+        const heldImports = next.bulkImports && typeof next.bulkImports === 'object' ? next.bulkImports : {};
+        for (const [key, one] of Object.entries(heldImports)) {
+          if (key !== token && one && Number(one.expiresAt) > nowMs && Object.keys(kept).length < BULK_IMPORT_KEEP - 1) kept[key] = one;
+        }
+        next.bulkImports = kept;
+        next.bulkImportLast = { at: stampAt, by: actorEmail, summary: planned.summary };
+        const ws = next.workspace && typeof next.workspace === 'object' ? { ...next.workspace } : {};
+        const updatedCustomers = new Map(planned.plan.customers.filter((one) => one.op === 'update').map((one) => [one.id, one.data]));
+        const oldCustomers = Array.isArray(ws.customers) ? ws.customers : [];
+        const newCustomers = planned.plan.customers.filter((one) => one.op === 'create').map((one) => one.data);
+        ws.customers = [...newCustomers, ...oldCustomers.map((one) => updatedCustomers.get(String(one && one.id)) || one)];
+        const roof = ws.roofing && typeof ws.roofing === 'object' ? { ...ws.roofing } : {};
+        const oldJobs = Array.isArray(roof.workOrders) ? roof.workOrders : [];
+        const newJobs = planned.plan.jobs.filter((one) => one.op === 'create').map((one) => one.data);
+        roof.workOrders = [...newJobs, ...oldJobs];
+        ws.roofing = roof;
+        ws.audit = [auditLine, ...(Array.isArray(ws.audit) ? ws.audit : [])];
+        ws.auditSeq = Math.max(Number(ws.auditSeq) || 0, seq);
+        next.workspace = ws;
+        next.rowLog = [];
+        next.rev = nextRev;
+        next.updatedAt = stampAt;
+        next.updatedBy = caller.email || 'office';
+      });
+    }
+    try {
+      await realtime?.publish?.(companyRoom(live, caller.email), 'workspace', { rev: nextRev });
+    } catch (err) {
+      /* live refresh is best effort */
+    }
+    return json(200, {
+      ok: true,
+      summary: planned.summary,
+      issues: planned.issues.slice(0, 50),
+      issueTotal: planned.issueTotal,
+      samples: planned.samples,
+      rev: nextRev,
+      at: stampAt,
+      audit: auditLine.ref,
+    });
+  }
+
+  /* A signed-in person sends a support request from the Support screen. The
+     office keeps it in one list, writes an audit line and posts an office alert.
+     A customer or crew member only gets their own requests back on GET /api/state. */
+  if (first === 'support' && second === 'request' && method === 'POST' && !third) {
+    const who = await personNow();
+    if (!who) return json(401, { ok: false, error: 'Sign in to send a support request.' });
+    if (who.role !== 'customer' && !isWorkingStaff(who)) return json(403, { ok: false, error: 'Your account is still with the hiring desk.' });
+    if (who.role !== 'customer' && who.via !== 'sso' && !who.twoFactor && (await officeNeedsTwoFactor())) {
+      return json(403, { ok: false, twoFactorRequired: true, error: 'Your office requires two-factor. Set it up to send a support request.' });
+    }
+    const payload = await readJson(request);
+    const topics = ['Account or sign-in', 'Billing or subscription', 'Auction or bid', 'Work order or job', 'Payroll or payout', 'Technical problem', 'Accessibility request', 'Other'];
+    const topic = topics.includes(String(payload?.topic || '')) ? String(payload.topic) : 'Other';
+    const priority = String(payload?.priority || '') === 'High' ? 'High' : 'Normal';
+    const details = safeText(payload?.details, 2000);
+    if (details.length < 10) return json(400, { ok: false, error: 'Tell us what you need help with (at least 10 characters).' });
+    const email = lower(who.email);
+    let saved = null;
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+      const held = listOf(ws.supportRequests);
+      const used = held.reduce((max, row) => {
+        const match = String(row?.id || '').match(/^SR-(\d+)$/);
+        return match ? Math.max(max, Number(match[1])) : max;
+      }, Number(ws.supportSeq) || 0);
+      const seq = used + 1;
+      const at = new Date().toISOString();
+      saved = {
+        id: `SR-${String(seq).padStart(4, '0')}`,
+        at,
+        byName: safeText(who.name || email, 80),
+        byEmail: email,
+        byRole: who.role,
+        topic,
+        priority,
+        details,
+        status: 'Open',
+      };
+      ws.supportSeq = seq;
+      ws.supportRequests = [saved, ...held].slice(0, 200);
+    });
+    const alert = {
+      id: `AL-${randomId(4)}`,
+      tone: saved.priority === 'High' ? 'warn' : 'info',
+      title: 'Support request',
+      body: `${saved.id} \u00B7 ${saved.byName || email} \u00B7 ${saved.topic} \u00B7 ${saved.details.slice(0, 100)}`,
+      at: saved.at,
+      read: false,
+      icon: 'chat',
+      link: '#/support',
+      roles: ['admin', 'sales'],
+      kind: 'support_request',
+      contractorId: '',
+      customerEmail: '',
+      salesId: '',
+      salesEmail: '',
+      action: null,
+    };
+    if (rows) {
+      await rows.writeRow('alerts', alert.id, alert, 1, 0).catch(() => null);
+      await store.update((next) => {
+        if (next.rowCounts && Number.isFinite(Number(next.rowCounts.alerts))) next.rowCounts.alerts = Number(next.rowCounts.alerts) + 1;
+      }).catch(() => null);
+    } else {
+      await store.update((next) => {
+        const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : (next.workspace = {});
+        ws.alerts = [alert, ...listOf(ws.alerts)].slice(0, 200);
+      }).catch(() => null);
+    }
+    let auditRef = '';
+    try {
+      const line = await officeAudit(who, 'Support request sent', saved.id, `${saved.topic} \u00B7 ${saved.priority}`);
+      auditRef = line.ref || '';
+    } catch (err) {
+      /* the request is saved even if the audit write missed */
+    }
+    return json(200, { ok: true, request: saved, audit: auditRef });
+  }
+
+  /* Office resolves or reopens a support request. The request list is written
+     only by this route and the send route, so a stale device copy cannot drop
+     or rewrite one. */
+  if (first === 'support' && second === 'request' && third === 'resolve' && method === 'POST') {
+    const who = await personNow();
+    if (!who) return json(401, { ok: false, error: 'Sign in to update a support request.' });
+    if (who.role !== 'admin' && who.role !== 'sales') {
+      return json(403, { ok: false, error: 'Only an administrator or sales can resolve support requests.' });
+    }
+    if (who.via !== 'sso' && !who.twoFactor && (await officeNeedsTwoFactor())) {
+      return json(403, { ok: false, twoFactorRequired: true, error: 'Your office requires two-factor. Set it up to resolve support requests.' });
+    }
+    const payload = await readJson(request);
+    const id = safeText(payload?.id, 40);
+    const status = String(payload?.status || '') === 'Open' ? 'Open' : 'Resolved';
+    if (!/^SR-\d+$/i.test(id)) return json(400, { ok: false, error: 'Pick a support request to update.' });
+    let saved = null;
+    await store.update((next) => {
+      const ws = next.workspace && typeof next.workspace === 'object' ? next.workspace : null;
+      if (!ws) return;
+      const held = listOf(ws.supportRequests);
+      const at = new Date().toISOString();
+      const name = safeText(who.name || who.email || 'Office', 80);
+      ws.supportRequests = held.map((row) => {
+        if (!row || String(row.id || '').toUpperCase() !== id.toUpperCase()) return row;
+        saved = {
+          ...row,
+          status,
+          resolvedAt: status === 'Resolved' ? at : '',
+          resolvedBy: status === 'Resolved' ? name : '',
+          updatedAt: at,
+        };
+        return saved;
+      });
+    });
+    if (!saved) return json(404, { ok: false, error: 'That support request is no longer on file.' });
+    let auditRef = '';
+    try {
+      const line = await officeAudit(who, saved.status === 'Resolved' ? 'Support request resolved' : 'Support request reopened', saved.id, `${saved.topic} \u00B7 ${saved.priority}`);
+      auditRef = line.ref || '';
+    } catch (err) {
+      /* the request is updated even if the audit write missed */
+    }
+    return json(200, { ok: true, request: saved, audit: auditRef });
   }
 
   if (first === 'state') {
@@ -12234,6 +15211,67 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         const heldRetention = live && live.retention && typeof live.retention === 'object' ? live.retention : null;
         if (heldRetention) workspace.retention = cloneJson(heldRetention);
         else delete workspace.retention;
+        /* Custom field definitions belong to the office: only the administrator
+           route changes them. A device save keeps the definitions the office
+           holds, so a form save can never rename, drop or invent a field. */
+        const heldFields = live && Array.isArray(live.customFields) ? live.customFields : null;
+        if (heldFields) workspace.customFields = cloneJson(heldFields);
+        else delete workspace.customFields;
+        /* The invoice approval rule and decisions belong to the office: only the
+           approvals route changes them. A device save keeps the office copy, so
+           a screen save cannot switch the rule off or approve its own invoice. */
+        const heldApprovals = live && live.approvals && typeof live.approvals === 'object' && !Array.isArray(live.approvals) ? live.approvals : null;
+        if (heldApprovals) workspace.approvals = cloneJson(heldApprovals);
+        else delete workspace.approvals;
+        /* Vendor reviews belong to the office: only the vendor review route
+           changes them. A device save keeps the office copy, so an old copy of
+           the office cannot wipe or rewrite the last check dates. */
+        const heldVendorReviews = live && live.vendorReviews && typeof live.vendorReviews === 'object' && !Array.isArray(live.vendorReviews) ? live.vendorReviews : null;
+        if (heldVendorReviews) workspace.vendorReviews = cloneJson(heldVendorReviews);
+        else delete workspace.vendorReviews;
+        /* Dependency checks belong to the office: only the dependency check
+           route changes them. A device save keeps the office copy, so an old
+           copy of the office cannot wipe or rewrite the recorded checks. */
+        const heldDependencyChecks = live && Array.isArray(live.dependencyChecks) ? live.dependencyChecks : null;
+        if (heldDependencyChecks) workspace.dependencyChecks = cloneJson(heldDependencyChecks);
+        else delete workspace.dependencyChecks;
+        /* PCI answer signatures belong to the office: only the PCI sign route
+           changes them. A device save keeps the office copy, so an old copy of
+           the office cannot wipe or rewrite a yearly sign-off. */
+        const heldPciAttestations = live && Array.isArray(live.pciAttestations) ? live.pciAttestations : null;
+        if (heldPciAttestations) workspace.pciAttestations = cloneJson(heldPciAttestations);
+        else delete workspace.pciAttestations;
+        /* GDPR and PIPEDA pack signatures belong to the office: only the pack
+           sign route changes them. A device save keeps the office copy. */
+        const heldGdprAttestations = live && Array.isArray(live.gdprAttestations) ? live.gdprAttestations : null;
+        if (heldGdprAttestations) workspace.gdprAttestations = cloneJson(heldGdprAttestations);
+        else delete workspace.gdprAttestations;
+        /* Written policy signatures and the HIPAA decision belong to the office:
+           only their routes change them. A device save keeps the office copy. */
+        const heldPolicySignoffs = live && live.policySignoffs && typeof live.policySignoffs === 'object' ? live.policySignoffs : null;
+        if (heldPolicySignoffs) workspace.policySignoffs = cloneJson(heldPolicySignoffs);
+        else delete workspace.policySignoffs;
+        const heldHipaaDecision = live && live.hipaaDecision && typeof live.hipaaDecision === 'object' ? live.hipaaDecision : null;
+        if (heldHipaaDecision) workspace.hipaaDecision = cloneJson(heldHipaaDecision);
+        else delete workspace.hipaaDecision;
+        /* The audit read log belongs to the office: only the audit routes write
+           it. A device save keeps the office copy, so an old copy of the office
+           cannot wipe or rewrite who read the trail. */
+        const heldAuditReads = live && Array.isArray(live.auditReads) ? live.auditReads : null;
+        if (heldAuditReads) workspace.auditReads = cloneJson(heldAuditReads);
+        else delete workspace.auditReads;
+        /* Support tiers are edited by an administrator on the Support screen.
+           A save from any other role keeps the tiers the office already holds. */
+        const heldTiers = live && Array.isArray(live.supportTiers) ? live.supportTiers : null;
+        if (who.role !== 'admin') {
+          if (heldTiers) workspace.supportTiers = cloneJson(heldTiers);
+          else delete workspace.supportTiers;
+        }
+        /* Support requests are written only by the support request route. A
+           device save keeps the office list so a stale copy cannot drop one. */
+        const heldSupportRequests = live && Array.isArray(live.supportRequests) ? live.supportRequests : null;
+        if (heldSupportRequests) workspace.supportRequests = cloneJson(heldSupportRequests);
+        else delete workspace.supportRequests;
       }
       /* The ad guard runs before any row is written, so a locked tier or a
          cleaned ad is what reaches both the rows and the office record. */
@@ -12619,6 +15657,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         let documentLocked = [];
         let bankLineLocked = [];
         let invoiceLocked = [];
+        let heldInvoices = [];
         let alertLocked = [];
         let auditLocked = [];
         let sealNext = null;
@@ -13044,6 +16083,47 @@ export async function handleApi({ request, url, store, auth, shares, email, real
               }
             }
             next.invoicePosts = Object.fromEntries(heldNames);
+          }
+          /* The invoice approval rule (D5): an invoice over the owner's limit is
+             held back until an administrator approves that invoice at that
+             amount. A held new invoice is never written; a held change keeps the
+             office's invoice. One pending request waits on the Approvals screen
+             for each held invoice, and its documents go with it. */
+          if (invoicePuts.length) {
+            const ledgerRows = tables && Array.isArray(tables.invoices) ? tables.invoices : [];
+            const liveInvoices = ledgerRows.map((row) => (row && row.data ? row.data : row)).filter(Boolean);
+            const gate = planInvoiceGate({
+              approvals: approvalsOf(next.workspace),
+              incoming: invoicePuts.map((op) => op.data),
+              live: liveInvoices,
+              by,
+              at: stampAt,
+              newId: () => `AP-${randomId(3).toUpperCase()}`,
+            });
+            if (gate.held.length) {
+              heldInvoices = gate.held;
+              const refusedIds = new Set(gate.held.map((one) => String(one.id)));
+              invoicePuts = invoicePuts.filter((op) => !refusedIds.has(String(op.id)));
+              puts = puts.filter((op) => !(op.collection === 'invoices' && refusedIds.has(String(op.id))));
+              for (const one of gate.held) {
+                const rowId = String(one.id);
+                const liveRow = ledgerRows.find((row) => row && String(row.id) === rowId);
+                if (one.invoice && liveRow && liveRow.data) after.invoices[rowId] = { v: liveRow.v, h: rowHash(liveRow.data) };
+                else delete after.invoices[rowId];
+              }
+              const tiedDocs = docPuts.filter((op) => docBelongsToHeld(op.data, gate.held));
+              if (tiedDocs.length) {
+                const docIds = new Set(tiedDocs.map((op) => String(op.id)));
+                docPuts = docPuts.filter((op) => !docIds.has(String(op.id)));
+                puts = puts.filter((op) => !(op.collection === 'documents' && docIds.has(String(op.id))));
+                for (const id of docIds) {
+                  const liveRow = (tables && Array.isArray(tables.documents) ? tables.documents : []).find((row) => row && String(row.id) === id);
+                  if (liveRow && liveRow.data) after.documents[id] = { v: liveRow.v, h: rowHash(liveRow.data) };
+                  else delete after.documents[id];
+                }
+              }
+              workspace = { ...(workspace && typeof workspace === 'object' ? workspace : {}), approvals: gate.approvals };
+            }
           }
           /* The office's lock on pay runs: two phones that save the same pay
              period keep one run. A refused run is never written, and the phone
@@ -13781,6 +16861,14 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         /* The counts of what this office used rode in the record write above, so a
            save writes the meter nothing. What came in after that write (the
            record's own put) is written out by the next request. */
+        /* Webhooks for this save: a new job, a changed job, or an invoice that
+           became paid. Only events with an address set are queued, so a save
+           with no webhooks writes nothing extra. */
+        const webhookEvents = eventsFromSave({ moved, puts, live });
+        if (webhookEvents.length) {
+          const queued = await enqueueWebhooks({ store, events: webhookEvents, at: stampAt, rev }).catch(() => 0);
+          if (queued) runWebhookFlush();
+        }
         if (realtime) {
           /* A job row goes to that job's channel, so only the people on that job
              are woken. Anything else goes to the company room. */
@@ -13833,6 +16921,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
           ...(journalLocked.length ? { lockedJournal: journalLocked } : {}),
           ...(bankLineLocked.length ? { lockedBankLines: bankLineLocked } : {}),
           ...(invoiceLocked.length ? { lockedInvoices: invoiceLocked } : {}),
+          ...(heldInvoices.length ? { heldInvoices } : {}),
           ...(payRunLocked.length ? { lockedRuns: payRunLocked } : {}),
           ...(employeeLocked.length ? { lockedEmployees: employeeLocked } : {}),
           ...(customerLocked.length ? { lockedCustomers: customerLocked } : {}),
@@ -13867,6 +16956,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       const plainLockedJournal = [];
       const plainLockedBankLines = [];
       const plainLockedInvoices = [];
+      const plainHeldInvoices = [];
       const plainLockedRuns = [];
       const plainLockedEmployees = [];
       const plainLockedCustomers = [];
@@ -13949,6 +17039,31 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         if (posts.locked.length) {
           workspace = { ...workspace, invoices: posts.invoices };
           plainLockedInvoices.push(...posts.locked);
+        }
+        /* The same invoice approval rule over the list a plain save carries. */
+        const approvalInvoices = workspace && Array.isArray(workspace.invoices) ? workspace.invoices : [];
+        if (approvalInvoices.length) {
+          const gate = planInvoiceGate({
+            approvals: approvalsOf(next.workspace),
+            incoming: approvalInvoices,
+            live: heldInvoices,
+            by,
+            at: plainAt,
+            newId: () => `AP-${randomId(3).toUpperCase()}`,
+          });
+          if (gate.held.length) {
+            const plainDocs = workspace && workspace.roofing && Array.isArray(workspace.roofing.documents) ? workspace.roofing.documents : [];
+            workspace = {
+              ...workspace,
+              invoices: gate.invoices,
+              approvals: gate.approvals,
+              roofing: {
+                ...(workspace && workspace.roofing && typeof workspace.roofing === 'object' ? workspace.roofing : {}),
+                documents: plainDocs.filter((doc) => !docBelongsToHeld(doc, gate.held)),
+              },
+            };
+            plainHeldInvoices.push(...gate.held);
+          }
         }
         /* The same pay run lock over the lists a plain save carries. */
         const heldRuns = next.workspace && next.workspace.payroll && Array.isArray(next.workspace.payroll.runs) ? next.workspace.payroll.runs : [];
@@ -14066,6 +17181,7 @@ export async function handleApi({ request, url, store, auth, shares, email, real
         ...(plainLockedJournal.length ? { lockedJournal: plainLockedJournal } : {}),
         ...(plainLockedBankLines.length ? { lockedBankLines: plainLockedBankLines } : {}),
         ...(plainLockedInvoices.length ? { lockedInvoices: plainLockedInvoices } : {}),
+        ...(plainHeldInvoices.length ? { heldInvoices: plainHeldInvoices } : {}),
         ...(plainLockedRuns.length ? { lockedRuns: plainLockedRuns } : {}),
         ...(plainLockedEmployees.length ? { lockedEmployees: plainLockedEmployees } : {}),
         ...(plainLockedCustomers.length ? { lockedCustomers: plainLockedCustomers } : {}),
@@ -14085,6 +17201,73 @@ export async function handleApi({ request, url, store, auth, shares, email, real
       });
     }
     return json(405, { ok: false, error: 'not-allowed' });
+  }
+
+  /* Per-account page data for every portal: assistant memory, estimator draft,
+     map view and partner bid costs. A person reads and writes only their own
+     bucket; the office workspace, passwords and other accounts are never here. */
+  if (first === 'account' && second === 'data') {
+    const caller = await personNow();
+    if (!caller || !caller.email) return json(401, { ok: false, error: 'Sign in to save your page data.' });
+    const email = String(caller.email).toLowerCase();
+    const KEY_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
+    const MAX_KEYS = 32;
+    const MAX_ITEM = 100000;
+    const MAX_TOTAL = 160000;
+    const bucketOf = (doc) => {
+      doc.accountData = doc.accountData && typeof doc.accountData === 'object' && !Array.isArray(doc.accountData) ? doc.accountData : {};
+      const held = doc.accountData[email];
+      const clean = held && typeof held === 'object' && !Array.isArray(held) ? held : {};
+      const items = clean.items && typeof clean.items === 'object' && !Array.isArray(clean.items) ? clean.items : {};
+      return { items, updatedAt: String(clean.updatedAt || '') };
+    };
+    if (method === 'GET' && !third) {
+      const db = await store.read();
+      const bucket = bucketOf(db);
+      const items = {};
+      for (const [key, row] of Object.entries(bucket.items)) {
+        if (!KEY_OK.test(key) || !row || typeof row !== 'object' || !Object.prototype.hasOwnProperty.call(row, 'value')) continue;
+        items[key] = { value: row.value, at: String(row.at || '') };
+      }
+      return json(200, { ok: true, items, updatedAt: bucket.updatedAt });
+    }
+    if (method === 'PUT' && !third) {
+      const payload = await readJson(request);
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return json(400, { ok: false, error: 'That page data is not valid.' });
+      const given = payload.items && typeof payload.items === 'object' && !Array.isArray(payload.items) ? payload.items : {};
+      const removed = Array.isArray(payload.removed) ? payload.removed.map((key) => String(key || '')) : [];
+      for (const key of [...Object.keys(given), ...removed]) {
+        if (!KEY_OK.test(key)) return json(400, { ok: false, error: 'That page data key is not allowed.' });
+      }
+      const staged = Object.entries(given).map(([key, value]) => [key, JSON.stringify(value === undefined ? null : value)]);
+      if (staged.some(([, text]) => text.length > MAX_ITEM)) return json(413, { ok: false, error: 'That page data is too large to save.' });
+      let out = null;
+      let refusal = '';
+      await store.update((doc) => {
+        const bucket = bucketOf(doc);
+        const nextItems = { ...bucket.items };
+        for (const key of removed) delete nextItems[key];
+        for (const [key, text] of staged) nextItems[key] = { value: JSON.parse(text), at: new Date().toISOString() };
+        const names = Object.keys(nextItems);
+        if (names.length > MAX_KEYS) { refusal = 'too_many'; return; }
+        const total = names.reduce((sum, key) => sum + JSON.stringify(nextItems[key]).length, 0);
+        if (total > MAX_TOTAL) { refusal = 'too_large'; return; }
+        const at = new Date().toISOString();
+        doc.accountData = { ...(doc.accountData && typeof doc.accountData === 'object' ? doc.accountData : {}), [email]: { items: nextItems, updatedAt: at } };
+        out = { items: Object.fromEntries(staged.map(([key]) => [key, { value: nextItems[key].value, at: nextItems[key].at }])), removed: removed.filter((key) => !nextItems[key]), updatedAt: at };
+      });
+      if (refusal === 'too_many') return json(400, { ok: false, error: 'This account has too many saved page items.' });
+      if (refusal === 'too_large') return json(413, { ok: false, error: 'This account page data is too large to save.' });
+      if (!out) return json(500, { ok: false, error: 'The page data could not be saved.' });
+      return json(200, { ok: true, ...out });
+    }
+    if (method === 'DELETE' && !third) {
+      await store.update((doc) => {
+        if (doc.accountData && typeof doc.accountData === 'object') delete doc.accountData[email];
+      });
+      return json(200, { ok: true });
+    }
+    return json(405, { ok: false, error: 'That page data action is not supported.' });
   }
 
   if (first === 'public' && second === 'main-partners') {

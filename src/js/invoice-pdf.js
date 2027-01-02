@@ -313,6 +313,119 @@
     const id = String(doc.id || "partner-invoice").replace(/[^A-Za-z0-9._-]+/g, "-");
     return `Tiger-Striped-Partner-Invoice-${id}.pdf`;
   }
+  /* Partner invoice or receipt for Material Buy Back and other partner bills.
+     One clean sheet: from the partner, billed to Tiger Striped, line items,
+     GST and total, plus payment status for receipts. */
+  function buildBuybackDocPdf(doc = {}, kind = "invoice") {
+    const isReceipt = kind === "receipt";
+    let ops = [];
+    let y = 660;
+    const write = (value, { size = 10, bold = false, x = M4, align = "left", color = PDF_BRAND.ink, yy = null, font = null } = {}) => {
+      if (value == null || value === "") return;
+      const fontId = font || (bold ? "F2" : "F1");
+      const xx = align === "right" ? RIGHT4 - textWidth(value, size, bold, fontId) : x;
+      ops.push(`BT ${color} rg /${fontId} ${size} Tf 1 0 0 1 ${xx.toFixed(1)} ${(yy == null ? y : yy).toFixed(1)} Tm (${pdfText(value)}) Tj ET`);
+    };
+    const line2 = (gap = 13) => { y -= gap; };
+    const rule = (gap = 10) => {
+      ops.push(`${PDF_BRAND.line} RG 0.8 w ${M4} ${y.toFixed(1)} m ${RIGHT4} ${y.toFixed(1)} l S`);
+      y -= gap;
+    };
+    const section = (title) => {
+      line2(4);
+      ops.push(`${PDF_BRAND.copper} RG 1.2 w ${M4} ${y.toFixed(1)} m ${RIGHT4} ${y.toFixed(1)} l S`);
+      line2(15);
+      write(String(title).toUpperCase(), { size: 8, bold: true, color: PDF_BRAND.copperDeep });
+      line2(14);
+    };
+    const pair = (label, value, { size = 10, bold = false, gap = 13.5 } = {}) => {
+      write(label, { size, bold, color: bold ? PDF_BRAND.ink : PDF_BRAND.muted });
+      write(value, { size, bold, align: "right" });
+      line2(gap);
+    };
+    const office = pdfOfficeDetails();
+    const brand = pdfBrandHeader({ office });
+    ops.push(...brand.ops);
+    y = brand.bottom;
+    write(doc.id || (isReceipt ? "PARTNER RECEIPT" : "PARTNER INVOICE"), { size: 22, bold: true, font: "F3" });
+    write(dateLabel2(doc.issued) ? `${isReceipt ? "RECEIPT" : "INVOICE"} - ${dateLabel2(doc.issued)}` : (isReceipt ? "RECEIPT" : "INVOICE"), { size: 9, align: "right", color: PDF_BRAND.muted });
+    line2(24);
+    write("FROM", { size: 7.5, bold: true, color: PDF_BRAND.copperDeep });
+    line2(13);
+    write(doc.company || "Partner", { size: 12, bold: true });
+    line2(14);
+    if (doc.partnerId) { write(`Partner ${doc.partnerId}`, { size: 9.5, color: PDF_BRAND.muted }); line2(12); }
+    if (doc.contact) { write(doc.contact, { size: 9.5, color: PDF_BRAND.muted }); line2(12); }
+    if (doc.email) { write(doc.email, { size: 9.5, color: PDF_BRAND.muted }); line2(12); }
+    section("Billed to");
+    write("Tiger Striped", { size: 12, bold: true });
+    line2(14);
+    write("Alberta, Canada", { size: 9.5, color: PDF_BRAND.muted });
+    line2(14);
+    section(isReceipt ? "This receipt" : "This invoice");
+    pair(isReceipt ? "Receipt date" : "Invoice date", dateLabel2(doc.issued));
+    if (doc.categoryLabel) pair("Type", doc.categoryLabel);
+    if (doc.workOrderId) pair("Work order", doc.workOrderId);
+    if (doc.requestId) pair("Buy-back request", doc.requestId);
+    if (doc.reference) pair("Reference", doc.reference);
+    const items = Array.isArray(doc.lines) ? doc.lines : [];
+    if (items.length) {
+      section("Items");
+      ops.push(`${PDF_BRAND.copper} RG 0.8 w ${M4} ${y.toFixed(1)} m ${RIGHT4} ${y.toFixed(1)} l S`);
+      line2(13);
+      items.forEach((item) => {
+        const label = String(item.label || "Partner work");
+        const right = item.qty ? `${item.qty}${item.unit ? ` ${item.unit}` : ""}` : "";
+        write(label, { size: 9 });
+        if (right) write(right, { size: 8, align: "right", color: PDF_BRAND.muted, yy: y - 10 });
+        write(moneyPdf3(item.amount), { size: 9, align: "right" });
+        line2(right ? 22 : 13);
+      });
+    }
+    section("Totals");
+    pair("Subtotal", moneyPdf3(doc.subtotal != null ? doc.subtotal : doc.amount));
+    pair("GST (5%)", moneyPdf3(doc.gst));
+    y -= 2;
+    ops.push(`0.478 0.235 0.082 RG 1.2 w ${M4} ${y.toFixed(1)} m ${RIGHT4} ${y.toFixed(1)} l S`);
+    line2(15);
+    pair(isReceipt ? "Amount received" : "Total including GST", moneyPdf3(doc.total != null ? doc.total : (Number(doc.subtotal || doc.amount) || 0) + (Number(doc.gst) || 0)), { size: 12, bold: true, gap: 16 });
+    if (isReceipt) {
+      if (doc.paidAt) pair("Paid on", dateLabel2(doc.paidAt));
+      if (doc.method) pair("Payment method", doc.method);
+      if (doc.paymentRef) pair("Payment reference", doc.paymentRef);
+    } else {
+      pair("Payment status", doc.status || "Awaiting payment from Tiger Striped");
+    }
+    if (doc.note) {
+      section("Partner note");
+      wrap(doc.note, 9, RIGHT4 - M4).forEach((row) => {
+        write(row, { size: 9, color: PDF_BRAND.muted });
+        line2(11.5);
+      });
+    }
+    line2(6);
+    rule(12);
+    wrap(doc.footerNote || (isReceipt ? "This receipt confirms the payment shown above. GST is shown separately. Issued by the partner to Tiger Striped." : "This partner invoice was sent to Tiger Striped. GST is shown separately. Issued by the partner to Tiger Striped."), 8.5, RIGHT4 - M4).forEach((row) => {
+      write(row, { size: 8.5, color: PDF_BRAND.muted });
+      line2(11);
+    });
+    ops.push(...pdfBrandFoot({ left: "Tiger Striped - Alberta", right: isReceipt ? "Partner receipt" : "Partner invoice" }));
+    return new Blob([pdfBytesFromPages([ops.join("\n")], pdfBrandImages(), { title: `${isReceipt ? "Partner receipt" : "Partner invoice"} ${doc.id || "draft"}` })], { type: "application/pdf" });
+  }
+  function buildBuybackInvoicePdf(doc = {}) {
+    return buildBuybackDocPdf(doc, "invoice");
+  }
+  function buildBuybackReceiptPdf(doc = {}) {
+    return buildBuybackDocPdf(doc, "receipt");
+  }
+  function buybackInvoicePdfName(doc = {}) {
+    const id = String(doc.id || "partner-invoice").replace(/[^A-Za-z0-9._-]+/g, "-");
+    return `Tiger-Striped-Partner-Invoice-${id}.pdf`;
+  }
+  function buybackReceiptPdfName(doc = {}) {
+    const id = String(doc.id || "partner-receipt").replace(/[^A-Za-z0-9._-]+/g, "-");
+    return `Tiger-Striped-Partner-Receipt-${id}.pdf`;
+  }
   function buildReceiptPdf(doc = {}) {
     let ops = [];
     const pages = [];
@@ -637,5 +750,76 @@
   function receiptPdfName(doc = {}) {
     const id = String(doc.id || "receipt").replace(/[^A-Za-z0-9._-]+/g, "-");
     return `Tiger-Striped-Receipt-${id}.pdf`;
+  }
+  /* A monthly subscription bill, issued when the seat plan is due and kept on
+     file after payment. It uses the same invoice sheet as every other bill. */
+  function buildSubscriptionInvoicePdf(doc = {}) {
+    const round = (v) => Math.round((Number(v) || 0) * 100) / 100;
+    const amount = round(doc.amount);
+    const gst = round(doc.gst);
+    const total = doc.total != null ? round(doc.total) : round(amount + gst);
+    const paidStatus = /^paid$/i.test(String(doc.status || ""));
+    const period = doc.periodLabel || doc.period || "Monthly subscription";
+    const plan = doc.plan || doc.lineLabel || `${doc.role || "Tiger Striped"} plan`;
+    const lines = Array.isArray(doc.lines) && doc.lines.length
+      ? doc.lines
+      : [{ label: `${period} \xB7 ${plan}`, amount: paidStatus || !/free|trial|waived/i.test(String(doc.status || "")) ? amount : 0 }];
+    const paid = paidStatus ? total : 0;
+    return buildInvoicePdf({
+      id: doc.id || "SUB-INVOICE",
+      issued: doc.issued || doc.paidAt || (typeof todayISO === "function" ? todayISO() : new Date().toISOString().slice(0, 10)),
+      due: doc.due || doc.issued || (typeof todayISO === "function" ? todayISO() : new Date().toISOString().slice(0, 10)),
+      customer: doc.company || doc.customer || doc.person || "Tiger Striped customer",
+      email: doc.email || "",
+      workOrderId: doc.invoiceRef || "",
+      trade: "",
+      lines,
+      subtotal: paidStatus ? amount : (Number(doc.total) === 0 ? 0 : amount),
+      gst: Number(doc.total) === 0 ? 0 : gst,
+      total,
+      paid,
+      balance: Math.max(0, round(total - paid)),
+      status: paidStatus ? "paid" : "due",
+      payNote: doc.payNote || "Pay from partner funds or by card in the Tiger Striped portal, or send Interac e-Transfer to office@tigerstriped.ca with the invoice number as the memo. GST is shown separately above."
+    });
+  }
+  function subscriptionInvoicePdfName(doc = {}) {
+    const id = String(doc.id || "subscription-invoice").replace(/[^A-Za-z0-9._-]+/g, "-");
+    return `Tiger-Striped-Subscription-Invoice-${id}.pdf`;
+  }
+  /* A receipt for one paid subscription period. The body is the standard
+     Tiger Striped receipt sheet, so it matches customer receipts. */
+  function buildSubscriptionReceiptPdf(doc = {}) {
+    const round = (v) => Math.round((Number(v) || 0) * 100) / 100;
+    const gross = round(doc.total != null ? doc.total : doc.amount);
+    const gst = round(doc.gst);
+    const amount = round(doc.amount != null && doc.total != null ? doc.amount : gross - gst);
+    const paid = doc.paid != null ? round(doc.paid) : gross;
+    const period = doc.periodLabel || doc.period || "Monthly subscription";
+    const plan = doc.plan || doc.lineLabel || `${doc.role || "Tiger Striped"} plan`;
+    const lines = Array.isArray(doc.lines) && doc.lines.length
+      ? doc.lines
+      : [{ label: `${period} \xB7 ${plan}`, amount }];
+    return buildReceiptPdf({
+      id: doc.id || "SUB-RECEIPT",
+      paidAt: doc.paidAt || doc.at || (typeof todayISO === "function" ? todayISO() : new Date().toISOString().slice(0, 10)),
+      customer: doc.company || doc.customer || doc.person || "Tiger Striped customer",
+      address: doc.email || "",
+      invoiceId: doc.invoiceId || "",
+      method: doc.method || "Partner funds",
+      partLabel: doc.partLabel || "Subscription payment",
+      lines,
+      subtotal: amount,
+      gst,
+      total: gross,
+      paidNow: paid,
+      paidToDate: paid,
+      balance: 0,
+      note: doc.note || "Paid in full. Thank you. GST is shown separately above. This receipt matches the subscription invoice on file and is issued by Tiger Striped."
+    });
+  }
+  function subscriptionReceiptPdfName(doc = {}) {
+    const id = String(doc.id || "subscription-receipt").replace(/[^A-Za-z0-9._-]+/g, "-");
+    return `Tiger-Striped-Subscription-Receipt-${id}.pdf`;
   }
 

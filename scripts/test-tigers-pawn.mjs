@@ -308,10 +308,37 @@ try {
   for (const needle of ['Pawn Loan and Security Agreement', 'Tiger Striped Inc.', 'owns the item', '30% of the Loan Principal ($30 per $100)', 'Canada Post', '50% ($50 per $100)', 'delivery repayment first', '30 days', 'Consumer Protection Act', 'Electronic signature', 'Governing law', 'Alberta']) {
     assert.ok(termsText.includes(needle), `Contract terms are missing "${needle}".`);
   }
-  await page.locator('[data-action="tp-sign-open"][data-id="TP-1001"]').click();
+  assert.ok(await page.locator('[data-action="tp-sign-td-open"][data-id="TP-1001"]').count() === 1, 'Sent offer is missing the Use Tool Delivery Driver button.');
+  await page.locator('[data-action="tp-sign-td-open"][data-id="TP-1001"]').click();
   await page.waitForSelector('#tp-sign-id', { state: 'attached', timeout: 10_000 });
   const signModal = await page.evaluate(() => document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '');
   assert.ok(signModal.includes('Terms and Conditions') && signModal.includes('Electronic signature'), 'Sign modal is missing terms or electronic signature wording.');
+  const deliveryPick = await page.evaluate(() => ({
+    value: document.getElementById('tp-sign-delivery')?.value || '',
+    tdOn: document.querySelector('[data-action="tp-sign-delivery-pick"][data-id="tool_delivery"]')?.classList.contains('on') || false,
+    cpOn: document.querySelector('[data-action="tp-sign-delivery-pick"][data-id="canada_post"]')?.classList.contains('on') || false,
+    tdText: document.querySelector('[data-action="tp-sign-delivery-pick"][data-id="tool_delivery"]')?.textContent.replace(/\s+/g, ' ').trim() || '',
+    note: document.getElementById('tp-sign-next-note')?.textContent || '',
+  }));
+  assert.equal(deliveryPick.value, 'tool_delivery', 'Use Tool Delivery Driver button did not preselect the driver.');
+  assert.equal(deliveryPick.tdOn, true, 'Tool Delivery Driver button is not marked on.');
+  assert.equal(deliveryPick.cpOn, false, 'Canada Post button should not be marked on.');
+  assert.ok(deliveryPick.tdText.includes('Use Tool Delivery Driver') && deliveryPick.note.includes('Tool Delivery Driver pickup'), 'Tool Delivery Driver button or note is wrong.');
+  await page.locator('[data-action="tp-sign-delivery-pick"][data-id="canada_post"]').click();
+  const cpPick = await page.evaluate(() => ({
+    value: document.getElementById('tp-sign-delivery')?.value || '',
+    tdOn: document.querySelector('[data-action="tp-sign-delivery-pick"][data-id="tool_delivery"]')?.classList.contains('on') || false,
+    cpOn: document.querySelector('[data-action="tp-sign-delivery-pick"][data-id="canada_post"]')?.classList.contains('on') || false,
+    note: document.getElementById('tp-sign-next-note')?.textContent || '',
+  }));
+  assert.equal(cpPick.value, 'canada_post', 'Canada Post button did not set the hidden delivery field.');
+  assert.equal(cpPick.tdOn, false, 'Tool Delivery Driver button stayed on after picking Canada Post.');
+  assert.equal(cpPick.cpOn, true, 'Canada Post button is not marked on.');
+  assert.ok(cpPick.note.includes('mail the item by Canada Post'), 'Next-step note did not change to Canada Post.');
+  await page.locator('[data-action="tp-sign-delivery-pick"][data-id="tool_delivery"]').click();
+  assert.equal(await page.evaluate(() => document.getElementById('tp-sign-delivery')?.value || ''), 'tool_delivery', 'Tool Delivery Driver button did not set the hidden delivery field.');
+  await page.locator('[data-action="tp-sign-delivery-pick"][data-id="canada_post"]').click();
+  assert.equal(await page.evaluate(() => document.getElementById('tp-sign-delivery')?.value || ''), 'canada_post', 'Canada Post button did not restore the default delivery field.');
   await page.fill('#tp-legal-name', 'Seller Sam');
   await page.fill('#tp-addr', '42 Gold Street NW');
   await page.fill('#tp-city', 'Calgary');

@@ -25,6 +25,7 @@ import { handleRenoVideo } from '../shared/reno-video.js';
 import { handleMeasureAi } from '../shared/measure-ai.js';
 import { handleReceiptAi } from '../shared/receipt-ai.js';
 import { handleJobber } from '../shared/jobber.js';
+import { handleTdRoute } from '../shared/td-route.js';
 import * as live from './realtime.mjs';
 
 /* A local .env file keeps mail and other secrets off the source. A setting
@@ -285,7 +286,7 @@ const sms = createSms({
   accountSid: process.env.TWILIO_ACCOUNT_SID || '',
   authToken: process.env.TWILIO_AUTH_TOKEN || '',
   from: process.env.TWILIO_FROM || '',
-  textbeltKey: process.env.TEXTBELT_KEY || 'textbelt',
+  textbeltKey: process.env.TEXTBELT_KEY || '',
 });
 /* A booking that waits too long for confirmation gets a reminder email even
    when the office app stays closed. The office read in the API also runs the
@@ -485,7 +486,9 @@ const server = http.createServer(async (req, res) => {
         const photosWalk = walk(PHOTO_DIR);
         return { bytes: all.bytes, objects: all.objects, photos: photosWalk.bytes, records: Math.max(0, all.bytes - photosWalk.bytes) };
       };
-      const response = url.pathname === '/api/measure-roof'
+      const response = url.pathname === '/api/td-route'
+        ? await handleTdRoute({ request, env: process.env, auth })
+        : url.pathname === '/api/measure-roof'
         ? await handleMeasureAi({ request, env: process.env, auth })
         : url.pathname === '/api/reno-sweep'
         ? await handleRenoSweep({ request, env: process.env, auth })
@@ -511,7 +514,7 @@ const server = http.createServer(async (req, res) => {
         ? await handleRenoVideo({ request, env: process.env, auth })
         : url.pathname.startsWith('/api/jobber')
         ? await handleJobber({ request, url, env: process.env, auth, store: indexedStore, appOrigin: origin })
-        : await handleApi({ request, url, startedAt: usageStarted, store: indexedStore, auth, shares, email, realtime, appOrigin: origin, sms, ownerSetupToken: process.env.OWNER_SETUP_TOKEN || '', backups, rows, photos, usageSize, storePayments, environmentOverride: stagingSite() ? 'staging' : '', offsiteEnv: process.env });
+        : await handleApi({ request, url, startedAt: usageStarted, store: indexedStore, auth, sessions, shares, email, realtime, appOrigin: origin, sms, ownerSetupToken: process.env.OWNER_SETUP_TOKEN || '', backups, rows, photos, usageSize, storePayments, environmentOverride: stagingSite() ? 'staging' : '', offsiteEnv: process.env });
       const out = {};
       response.headers.forEach((value, key) => {
         if (key !== 'set-cookie') out[key] = value;

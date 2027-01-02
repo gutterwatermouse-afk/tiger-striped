@@ -9,6 +9,7 @@
   var view = { ...HOME };
   var fitted = false;
   var pins = [];
+  var routes = [];
   var places = [];
   var wired = false;
   var drag = null;
@@ -38,6 +39,7 @@
       pins = data.pins;
       if (before !== after) fitted = false;
     }
+    if (Array.isArray(data.routes)) routes = data.routes;
     if (Array.isArray(data.places)) places = data.places;
     if (data.user !== void 0) userPin = data.user;
   };
@@ -143,7 +145,7 @@
         const y = ty * TILE - top;
         tiles += `<img src="${tileUrl(IMAGERY, z, wrapped, ty)}" alt="" decoding="async"
         style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" data-tile="1"
-        onerror="this.closest('[data-sat-map]')?.classList.add('sat-offline')">`;
+        onerror="this.closest('[data-sat-map]')?.classList.add('sat-offline')" loading="lazy">`;
       }
     }
     const labelSet = z <= 10 ? PLACES_LABELS : ROADS;
@@ -154,7 +156,7 @@
         const wrapped = (tx % n4 + n4) % n4;
         const x = tx * TILE - left;
         const y = ty * TILE - top;
-        labels += `<img src="${tileUrl(labelSet, z, wrapped, ty)}" alt="" decoding="async" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" data-label="1">`;
+        labels += `<img src="${tileUrl(labelSet, z, wrapped, ty)}" alt="" decoding="async" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" data-label="1" loading="lazy">`;
       }
     }
     layer.innerHTML = `${tiles}<div class="sat-labels">${labels}</div>`;
@@ -168,9 +170,11 @@
     });
     const pinSpots = [];
     const clusterSpots = [];
+    const fixedSpots = projected.filter((pt) => pt.p.pinKind === "driver");
+    const mapSpots = projected.filter((pt) => pt.p.pinKind !== "driver");
     if (z <= 9) {
       const cells = /* @__PURE__ */ new Map();
-      projected.forEach((pt) => {
+      mapSpots.forEach((pt) => {
         const key = `${Math.floor(pt.x / 66)}:${Math.floor(pt.y / 66)}`;
         if (!cells.has(key)) cells.set(key, []);
         cells.get(key).push(pt);
@@ -188,7 +192,7 @@
       });
     } else {
       const placed = [];
-      projected.forEach((pt) => {
+      mapSpots.forEach((pt) => {
         let x = pt.x;
         let y = pt.y;
         let angle = 0.6;
@@ -205,12 +209,22 @@
         pinSpots.push({ ...pt, x, y });
       });
     }
+    fixedSpots.forEach((pt) => pinSpots.push(pt));
+    const trailShapes = routes.map((r) => ({
+      id: r.id, tone: r.tone || "driver",
+      points: (Array.isArray(r.points) ? r.points : []).map((pt) => {
+        const xy = project(Number(pt.lon), Number(pt.lat), z);
+        return `${(xy.x - left).toFixed(1)},${(xy.y - top).toFixed(1)}`;
+      }).join(" ")
+    })).filter((r) => r.points);
+    const trailLayer = trailShapes.length ? `<svg class="sat-trails" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${trailShapes.map((r) => `<polyline points="${r.points}" class="sat-trail ${escapeAttr(r.tone)}" data-sat-trail="${escapeAttr(r.id)}"/>`).join("")}</svg>` : "";
     const pinHtml = pinSpots.map(({ p, x, y }) => {
       const open = activePin === p.id ? " open" : "";
       const numbered = Number.isFinite(Number(p.order)) && Number(p.order) > 0;
-      const dot = p.photo ? '<span class="sat-pin-dot photo"></span>' : numbered ? `<span class="sat-pin-num">${Number(p.order)}</span>` : '<span class="sat-pin-dot"></span>';
-      return `<button class="sat-pin ${p.tone || "auction"}${open}${numbered ? " numbered" : ""}${p.photo ? " photo" : ""}${p.approx ? " approx" : ""}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px"
-      data-sat-pin="${escapeAttr(p.id)}" title="${escapeAttr(`${p.id} \xB7 ${p.label}${p.approx ? " \xB7 address needs review" : ""}`)}" aria-label="${escapeAttr(`${p.id} at ${p.label}${p.approx ? ", approximate location" : ""}`)}">
+      const dot = p.glyph ? `<span class="sat-pin-glyph">${escapeHtml(p.glyph)}</span>` : p.photo ? '<span class="sat-pin-dot photo"></span>' : numbered ? `<span class="sat-pin-num">${Number(p.order)}</span>` : '<span class="sat-pin-dot"></span>';
+      const title2 = p.pinKind === "driver" ? `${p.label} \xB7 ${p.attention || ""}` : `${p.id} \xB7 ${p.label}${p.approx ? " \xB7 address needs review" : ""}`;
+      return `<button class="sat-pin ${p.tone || "auction"}${open}${numbered ? " numbered" : ""}${p.photo ? " photo" : ""}${p.approx ? " approx" : ""}${p.pinKind === "driver" ? " driver" : ""}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px"
+      data-sat-pin="${escapeAttr(p.id)}" data-pin-kind="${escapeAttr(p.pinKind || "job")}" title="${escapeAttr(title2)}" aria-label="${escapeAttr(`${p.label}${p.attention ? `, ${p.attention}` : ""}`)}">
       <span class="sat-pin-holo"></span>${dot}
     </button>`;
     }).join("");
@@ -245,14 +259,15 @@
       const cy = clamp2(w.y - top, 110, H - 90);
       const href = active.openHref || `#/job/${active.id}`;
       const openLabel = active.openLabel || "Open job";
-      const street = String(active.address || active.label || "").split(" \xB7 ")[0].trim();
+      const street = active.address ? String(active.address).split(" \xB7 ")[0].trim() : "";
       const copyText = street ? [street, active.city, "AB"].filter(Boolean).join(", ") : "";
       callout = `<div class="sat-callout" style="left:${cx.toFixed(1)}px;top:${cy.toFixed(1)}px">
       <button class="sat-callout-x" data-sat-close aria-label="Close">\xD7</button>
-      <div class="sat-callout-kicker">${escapeHtml(active.city || "")}${active.order ? ` \xB7 stop ${active.order}` : ""} \xB7 ${escapeHtml(active.id)}</div>
+      <div class="sat-callout-kicker">${escapeHtml([active.city, active.order ? `stop ${active.order}` : "", active.id].filter(Boolean).join(" \xB7 "))}</div>
       <div class="sat-callout-title">${escapeHtml(active.label)}</div>
-      ${active.photo ? `<img class="sat-callout-photo" src="${escapeAttr(active.photo)}" alt="Field photo for ${escapeAttr(active.label)}">` : ""}
+      ${active.photo ? `<img class="sat-callout-photo" src="${escapeAttr(active.photo)}" alt="Field photo for ${escapeAttr(active.label)}" loading="lazy" decoding="async">` : ""}
       <div class="sat-callout-sub">${escapeHtml(active.attention || active.sub || "")}</div>
+      ${active.trackingNote ? `<div class="sat-callout-check">${escapeHtml(active.trackingNote)}</div>` : ""}
       ${active.next ? `<div class="sat-callout-next"><b>Next:</b> ${escapeHtml(active.next)}</div>` : ""}
       ${active.crew ? `<div class="sat-callout-meta">${escapeHtml(active.crew)}</div>` : ""}
       ${active.checkedInText ? `<div class="sat-callout-check">${escapeHtml(active.checkedInText)}</div>` : ""}
@@ -289,7 +304,7 @@
       }
     }
     const placingHtml = placingPin ? `<div class="sat-place-hint"><b>Tap the exact roof</b> for ${escapeHtml(placingPin)}<span>Pin goes where you tap \xB7 Esc to cancel</span></div>` : "";
-    overlay.innerHTML = `<div class="sat-crosshair"></div>${roofLayer}${roofChip}${roofTags}${clusterHtml}${pinHtml}${meHtml}${callout}${placingHtml}`;
+    overlay.innerHTML = `<div class="sat-crosshair"></div>${trailLayer}${roofLayer}${roofChip}${roofTags}${clusterHtml}${pinHtml}${meHtml}${callout}${placingHtml}`;
     host.classList.toggle("sat-zoomed", z > 8);
     host.classList.toggle("sat-placing", Boolean(placingPin));
   }

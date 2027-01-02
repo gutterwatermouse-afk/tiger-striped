@@ -9,21 +9,34 @@ const TOTAL = 120;
 
 async function seed(page) {
   await page.addInitScript(({ key, total }) => {
+    if (localStorage.getItem('tsf-team-paging-seeded')) return;
     const state = JSON.parse(localStorage.getItem(key)) || {};
+    state.version = 15;
+    state.cleanSlate = true;
     state.resetEpoch = '2026-11-21-zero-4';
     state.role = 'admin';
     state.isOwner = true;
     state.alerts = [];
     state.ownerEmail = 'owner@example.com';
     state.ownerName = 'Owner Account';
+    state.adminEpoch = '2026-11-16-owner-1';
     state.auth = { ...(state.auth || {}), onboarded: true, signedOut: false, loginDue: false, email: 'owner@example.com', role: 'admin', isOwner: true };
     state.profile = { ...(state.profile || {}), email: 'owner@example.com', name: 'Owner Account', role: 'admin' };
     state.teamPage = 1;
+    state.trialSeedEpoch = '2026-12-04-test-team-5';
+    state.roofing = { ...(state.roofing || {}), workOrders: [], contractors: [], salesStaff: [], subscriptions: { perSeat: 400, mrr: 0, seatPayments: [] } };
     state.staffAccounts = [];
+    const trialEmails = [
+      'test.contractor1@tigerstriped.ca', 'test.contractor2@tigerstriped.ca', 'test.contractor3@tigerstriped.ca',
+      'test.contractor4@tigerstriped.ca', 'test.contractor5@tigerstriped.ca', 'test.sales1@tigerstriped.ca',
+      'test.sales2@tigerstriped.ca', 'test.sales3@tigerstriped.ca', 'test.sales4@tigerstriped.ca', 'test.sales5@tigerstriped.ca'
+    ];
     for (let i = 1; i <= total; i += 1) {
-      state.staffAccounts.push({ email: `staff${i}@example.com`, name: `Staff ${i}`, role: 'sales', status: 'hired', created: '2026-12-01T00:00:00.000Z' });
+      const email = i <= trialEmails.length ? trialEmails[i - 1] : `staff${i}@example.com`;
+      state.staffAccounts.push({ email, name: i <= trialEmails.length ? `Test Account ${i}` : `Staff ${i}`, role: i <= 5 ? 'contractor' : 'sales', status: 'hired', created: '2026-12-01T00:00:00.000Z' });
     }
     localStorage.setItem(key, JSON.stringify(state));
+    localStorage.setItem('tsf-team-paging-seeded', '1');
   }, { key: KEY, total: TOTAL });
 }
 

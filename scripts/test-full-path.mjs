@@ -108,6 +108,8 @@ async function seed(patch, { reset = false } = {}) {
     state.accounting = { ...(state.accounting || {}), supplierPayments: patch.supplierPayments || [] };
     if (state.role === 'admin' || state.role === 'sales') {
       state.auth = { ...(state.auth || {}), onboarded: true, signedOut: false, loginDue: false, email: 'owner@example.com' };
+      state.ownerEmail = 'owner@example.com';
+      state.ownerName = 'Owner Account';
       state.profile = { ...(state.profile || {}), email: 'owner@example.com', name: 'Owner Account' };
       state.staffSession = 'test.sales1@tigerstriped.ca';
       state.staffContractorId = null;
@@ -151,7 +153,7 @@ const bidId = idFor('BID');
 try {
   const draft = jobWith(bidId, { status: 'draft', contract: null, quoteAcceptedAt: null });
   const page1 = await openAs('admin', [draft], `/job/${bidId}`);
-  assert.ok(page1.includes('Post to auction'), `A draft job has no Post to auction button.`);
+  assert.ok(/post to auction/i.test(page1), `A draft job has no Post to auction button.`);
   await page.locator('[data-action="wo-send-auction"]').first().click();
   await page.waitForTimeout(1200);
   let state = await readState();
@@ -161,7 +163,7 @@ try {
   console.log('ok · office posts the draft work order to the auction');
 
   const bidPage = await openAs('contractor', state.roofing.workOrders, `/job/${bidId}`);
-  assert.ok(bidPage.includes('Place bid') || bidPage.includes('Place a bid'), 'The partner cannot place a bid on the live job.');
+  assert.ok(/place (?:a )?bid/i.test(bidPage), 'The partner cannot place a bid on the live job.');
   await page.locator('[data-action="bid-open"]').first().click();
   await page.waitForSelector('#bid-amount', { timeout: 10_000 });
   await page.locator('#bid-amount').fill('100');
@@ -178,7 +180,7 @@ try {
   /* The bidding window closes, then the office awards the bids it holds. */
   const closed = state.roofing.workOrders.map((w) => w.id === bidId ? { ...w, auction: { ...w.auction, endsAt: new Date(now - 60e3).toISOString() } } : w);
   const officePage = await openAs('admin', closed, `/job/${bidId}`);
-  assert.ok(officePage.includes('Close & award'), 'The office cannot award the job after a bid.');
+  assert.ok(/close &(?:amp;)? award/i.test(officePage), 'The office cannot award the job after a bid.');
   const award = page.locator('[data-action="job-award-now"]').first();
   if (await award.count()) {
     await award.click();

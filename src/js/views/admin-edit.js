@@ -216,7 +216,7 @@
         ${field({ label: "Standard bid fee before GST (CAD)", id: "ae-bid-fee", type: "number", value: String(round2(n3(r.bidFee))), min: "0", step: "0.01" })}
         ${field({ label: "Materials procurement fee (%)", id: "ae-procurement-pct", type: "number", value: String(Math.round(procurementPct(state2) * 1e3) / 10), min: "0", max: "25", step: "0.1", hint: "Charged on every job's materials, billed to the customer before GST and kept by Tiger Striped. 0 turns it off." })}
         ${field({ label: "Bid free until", id: "ae-bid-free", type: "date", value: state2.bidFreeUntil ? String(state2.bidFreeUntil).slice(0, 10) : "", required: false, hint: "Leave blank to end the free-bid window." })}
-        <div class="field" style="grid-column:1/-1"><span>Subscription billing</span><div class="note">${money(SUB_PER_SEAT)} per listed contractor partner per month, or ${money(MAIN_PARTNER_FEE)} for a main partner, ${money(MAIN_PARTNER_FEE)} for an outside-the-trades advertising partner, and ${money(SALES_SEAT)} per sales seat, plus 5% GST, is part of the signed agreements. A partner pays once for one crew.</div></div>
+        <div class="field" style="grid-column:1/-1"><span>Subscription billing</span><div class="note">Partner crew seats: 1 seat ${money(SUB_PER_SEAT)} (up to 4 workers), 2 seats ${money(PARTNER_TWO_SEAT_FEE)} (up to 8 workers), or the 3+ seat package at ${money(PARTNER_PACKAGE_FEE)} (12+ workers). Sales seats: 1 salesman ${money(SALES_SEAT)}, 2 salesmen ${money(SALES_TWO_SEAT_FEE)}, 3+ salesmen ${money(SALES_PACKAGE_FEE)} (3 seats). A main partner advertising appointment is ${money(MAIN_PARTNER_FEE)} and an outside-the-trades advertising partner is ${money(MAIN_PARTNER_FEE)}, all plus 5% GST, as part of the signed agreements.</div></div>
         ${tiers.map((t, i) => field({ label: `Bid tier ${i + 1} fee (CAD)`, id: `ae-tier-${i}`, type: "number", value: String(round2(n3(t.fee))), min: "0", step: "0.01", hint: t.label || "" })).join("")}
         <div class="btn-row" style="grid-column:1/-1"><button class="btn primary" type="submit">${icon("check")}Save settings</button></div>
       </form>
@@ -262,7 +262,7 @@
     const list2 = readPath(path);
     const count = Array.isArray(list2) ? list2.length : 0;
     return `<div class="card"><div class="card-head"><h3>${esc(label)}</h3><div class="right">${badge(String(count), "muted")}<button class="btn xs ghost ml8" data-action="ae-add-record" data-path="${esc(path)}" data-prefix="${esc(prefix)}">${icon("plus")}Add</button></div></div>
-        ${count ? `<div class="tiny dim mt8">${list2.slice(0, 6).map((r) => `<div class="between" style="padding:5px 0;border-bottom:1px solid var(--line)"><span>${esc(listLabel(r))}</span><button class="btn xs subtle" data-action="ae-edit-record" data-path="${esc(path)}" data-id="${esc(r.id || "")}">Edit</button></div>`).join("")}</div>${count > 6 ? `<div class="tiny dim mt6">+ ${count - 6} more \u2014 open the collection below</div>` : ""}` : '<p class="tiny dim mt8">Empty.</p>'}
+        ${count ? `<div class="tiny dim mt8" style="max-height:220px;overflow:auto">${list2.slice(0, 60).map((r) => `<div class="between" style="padding:5px 0;border-bottom:1px solid var(--line)"><span>${esc(listLabel(r))}</span><button class="btn xs subtle" data-action="ae-edit-record" data-path="${esc(path)}" data-id="${esc(r.id || "")}">Edit</button></div>`).join("")}</div>${count > 60 ? `<div class="tiny dim mt6">+ ${count - 60} more \u2014 open the collection below</div>` : ""}` : '<p class="tiny dim mt8">Empty.</p>'}
         <div class="btn-row mt10"><button class="btn xs ghost" data-action="ae-browse" data-path="${esc(path)}">${icon("file")}Open collection</button></div>
       </div>`;
   }).join("")}
@@ -358,7 +358,7 @@
       ${field({ label: "Card last 4", id: "ae-c-last4", value: c.last4 || "", required: false })}
       ${field({ label: "Joined", id: "ae-c-joined", type: "date", value: String(c.joined || "").slice(0, 10), required: false })}
     </div>
-    <div class="note mt12">${icon("users")} Each contractor carries one subscription for one crew. Saving this record updates the roster and the subscription total.</div>`
+    <div class="note mt12">${icon("users")} Crew seats follow crew size: 1 seat for up to 4 workers, 2 seats for up to 8 workers, and the 3+ seat package for 12+ workers (also covering 9 to 11). Saving this record updates the roster and the subscription total.</div>`
   });
   var salesModal = (x, isNew = false) => openModal({
     title: isNew ? "Add sales associate" : `Edit ${x.name || x.id}`,
@@ -482,8 +482,6 @@
   var recalcSeats = () => {
     const r = s().roofing;
     if (!r) return;
-    r.workerSeats = contractorList().length;
-    r.salesSeats = salesList().length;
     r.subscriptions = r.subscriptions || {};
     syncSubscriptionTotals(s());
   };

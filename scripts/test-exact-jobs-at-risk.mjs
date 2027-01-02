@@ -155,9 +155,9 @@ try {
   const at = dash.search(/Jobs at risk/i);
   const card = at >= 0 ? dash.slice(at, at + 420) : dash.slice(0, 400);
   assert.ok(at >= 0, `the dashboard shows no jobs at risk card: ${JSON.stringify(dash.slice(0, 300))}`);
-  assert.match(card, new RegExp(`${trueCount} to look at`), `the card does not say ${trueCount} to look at: ${JSON.stringify(card.slice(0, 240))}`);
+  assert.match(card, new RegExp(`${trueCount} to look at`, 'i'), `the card does not say ${trueCount} to look at: ${JSON.stringify(card.slice(0, 240))}`);
   assert.match(card, /No partner after 10 days/, 'the card does not list the jobs with no partner');
-  assert.doesNotMatch(card, /\b100 to look at\b/, 'the card still counts the page');
+  assert.doesNotMatch(card, /\b100 to look at\b/i, 'the card still counts the page');
   console.log(`the dashboard says ${trueCount} jobs to look at and lists the jobs with no partner`);
 
   assert.ok(held.size > 0 && held.size <= 100 && held.size < 400, `the device holds ${held.size} of 400 jobs, which is not a page`);

@@ -4,7 +4,7 @@
      audio, writes the ad, picks a font and colours, and runs it on up to five
      pages for 365 days. */
   var tsAdPreviewHtml = (ad, kind) => {
-    if (kind === "picture") return ad.image ? `<img class="ts-ad-upload-preview" src="${esc(ad.image)}" alt="Advertisement picture preview">` : `<span class="tiny dim">No picture yet.</span>`;
+    if (kind === "picture") return ad.image ? `<img class="ts-ad-upload-preview" src="${esc(ad.image)}" alt="Advertisement picture preview" loading="lazy" decoding="async">` : `<span class="tiny dim">No picture yet.</span>`;
     if (kind === "video") {
       const poster = tsAdMediaValid(ad.videoPoster, ["image"], 2500000);
       return ad.video ? `<video class="ts-ad-upload-video" controls preload="metadata"${poster ? ` poster="${esc(poster)}"` : ""} src="${esc(ad.video)}"></video>` : `<span class="tiny dim">No video yet.</span>`;
@@ -22,8 +22,8 @@
     };
   };
   var tsAdPosterPreviewHtml = (kind, poster, picture) => {
-    if (poster) return `<div class="ts-ad-poster-chosen"><img class="ts-ad-upload-preview" src="${esc(poster)}" alt="Video poster preview"><div class="between mt4 gap8 wrap"><span class="tiny">Picked frame shows before the video plays.</span><button class="btn xs ghost" type="button" data-ad-poster-clear="${esc(kind)}">${icon("x")}Clear poster</button></div></div>`;
-    if (picture) return `<div class="ts-ad-poster-fallback"><img class="ts-ad-upload-preview" src="${esc(picture)}" alt="Uploaded picture used as video poster"><span class="tiny dim">Using your uploaded picture as the poster.</span></div>`;
+    if (poster) return `<div class="ts-ad-poster-chosen"><img class="ts-ad-upload-preview" src="${esc(poster)}" alt="Video poster preview" loading="lazy" decoding="async"><div class="between mt4 gap8 wrap"><span class="tiny">Picked frame shows before the video plays.</span><button class="btn xs ghost" type="button" data-ad-poster-clear="${esc(kind)}">${icon("x")}Clear poster</button></div></div>`;
+    if (picture) return `<div class="ts-ad-poster-fallback"><img class="ts-ad-upload-preview" src="${esc(picture)}" alt="Uploaded picture used as video poster" loading="lazy" decoding="async"><span class="tiny dim">Using your uploaded picture as the poster.</span></div>`;
     return `<span class="tiny dim">No poster yet. Pick a frame from your video or upload a picture.</span>`;
   };
   var tsAdPaintPosterPreview = (kind) => {
@@ -159,7 +159,7 @@
         if (submit) submit.disabled = true;
         return;
       }
-      host.innerHTML = frames.map((f, i) => `<label class="ts-ad-poster-frame" data-brightness="${Number(f.luma) || 0}"><input type="radio" name="ad-poster-frame" value="${esc(f.data)}" data-at="${f.at}"${i === 0 ? " checked" : ""}><img src="${esc(f.data)}" alt="Video frame at ${esc(tsAdFmtDuration(f.at))}"><span>${esc(tsAdFmtDuration(f.at))}</span></label>`).join("");
+      host.innerHTML = frames.map((f, i) => `<label class="ts-ad-poster-frame" data-brightness="${Number(f.luma) || 0}"><input type="radio" name="ad-poster-frame" value="${esc(f.data)}" data-at="${f.at}"${i === 0 ? " checked" : ""}><img src="${esc(f.data)}" alt="Video frame at ${esc(tsAdFmtDuration(f.at))}" loading="lazy" decoding="async"><span>${esc(tsAdFmtDuration(f.at))}</span></label>`).join("");
       if (status) status.textContent = `Pick one of ${frames.length} frames from your video.${frames.skipped ? ` ${frames.skipped} dark frame${frames.skipped === 1 ? "" : "s"} skipped.` : ""}`;
     });
   };
@@ -897,7 +897,7 @@
     const mediaFor = (auto) => ad?.video
       ? `<video src="${esc(ad.video)}"${poster ? ` poster="${esc(poster)}"` : ""} ${auto ? "autoplay muted loop" : "controls muted"} playsinline preload="metadata" aria-label="${business} advertisement video"></video>`
       : ad?.image
-        ? `<img src="${esc(ad.image)}" alt="${business} advertisement picture">`
+        ? `<img src="${esc(ad.image)}" alt="${business} advertisement picture" loading="lazy" decoding="async">`
         : `<div class="ts-ad-format-ph" style="background:${bg};color:${ink}">${esc(initial)}</div>`;
     const media = mediaFor(false);
     if (format === "story") {

@@ -80,7 +80,7 @@
         { href: "#/map", label: "Job map", icon: "pin" }
       ],
       steps: [
-        "Bid fees are posted on the platform plus GST; a partner subscription is one fee per contractor each month for one crew, and a sales seat is one fee per associate, each plus GST.",
+        "Bid fees are posted on the platform plus GST. Partner crew seats are 1 seat $400 a month (up to 4 workers), 2 seats $800 (up to 8 workers), or the 3+ seat package at $2,500 (12+ workers). Sales seats are 1 salesman $400 (1 seat), 2 salesmen $800 (2 seats), and 3+ salesmen $2,500 (3 seats). All plus GST.",
         "Subscriptions are billed to partners from their funds balance, topped up by card or e-Transfer. Stripe Payment Links under Subscription revenue \u2192 Stripe payments cover sales seat card payments and test charges.",
         "Run monthly billing, export the invoice register and watch bid fee income per month.",
         "Appoint another administrator under People & access; every grant or removal is written to the audit trail.",
@@ -295,13 +295,17 @@
     const bidFreeNow = Boolean(bidFree && new Date(bidFree).getTime() > Date.now());
     const partnerFee = typeof SUB_PER_SEAT === "number" ? SUB_PER_SEAT : 400;
     const salesFee = typeof SALES_SEAT === "number" ? SALES_SEAT : 400;
+    const partnerTwo = typeof PARTNER_TWO_SEAT_FEE === "number" ? PARTNER_TWO_SEAT_FEE : 800;
+    const partnerPackage = typeof PARTNER_PACKAGE_FEE === "number" ? PARTNER_PACKAGE_FEE : 2500;
+    const salesTwo = typeof SALES_TWO_SEAT_FEE === "number" ? SALES_TWO_SEAT_FEE : 800;
+    const salesPackage = typeof SALES_PACKAGE_FEE === "number" ? SALES_PACKAGE_FEE : 2500;
     const mainFee = typeof MAIN_PARTNER_FEE === "number" ? MAIN_PARTNER_FEE : 2500;
     let start = guest ? GUEST_START : ROLE_START[role] || GUEST_START;
     if (!guest && role === "contractor") {
       start = { ...start, steps: start.steps.map((t, i) => i === 1 ? `Place a sealed bid under the posted labour price for that trade\u2019s unit \u2014 per bundle, square, kW, ton, circuit, fixture, zone, square foot or weld inch. The ${money(bidFeeTotal)} bid fee (${money(bidFee)} plus GST) comes out of your partner funds${bidFreeNow ? `; bids are free until ${esc(fmtDate(bidFree, true))}` : ""}.` : t) };
     }
     if (!guest && role === "admin") {
-      start = { ...start, steps: start.steps.map((t, i) => i === 0 ? `Bid fees are ${money(bidFeeTotal)} including GST (${money(bidFee)} plus GST) per bid; the partner subscription is ${money(partnerFee)} per contractor partner each month for one crew, and a sales seat is ${money(salesFee)}, each plus GST. Optional main partner appointment ${money(mainFee)} plus GST.` : t) };
+      start = { ...start, steps: start.steps.map((t, i) => i === 0 ? `Bid fees are ${money(bidFeeTotal)} including GST (${money(bidFee)} plus GST) per bid. Partner crew seats are 1 seat ${money(partnerFee)} a month (up to 4 workers), 2 seats ${money(partnerTwo)} (up to 8 workers), or the 3+ seat package at ${money(partnerPackage)} (12+ workers). Sales seats are 1 salesman ${money(salesFee)}, 2 salesmen ${money(salesTwo)}, and 3+ salesmen ${money(salesPackage)} (3 seats). All plus GST. Optional main partner appointment ${money(mainFee)} plus GST.` : t) };
     }
     const me2 = { name: guest ? "" : s2.profile?.name || persona.name || "", email: guest ? "" : s2.auth?.email || persona.email || "" };
     const admin = !guest && role === "admin";
@@ -356,7 +360,7 @@
       html: `
       ${installAppRow()}
       <figure class="welcome-art">
-        <img src="./photos/welcome-tiger-family.jpg" alt="A white tiger sits on the step of an Alberta home at dusk beside a mother and her young child on the porch." decoding="async">
+        <img src="./photos/welcome-tiger-family.jpg" alt="A white tiger sits on the step of an Alberta home at dusk beside a mother and her young child on the porch." decoding="async" loading="lazy">
       </figure>
       <div class="c-split">
         <div class="c-left">
@@ -442,7 +446,8 @@
           <div class="card-head"><h3>${icon("shield")}For owners</h3>${badge("Office", "tiger")}</div>
           <p class="small muted">The whole company on one screen: work in progress, auctions running, units installed, crew ratings, seat revenue and invoices \u2014 with every action written to an audit trail that cannot be quietly edited.</p>
           <div class="receipt mt14">
-            <div class="between"><span class="tiny dim">Partner plan</span><span class="tiny">${money(partnerFee)} / month</span></div>
+            <div class="between"><span class="tiny dim">Partner crew plan</span><span class="tiny">1 seat ${money(partnerFee)} / 2 seats ${money(partnerTwo)} / 3+ seats ${money(partnerPackage)}</span></div>
+            <div class="between"><span class="tiny dim">Sales team plan</span><span class="tiny">1 salesman ${money(salesFee)} / 2 ${money(salesTwo)} / 3+ ${money(salesPackage)}</span></div>
             <div class="between"><span class="tiny dim">Payments</span><span class="tiny">Card / debit \xB7 e-Transfer</span></div>
             <div class="between"><span class="tiny dim">Records</span><span class="tiny">Append-only audit trail</span></div>
           </div>

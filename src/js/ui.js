@@ -41,14 +41,14 @@
      mark, so the name is not printed underneath it. Used at the top of the
      welcome, trade portal and auction screens. */
   var tsCrest = (size = "md") => `<div class="ts-crest ts-crest-${size}">
-  <img class="ts-crest-img" src="./icons/ts-crest.webp?v=ts3" alt="Tiger Striped" width="702" height="737" decoding="async">
+  <img class="ts-crest-img" src="./icons/ts-crest.webp?v=ts3" alt="Tiger Striped" width="702" height="737" decoding="async" loading="lazy">
   <div class="ts-crest-word"><em>Alberta \xB7 sixteen trades</em></div>
 </div>`;
   /* The sign-in banner: the copper TS in front of the ghost tiger on a shingle
      roof, with the tagline below it. Stands in for the small brand row on the
      sign-in screen. */
   var signinHero = () => `<div class="signin-hero">
-  <img class="signin-hero-img" src="./icons/tiger-striped-signin.webp?v=ts4" alt="Tiger Striped" width="1200" height="648" decoding="async">
+  <img class="signin-hero-img" src="./icons/tiger-striped-signin.webp?v=ts4" alt="Tiger Striped" width="1200" height="648" decoding="async" loading="lazy">
   <div class="ts-crest-word"><em>Become a trades partner and bid</em></div>
 </div>`;
   /* One picture per trade portal: a different tiger and trade scene behind the
@@ -68,16 +68,16 @@
     partners: "portal-partners",
     "customer-welcome": "portal-welcome",
     "customer-auctions": "portal-auctions",
-    "customer-contractor": "portal-auctions",
+    "customer-contractor": "page-customer-contractor",
     "customer-estimates": "portal-estimates",
     "customer-progress": "portal-progress",
-    "customer-documents": "page-money",
+    "customer-documents": "page-customer-documents",
     "customer-contracts": "portal-contracts",
-    "customer-inside": "page-work-orders",
-    "customer-help": "page-messenger",
-    "customer-stats": "portal-accounting",
+    "customer-inside": "page-customer-inside",
+    "customer-help": "page-customer-help",
+    "customer-stats": "page-customer-stats",
     "customer-disputes": "portal-disputes",
-    "customer-sales": "portal-partners",
+    "customer-sales": "page-customer-sales",
     "customer-3d": "portal-3d",
     quote: "page-quote",
   };
@@ -92,11 +92,54 @@
     tradesbook: "page-tradesbook",
     messenger: "page-messenger",
   };
+  /* tb911: the rest of the screens get a top photo like the sixteen trade
+     portals. Pages with their own hero picture (market) or the big crest are
+     handled outside this map; everything else falls back to the office photo. */
+  var MORE_ART = {
+    accounting: "page-accounting", payroll: "page-payroll", books: "page-books",
+    receipts: "page-receipts", "escrow-register": "page-escrow-register", escrow: "page-escrow-register",
+    "partner-receipts": "page-partner-receipts", "partner-money": "page-partner-money",
+    "purchase-orders": "page-purchase-orders", "supplier-prices": "page-supplier-prices",
+    ballpark: "page-ballpark", calculator: "page-calculator", pricing: "page-pricing",
+    subscriptions: "page-subscriptions", "market-ledger": "page-market-ledger",
+    "insurance-portal": "page-insurance-portal", insurance: "page-insurance-portal",
+    booking: "page-booking", "saved-work-orders": "page-saved-work-orders", reno: "page-reno",
+    crew: "page-crew", checkin: "page-checkin", "on-site": "page-on-site", job: "page-job",
+    "job-chat": "page-job-chat", "jobs-in-progress": "page-jobs-in-progress", schedule: "page-schedule",
+    dispatch: "page-dispatch", map: "page-map", "health-safety": "page-health-safety",
+    incident: "page-incident", "tool-delivery": "page-tool-delivery",
+    "roofing-documents": "page-roofing-documents",
+    "sales-den": "page-sales", "sales-customers": "page-sales-customers",
+    "sales-leaderboard": "page-sales-leaderboard", "make-the-sale": "page-make-the-sale",
+    "customer-tickets": "page-customer-tickets", "customer-timeline": "page-customer-timeline",
+    reviews: "page-reviews", "xp-leaderboard": "page-xp-leaderboard", olympics: "page-olympics",
+    morning: "page-morning", "owner-dashboard": "page-owner-dashboard", insights: "page-finance",
+    "whats-new": "page-whats-new", disputes: "page-disputes",
+    contractors: "page-contractors", "contractor-applications": "page-contractor-applications",
+    "contractor-apply": "page-contractor-apply", "driver-apply": "page-driver-apply",
+    "main-partner": "page-partner", premium: "page-premium", advertising: "page-advertising", support: "page-support",
+    "tiger-store": "page-store", "tiger-store-track": "page-tiger-store-track", "office-store": "page-office",
+    "gift-card": "page-gift-card", catalogue: "page-catalogue", assets: "page-assets",
+    "material-buyback": "page-material-buyback",
+    roof3d: "page-tech", "data-tools": "page-data-tools", simulation: "page-simulation",
+    "custom-fields": "page-custom-fields", "api-access": "page-api-access", cloud: "page-cloud",
+    security: "page-security", audit: "page-audit", errors: "page-errors", status: "page-status",
+    scan: "page-scan", location: "page-location", vendors: "page-dpa", trust: "page-security", questionnaire: "page-dpa", jobber: "page-jobber",
+    "email-settings": "page-email-settings", setup: "page-setup", onboarding: "page-setup", help: "page-setup", roles: "page-roles", team: "page-team",
+    "admin-edit": "page-admin-edit", approvals: "page-approvals", usage: "page-usage",
+    privacy: "page-privacy", dpa: "page-dpa", erasure: "page-erasure", codes: "page-codes",
+  };
   var pageArt = (nav) => {
     const slug = TRADE_ART[nav] || PORTAL_ART[nav] || WORK_ART[nav];
     if (!slug) return "";
     const short = Boolean(WORK_ART[nav]);
-    return `<div class="trade-art${short ? " trade-art-app" : ""}"><img class="trade-art-img" src="./icons/${slug}.webp?v=pa15" alt="" width="1200" height="648" decoding="async"></div>`;
+    return `<div class="trade-art${short ? " trade-art-app" : ""}"><img class="trade-art-img" src="./icons/${slug}.webp?v=pa18" alt="" width="1200" height="648" decoding="async" loading="lazy"></div>`;
+  };
+  var pageArtFallback = (nav) => {
+    if (!nav || nav === "market" || nav === "tigers-pawn") return "";
+    const slug = MORE_ART[nav];
+    if (!slug) return "";
+    return `<div class="trade-art"><img class="trade-art-img" src="./icons/${slug}.webp?v=pa18" alt="" width="1200" height="648" decoding="async" loading="lazy"></div>`;
   };
   /* A slim strip of the trade's picture across the top of an auction card, so a
      feed of jobs reads at a glance. */
@@ -111,11 +154,15 @@
   var trialBanner = () => {
     const partnerFee = typeof SUB_PER_SEAT === "number" ? SUB_PER_SEAT : 400;
     const salesFee = typeof SALES_SEAT === "number" ? SALES_SEAT : 400;
+    const partnerTwo = typeof PARTNER_TWO_SEAT_FEE === "number" ? PARTNER_TWO_SEAT_FEE : 800;
+    const partnerPackage = typeof PARTNER_PACKAGE_FEE === "number" ? PARTNER_PACKAGE_FEE : 2500;
+    const salesTwo = typeof SALES_TWO_SEAT_FEE === "number" ? SALES_TWO_SEAT_FEE : 800;
+    const salesPackage = typeof SALES_PACKAGE_FEE === "number" ? SALES_PACKAGE_FEE : 2500;
     return `<div class="card mb14" style="border-color:rgba(226,149,63,.42);background:linear-gradient(135deg,rgba(226,149,63,.14),rgba(226,149,63,.03))">
   <div class="between wrap" style="gap:12px">
     <div class="flex gap10" style="align-items:center">
       <span class="avatar tiger" style="flex:none">${icon("star")}</span>
-      <div><div style="font-weight:680;font-size:17.4px">First 2 weeks free</div><div class="small muted">New partners and sales associates pay no fees for their first 14 days. After that, one partner subscription is ${money(partnerFee)} a month plus 5% GST per contractor for one crew, and one sales seat is ${money(salesFee)} a month plus 5% GST per associate.</div></div>
+      <div><div style="font-weight:680;font-size:17.4px">First 2 weeks free</div><div class="small muted">New partners and sales associates pay no fees for their first 14 days. After that, partner crew seats are 1 seat ${money(partnerFee)} a month (up to 4 workers), 2 seats ${money(partnerTwo)} (up to 8 workers), or the 3+ seat package at ${money(partnerPackage)} (12+ workers). Sales seats are 1 salesman ${money(salesFee)}, 2 salesmen ${money(salesTwo)}, and 3+ salesmen ${money(salesPackage)} a month as 3 seats. All plus 5% GST.</div></div>
     </div>
     <span class="badge tiger" style="white-space:nowrap">14 days free</span>
   </div>
@@ -163,6 +210,7 @@
     user: '<circle cx="12" cy="8.2" r="3.7"/><path d="M4.8 21a7.2 7.2 0 0 1 14.4 0"/>',
     users: '<circle cx="9" cy="8.4" r="3.2"/><path d="M2.8 20a6.2 6.2 0 0 1 12.4 0"/><path d="M16.2 5.6a3.2 3.2 0 0 1 0 5.6M17.4 14.2A5 5 0 0 1 21.4 19"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    edit: '<path d="M4 20h4l10.6-10.6a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M13.4 5.4l5.2 5.2"/><path d="M4 20l4.2-1"/>',
     minus: '<path d="M5 12h14"/>',
     check: '<path d="M4 12.6 9.2 18 20 6.4"/>',
     x: '<path d="M6 6l12 12M18 6 6 18"/>',
@@ -878,7 +926,7 @@
   var photoPickerHtml = (name, role, { big = false, label = "Add your photo" } = {}) => {
     const src = photoFor(name);
     return `<div class="photo-picker">
-    <span class="avatar ${esc(role || "sales")}${big ? " big" : ""}${src ? " has-photo" : ""}" aria-hidden="true">${src ? `<img src="${esc(src)}" alt="">` : esc(photoInitials(name))}</span>
+    <span class="avatar ${esc(role || "sales")}${big ? " big" : ""}${src ? " has-photo" : ""}" aria-hidden="true">${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : esc(photoInitials(name))}</span>
     <div class="photo-picker-acts">
       <label class="btn xs ghost photo-pick">${icon("camera")}${src ? "Change photo" : label}<input type="file" accept="image/*" hidden data-profile-photo="${esc(name)}"></label>
       ${src ? `<button type="button" class="btn xs subtle" data-profile-photo-clear="${esc(name)}">Remove</button>` : ""}

@@ -46,6 +46,10 @@ try {
 
   await page.setInputFiles('#feedback-photo', { name: 'screenshot.png', mimeType: 'image/png', buffer: png });
   await page.waitForSelector('#feedback-photo-preview img', { timeout: 10_000 });
+  await page.waitForFunction(() => {
+    const img = document.querySelector('#feedback-photo-preview img');
+    return Boolean(img && img.complete && img.naturalWidth > 100);
+  }, null, { timeout: 10_000 }).catch(() => {});
   const preview = await page.evaluate(() => {
     const img = document.querySelector('#feedback-photo-preview img');
     return { src: img.getAttribute('src') || '', width: img.naturalWidth, remove: !document.getElementById('feedback-photo-remove').hidden };

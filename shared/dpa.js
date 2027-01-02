@@ -7,7 +7,7 @@
 
 export const DPA_STATUS = "Draft for review by the customer's lawyer";
 export const DPA_VERSION = 'Draft 1';
-export const DPA_UPDATED = '2026-12-29';
+export const DPA_UPDATED = '2026-12-31';
 
 export const SUBPROCESSORS = [
   {
@@ -29,7 +29,7 @@ export const SUBPROCESSORS = [
     name: 'Twilio or Textbelt',
     purpose: 'Sends text messages such as sign-in codes, booking confirmations and review requests.',
     data: 'Mobile number and the message text.',
-    when: 'Only when the office sends a text message. Twilio is used when a site account is set; otherwise Textbelt is used with its shared key.',
+    when: 'Only when the office sends a text message. Twilio is used when a site account is set, otherwise Textbelt with a paid key set by the office. Text messages are off when neither is set; no free shared key is used.',
   },
   {
     id: 'stripe',
@@ -51,6 +51,13 @@ export const SUBPROCESSORS = [
     purpose: 'Keeps daily encrypted off-site copies of the office backup in a second storage place outside the hosting platform.',
     data: 'Encrypted backup archives of the office record: customers, jobs, invoices, books, settings and the audit trail. The archive is locked with a passphrase before upload, and photo files are not included.',
     when: 'Only when the owner connects an off-site backup store in the server settings; one copy is sent each day and on owner request.',
+  },
+  {
+    id: 'esri',
+    name: 'Esri (ArcGIS)',
+    purpose: 'Provides map tiles, address search and road routes for job maps, roof satellite views and Tool Delivery routes.',
+    data: 'Job or pickup and drop-off addresses, place names and route points sent to load maps and draw a route. No account passwords or payment details.',
+    when: 'When a map, satellite roof picture, address lookup or route preview is opened.',
   },
   {
     id: 'ai',

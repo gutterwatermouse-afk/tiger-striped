@@ -104,7 +104,7 @@ const seeded = await api('/state', {
   body: JSON.stringify({
     data: {
       cleanSlate: true,
-      resetEpoch: '2026-11-21-zero-8',
+      resetEpoch: '2026-11-21-zero-4',
       customers: Array.from({ length: 5 }, (unused, at) => ({ id: `CUS-${at}`, name: `Customer ${at}`, email: `customer${at}@example.com` })),
       invoices: [],
       roofing: { workOrders: [], contractors: [], estimates: [], quotes: [], outsidePartners: [] },

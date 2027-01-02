@@ -46,6 +46,8 @@ try {
 
   await page.goto(`${LOCAL}#/access-review`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#session-policy', { timeout: 20_000 });
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
   const defaults = await page.evaluate(() => ({
     hours: document.getElementById('session-policy-hours')?.value,
     devices: document.getElementById('session-policy-devices')?.value,
@@ -58,17 +60,18 @@ try {
   await page.selectOption('#session-policy-hours', '4');
   await page.selectOption('#session-policy-devices', '3');
   await page.locator('[data-action="security-policy-save"]').click();
-  await page.waitForFunction(async () => {
-    const res = await fetch('/api/security');
-    const data = await res.json();
-    return data.sessionHours === 4 && data.maxDevices === 3;
-  }, null, { timeout: 15_000 });
-  const saved = await page.evaluate(async () => (await fetch('/api/security')).json());
+  let saved = {};
+  for (let i = 0; i < 50; i += 1) {
+    saved = await page.evaluate(async () => (await fetch('/api/security')).json());
+    if (saved.sessionHours === 4 && saved.maxDevices === 3) break;
+    await page.waitForTimeout(300);
+  }
   assert.equal(saved.sessionHours, 4, `saved session length is ${saved.sessionHours}`);
   assert.equal(saved.maxDevices, 3, `saved device limit is ${saved.maxDevices}`);
 
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#session-policy', { timeout: 20_000 });
+  await page.waitForLoadState('networkidle');
   await page.waitForFunction(() => document.getElementById('session-policy-hours')?.value === '4', null, { timeout: 20_000 });
   const after = await page.evaluate(() => ({
     hours: document.getElementById('session-policy-hours')?.value,

@@ -145,7 +145,7 @@
       () => `A good month is not the biggest month. It is the one where every job I sold is still a job I would defend in a room with the homeowner and the foreman in it.`
     ],
     why: [
-      () => `Because the auction removes the part of this job I am worst at \u2014 pretending a price is a secret. The homeowner sees what the market says, I compete on scope and trust, and the $400 seat is a fixed cost I can plan around instead of buying leads at $180 a pop.`,
+      () => `Because the auction removes the part of this job I am worst at \u2014 pretending a price is a secret. The homeowner sees what the market says, I compete on scope and trust, and a partner crew seat starts at $400 a month (one seat for up to 4 workers, $800 for up to 8 workers, or the $2,500 package for 12+ workers), a fixed cost I can plan around instead of buying leads at $180 a pop.`,
       () => `Ten percent on the sold price is clean money, and payment on completion means I am not financing a builder for ninety days. I also like that the customer sees the bid ladder \u2014 it turns my job into a consultation instead of a performance.`
     ],
     first90: [
@@ -337,7 +337,7 @@
       () => `I would rather give back a few hundred dollars on a scratch than spend a day at the courthouse. But I would not pay for damage my crew did not cause, and the photos settle that in about five minutes.`
     ],
     why: [
-      () => `Steady work without buying leads, and sealed bids mean I compete on the number instead of on who can sweet-talk a homeowner. The $400 seat is easy math against what I spend on advertising, and payment on completion means I am not financing a builder for ninety days.`,
+      () => `Steady work without buying leads, and sealed bids mean I compete on the number instead of on who can sweet-talk a homeowner. A crew seat at $400 for up to 4 workers, $800 for up to 8, or the $2,500 package for 12+ is easy math against what I spend on advertising, and payment on completion means I am not financing a builder for ninety days.`,
       () => `I like that the customer sees the ladder \u2014 it takes the politics out of pricing. And the thirty-year workmanship warranty is a standard I already hold myself to.`
     ],
     general: [

@@ -108,7 +108,7 @@ const seeded = await api('/state', {
   body: JSON.stringify({
     data: {
       cleanSlate: true,
-      resetEpoch: '2026-11-21-zero-9',
+      resetEpoch: '2026-11-21-zero-4',
       customers: Array.from({ length: 5 }, (unused, at) => ({ id: `CUS-${at}`, name: `Customer ${at}`, email: `customer${at}@example.com` })),
       invoices: [],
       roofing: { workOrders: [], contractors: [], estimates: [], quotes: [], outsidePartners: [] },
@@ -183,6 +183,12 @@ try {
     text = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
     if (/Trial balance/i.test(text)) break;
     await sleep(500);
+  }
+  for (let waited = 0; waited < 30_000; waited += 1_000) {
+    text = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
+    if (/posted from the office's own loan, bank, GST and journal records/i.test(text)) break;
+    await page.locator('[data-action="acct-tab"][data-id="balance"]').first().click().catch(() => null);
+    await sleep(1_000);
   }
   const at = text.search(/Trial balance/i);
   const card = at >= 0 ? text.slice(at) : text;

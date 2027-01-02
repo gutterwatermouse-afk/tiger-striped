@@ -73,7 +73,7 @@
             </label>
             <span class="tiny dim">A photo helps the estimator see the pitch, the valleys and the condition.</span>
           </div>
-          <div id="bp-photo-preview" class="mt12">${bpPhoto ? `<img src="${bpPhoto}" alt="Your roof" style="max-width:220px;border-radius:10px">` : ""}</div>
+          <div id="bp-photo-preview" class="mt12">${bpPhoto ? `<img src="${bpPhoto}" alt="Your roof" style="max-width:220px;border-radius:10px" loading="lazy" decoding="async">` : ""}</div>
           <div class="grid g2 mt18" style="gap:12px">
             <label class="tiny dim">Town
               <select class="input mt4" id="bp-city">${ALBERTA_ROOF_PRICES.map((c) => `<option value="${esc(c.city)}" ${c.city === city ? "selected" : ""}>${esc(c.city)}</option>`).join("")}</select>
@@ -132,7 +132,7 @@
         if (!file) return;
         bpPhoto = await compressPhoto(file);
         const box = document.getElementById("bp-photo-preview");
-        if (box) box.innerHTML = bpPhoto ? `<img src="${bpPhoto}" alt="Your roof" style="max-width:220px;border-radius:10px">` : "";
+        if (box) box.innerHTML = bpPhoto ? `<img src="${bpPhoto}" alt="Your roof" style="max-width:220px;border-radius:10px" loading="lazy" decoding="async">` : "";
         toast(bpPhoto ? "Photo added" : "That photo could not be read", bpPhoto ? "It will go with your request so the estimator sees the roof." : "You can still get a ballpark without it.", bpPhoto ? "ok" : "warn");
         return;
       }

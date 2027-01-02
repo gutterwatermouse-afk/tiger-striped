@@ -110,12 +110,13 @@ try {
   /* The Money screen shows the true overdue count and money, from a page. */
   await page.evaluate(() => { location.hash = '#/money'; });
   let shown = '';
-  for (let waited = 0; waited < 30_000; waited += 1_000) {
+  const overduePattern = new RegExp(`Overdue\\s*${trueOverdueCount}\\b`, 'i');
+  for (let waited = 0; waited < 60_000; waited += 1_000) {
     shown = await page.evaluate(() => (document.querySelector('#app')?.innerText || ''));
-    if (/Overdue/i.test(shown)) break;
+    if (overduePattern.test(shown) && shown.includes(trueOverdue.toLocaleString('en-CA'))) break;
     await sleep(1_000);
   }
-  assert.match(shown, new RegExp(`Overdue\\s*${trueOverdueCount}\\b`, 'i'), `the Money screen does not show ${trueOverdueCount} overdue bills`);
+  assert.match(shown, overduePattern, `the Money screen does not show ${trueOverdueCount} overdue bills`);
   assert.ok(shown.includes(trueOverdue.toLocaleString('en-CA')), `the Money screen does not show $${trueOverdue.toLocaleString('en-CA')} overdue`);
   assert.ok(held.size > 0 && held.size < 400, `the device holds ${held.size} invoices, which is not a page`);
   console.log(`the Money screen shows ${trueOverdueCount} overdue and $${trueOverdue.toLocaleString('en-CA')} from ${held.size} of ${invoices.length} invoices on the device`);

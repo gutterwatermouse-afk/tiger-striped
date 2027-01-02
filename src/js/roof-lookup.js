@@ -430,7 +430,7 @@
         const x = ((tx % count) + count) % count;
         const leftPct = (tx * size - view.left) / ROOF_MAP_W * 100;
         const topPct = (ty * size - view.top) / ROOF_MAP_H * 100;
-        out.push(`<img src="${IMAGERY_TILE}/${view.z}/${ty}/${x}" alt="" decoding="async" style="left:${leftPct.toFixed(3)}%;top:${topPct.toFixed(3)}%;width:${(size / ROOF_MAP_W * 100).toFixed(3)}%">`);
+        out.push(`<img src="${IMAGERY_TILE}/${view.z}/${ty}/${x}" alt="" decoding="async" style="left:${leftPct.toFixed(3)}%;top:${topPct.toFixed(3)}%;width:${(size / ROOF_MAP_W * 100).toFixed(3)}%" loading="lazy">`);
       }
     }
     return out.join("");

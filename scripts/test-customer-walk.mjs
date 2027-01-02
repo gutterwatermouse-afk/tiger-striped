@@ -272,7 +272,7 @@ try {
   const payJob = jobWith(payId, { auction: { ...jobWith(payId).auction, customerSaving: 1500, priceBefore: 21500 } });
   await seed([payJob], { invoices: [invoice(payId)] });
   const payHome = await go('/customer');
-  assert.ok(payHome.includes('Fund escrow'), `The customer home has no Fund escrow button: ${payHome.slice(payHome.indexOf('Your projects'), payHome.indexOf('Your projects') + 400)}`);
+  assert.ok(/Fund escrow/i.test(payHome), `The customer home has no Fund escrow button: ${payHome.slice(payHome.indexOf('Your projects'), payHome.indexOf('Your projects') + 400)}`);
   await page.locator('[data-action="cust-pay-open"]').first().click();
   await page.waitForSelector('form[data-action="cust-pay-submit"]', { timeout: 10_000 });
   const modal = (await page.locator('#modal-root').innerText()).replace(/\s+/g, ' ');

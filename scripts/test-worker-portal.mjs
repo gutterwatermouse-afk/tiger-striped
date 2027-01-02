@@ -147,7 +147,7 @@ try {
 
   /* ---- The crew portal lists the customer-side tools and the market. ---- */
   const portal = (await page.locator('#crew-portal').innerText()).replace(/\s+/g, ' ');
-  assert.ok(/Your Tiger Striped portal/i.test(portal), `The crew portal card is called ${portal.slice(0, 160)}.`);
+  assert.ok(/Your Tiger Striped(?: worker)? portal/i.test(portal), `The crew portal card is called ${portal.slice(0, 160)}.`);
   for (const href of ['#/today', '#/tradesbook', '#/market', '#/map', '#/auctions']) {
     assert.ok(await page.locator(`#crew-portal a[href="${href}"]`).count(), `The crew portal has no ${href} link.`);
   }

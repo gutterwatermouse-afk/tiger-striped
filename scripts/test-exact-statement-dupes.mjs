@@ -165,6 +165,7 @@ try {
      line that is genuinely new. It posts the new one. */
   const first = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   const phoneOne = await first.newPage();
+  phoneOne.setDefaultTimeout(60000);
   const errors = [];
   phoneOne.on('pageerror', (err) => errors.push(err.message));
   await signIn(phoneOne);
@@ -188,6 +189,7 @@ try {
      are the office's, so it shows both as imported before and posts nothing. */
   const second = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   const phoneTwo = await second.newPage();
+  phoneTwo.setDefaultTimeout(60000);
   phoneTwo.on('pageerror', (err) => errors.push(err.message));
   await signIn(phoneTwo);
   card = await bankWithStatement(phoneTwo);

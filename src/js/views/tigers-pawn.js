@@ -35,6 +35,10 @@ var tpLoanFee = (principal) => round2(Math.max(0, Number(principal) || 0) * TP_L
 var tpDeliveryFrontFee = (fee) => round2(Math.max(0, Number(fee) || 0) * TP_DELIVERY_FRONT_PCT);
 var tpDeliveryTotal = (fee) => round2(Math.max(0, Number(fee) || 0) + tpDeliveryFrontFee(fee));
 var tpCashToSeller = (amount, deliveryFee) => round2((Number(amount) || 0) - tpDeliveryTotal(deliveryFee));
+var tpTdSameCity = (sub, city) => {
+  const sellerCity = city || sub?.city || sub?.signature?.city || "";
+  return typeof tdFlatSameCity === "function" ? tdFlatSameCity(sellerCity, typeof TD_FLAT_RECEIVING_CITY === "string" ? TD_FLAT_RECEIVING_CITY : "Calgary") : String(sellerCity || "").trim().toLowerCase() === "calgary";
+};
 var tpRedemptionTotal = (principal) => round2((Number(principal) || 0) + tpLoanFee(principal));
 var tpSimpleAprPctFor = (pct) => Math.round(((Number(pct) || 0) * 365 / TP_LOAN_TERM_DAYS) * 100);
 var tpSimpleAprPct = tpSimpleAprPctFor(TP_LOAN_FEE_PCT);
@@ -247,7 +251,12 @@ var tpContractClausesHtml = (sub) => {
   } else {
     clauses.push(["4. Purchase price", `Tiger Striped agrees to buy the item from the Seller for <b>${tpMoney(amount)}</b> (the "Purchase Price"). Legal title passes to Tiger Striped when Tiger Striped receives and accepts the item. The Seller sells the item as described above, with the ownership promises in clause 3.`]);
   }
-  clauses.push(["5. Canada Post delivery and money Tiger Striped fronts first", `The Seller must mail the item by <b>Canada Post</b> within <b>${TP_MAIL_DAYS} days</b> after e-signing this Agreement and must send Tiger Striped the Canada Post tracking number and a picture of the Canada Post receipt or mailing proof showing the item is in the mail on the way. Tiger Striped fronts the delivery fee of <b>${tpMoney(fee)}</b> to get the item. The Seller must repay that delivery fee to Tiger Striped plus a fronting fee of <b>50% ($50 per $100)</b> of the delivery fee, which is <b>${tpMoney(front)}</b>. The total delivery repayment is <b>${tpMoney(delTotal)}</b>. Tiger Striped takes the delivery repayment first from the ${loan ? "loan proceeds" : "Purchase Price"} before any cash is released to the Seller. Cash to the Seller after the delivery repayment is <b>${tpMoney(cash)}</b>. The delivery fee and fronting fee are not refunded if the Seller does not complete the mailing or does not send the item described.`]);
+  if (c.deliveryMethod === "tool_delivery") {
+    const f = c.flatDelivery || { base: 100, gst: 5, total: 105, tigerStripedKeeps: 20, driverGets: 80 };
+    clauses.push(["5. Same-city Tool Delivery Driver", `The Seller and Tiger Striped are in the same city (<b>${esc(c.sellerCity || sub.city || "Calgary")}</b>). The Seller must have the item ready for pickup at the address given in this Agreement. Tiger Striped arranges an approved independent Tool Delivery Driver to pick up the item from the Seller and deliver it to Tiger Striped at ${esc(typeof TD_FLAT_RECEIVING_ADDRESS === "string" ? TD_FLAT_RECEIVING_ADDRESS : "the Tiger Striped receiving address")}. The flat delivery rate is <b>${tpMoney(f.base)}</b> plus GST at 5% of <b>${tpMoney(f.gst)}</b>, for a total of <b>${tpMoney(f.total)}</b>. Tiger Striped pays the flat total, keeps <b>${tpMoney(f.tigerStripedKeeps)}</b> and pays the driver <b>${tpMoney(f.driverGets)}</b>. No Canada Post fee or fronting fee applies${fee > 0 ? ` (the Canada Post fee of ${tpMoney(fee)} and fronting fee of ${tpMoney(front)} do not apply)` : ""}. The driver signs pickup and drop-off and the Seller signs the pickup release. The driver saves the route snapshot and map tiles on the device before the run so the pickup and drop-off still open with no service. The route snapshot stays for up to 8 routes and the map tile cache holds up to 320 tiles. The saved map is removed when the device is reset. Cash to the Seller remains <b>${tpMoney(Number(c.offerAmount) || 0)}</b> before any other lawful deduction.`]);
+  } else {
+    clauses.push(["5. Canada Post delivery and money Tiger Striped fronts first", `The Seller must mail the item by <b>Canada Post</b> within <b>${TP_MAIL_DAYS} days</b> after e-signing this Agreement and must send Tiger Striped the Canada Post tracking number and a picture of the Canada Post receipt or mailing proof showing the item is in the mail on the way. Tiger Striped fronts the delivery fee of <b>${tpMoney(fee)}</b> to get the item. The Seller must repay that delivery fee to Tiger Striped plus a fronting fee of <b>50% ($50 per $100)</b> of the delivery fee, which is <b>${tpMoney(front)}</b>. The total delivery repayment is <b>${tpMoney(delTotal)}</b>. Tiger Striped takes the delivery repayment first from the ${loan ? "loan proceeds" : "Purchase Price"} before any cash is released to the Seller. Cash to the Seller after the delivery repayment is <b>${tpMoney(cash)}</b>. The delivery fee and fronting fee are not refunded if the Seller does not complete the mailing or does not send the item described.`]);
+  }
   clauses.push(["6. Inspection and funding", "When the item arrives, Tiger Striped inspects it and checks the serial number and ownership. If the item is not as described, damaged in transit, or cannot be dealt with lawfully, Tiger Striped may decline it and return it to the Seller at the Seller's cost. When Tiger Striped accepts the item, Tiger Striped marks it received. For a loan, the 30-day term starts that day and Tiger Striped funds the loan. For a purchase, the purchase is completed that day and Tiger Striped pays the Seller the cash to Seller amount."]);
   if (loan) {
     clauses.push(["7. Pawn security, redemption and default", `The item is pledged as security for the loan. The Borrower may redeem the item by paying <b>${tpMoney(c.redemptionTotal)}</b> on or before the due date${c.dueAt ? ` (${esc(fmtDateTime(c.dueAt))})` : ""}, or within any longer period required by law. If the Borrower does not pay by the due date, the loan is in default. Tiger Striped may then keep, advertise and sell the item as permitted by the Consumer Protection Act (Alberta) and the High-Cost Credit Regulation, after giving any notice required by law. Money from a sale goes first to the Loan Principal, the loan fee and lawful costs. Any surplus or shortfall is handled as the law requires. Tiger Striped will give the Borrower a statement of account on request.`]);
@@ -277,19 +286,26 @@ var tpContractSummaryHtml = (sub, opts = {}) => {
     rows.push(kv("Total to redeem", `<b>${tpMoney(c.redemptionTotal)}</b>`));
     rows.push(kv("Estimated simple annual rate", `about ${tpSimpleAprPctFor(feePct)}% (${tpPctText(feePct)} per ${TP_LOAN_TERM_DAYS} days)`));
   }
-  rows.push(kv("Canada Post fee fronted", tpMoney(c.deliveryFee)));
-  rows.push(kv("Fronting fee", `${tpMoney(c.deliveryFrontFee)} · 50% ($50 per $100)`));
-  rows.push(kv("Delivery repaid first", `<b>${tpMoney(c.deliveryTotal)}</b> · paid to Tiger Striped first`));
-  rows.push(kv("Cash to seller", `<b>${tpMoney(c.cashToSeller)}</b>`));
+  if (c.deliveryMethod === "tool_delivery") {
+    rows.push(kv("Delivery", `Tool Delivery Driver · same city (${esc(c.sellerCity || sub.city || "Calgary")})`));
+    rows.push(kv("Flat delivery rate", `$100 + GST $5 (5%) = <b>$105</b> · Tiger Striped keeps $20 · driver gets $80`));
+    if (c.toolDelivery?.requestId) rows.push(kv("Tool Delivery job", esc(c.toolDelivery.requestId)));
+    rows.push(kv("Cash to seller", `<b>${tpMoney(c.offerAmount)}</b>`));
+  } else {
+    rows.push(kv("Canada Post fee fronted", tpMoney(c.deliveryFee)));
+    rows.push(kv("Fronting fee", `${tpMoney(c.deliveryFrontFee)} · 50% ($50 per $100)`));
+    rows.push(kv("Delivery repaid first", `<b>${tpMoney(c.deliveryTotal)}</b> · paid to Tiger Striped first`));
+    rows.push(kv("Cash to seller", `<b>${tpMoney(c.cashToSeller)}</b>`));
+  }
   if (c.dueAt) rows.push(kv(loan ? "Redemption due" : "Funded", esc(fmtDateTime(c.dueAt))));
   if (c.adminBy) rows.push(kv("Offer made by", esc(c.adminBy)));
   if (c.adminNote) rows.push(kv("Message from Tiger Striped", esc(c.adminNote)));
   let extra = "";
   if (sig) {
-    extra += `<div class="tp-sig-record" data-signed="1"><div class="tiny dim">Seller e-signature · signed ${esc(fmtDateTime(sig.agreedAt))}</div><img class="tp-sig-img" src="${esc(sig.drawn)}" alt="Seller e-signature" /><div class="small"><b>${esc(sig.name)}</b> · ${esc(sig.address)}, ${esc(sig.city)}, ${esc(sig.province)} ${esc(sig.postal)}</div><div class="tiny dim">${esc(sig.phone)} · ${esc(sig.email)} · ${esc(sig.idType)} ${esc(tpMaskId(sig.idNumber))} · ${esc(sig.id2Type)} ${esc(tpMaskId(sig.id2Number))}</div></div>`;
+    extra += `<div class="tp-sig-record" data-signed="1"><div class="tiny dim">Seller e-signature · signed ${esc(fmtDateTime(sig.agreedAt))}</div><img class="tp-sig-img" src="${esc(sig.drawn)}" alt="Seller e-signature"  loading="lazy" decoding="async"/><div class="small"><b>${esc(sig.name)}</b> · ${esc(sig.address)}, ${esc(sig.city)}, ${esc(sig.province)} ${esc(sig.postal)}</div><div class="tiny dim">${esc(sig.phone)} · ${esc(sig.email)} · ${esc(sig.idType)} ${esc(tpMaskId(sig.idNumber))} · ${esc(sig.id2Type)} ${esc(tpMaskId(sig.id2Number))}</div></div>`;
   }
   if (ship) {
-    extra += `<div class="tp-ship-record" data-shipping="1"><div class="tiny dim">Canada Post proof of mailing</div><div class="small"><b>${esc(ship.carrier || "Canada Post")} ${esc(ship.tracking || "")}</b> · mailed ${esc(ship.mailedAt || "")} · proof sent ${esc(fmtDate(ship.submittedAt))}</div>${ship.proof ? `<button type="button" class="tp-proof-btn" data-action="tp-photo-open" data-id="${esc(sub.id)}|proof" title="Open Canada Post proof"><img src="${esc(ship.proof)}" alt="Canada Post proof of mailing" /></button>` : ""}</div>`;
+    extra += `<div class="tp-ship-record" data-shipping="1"><div class="tiny dim">Canada Post proof of mailing</div><div class="small"><b>${esc(ship.carrier || "Canada Post")} ${esc(ship.tracking || "")}</b> · mailed ${esc(ship.mailedAt || "")} · proof sent ${esc(fmtDate(ship.submittedAt))}</div>${ship.proof ? `<button type="button" class="tp-proof-btn" data-action="tp-photo-open" data-id="${esc(sub.id)}|proof" title="Open Canada Post proof"><img src="${esc(ship.proof)}" alt="Canada Post proof of mailing"  loading="lazy" decoding="async"/></button>` : ""}</div>`;
   }
   if (c.status === "funded" && loan) {
     const due = c.dueAt ? Date.parse(c.dueAt) : 0;
@@ -427,7 +443,7 @@ document.addEventListener("input", (e) => {
 var tpPhotosHtml = (sub) => {
   const photos = sub.media?.photos || [];
   if (!photos.length) return "";
-  return `<div class="tp-photos">${photos.map((src, i) => `<button type="button" class="tp-photo-btn" data-action="tp-photo-open" data-id="${esc(sub.id)}|${i}" title="Open picture ${i + 1}"><img src="${esc(src)}" alt="${esc(sub.title || "Item")} picture ${i + 1}" loading="lazy" /></button>`).join("")}</div>`;
+  return `<div class="tp-photos">${photos.map((src, i) => `<button type="button" class="tp-photo-btn" data-action="tp-photo-open" data-id="${esc(sub.id)}|${i}" title="Open picture ${i + 1}"><img src="${esc(src)}" alt="${esc(sub.title || "Item")} picture ${i + 1}" loading="lazy"  decoding="async"/></button>`).join("")}</div>`;
 };
 var tpMediaBlock = (sub) => `<div class="tp-media" data-media-for="${esc(sub.id)}">
   ${tpVideoSlotHtml(sub)}
@@ -440,7 +456,7 @@ var tpShopCard = (item, premium = false) => {
   const layPct = tpLayawayDownPctFor(premium);
   const statusBadge = item.status === "layaway" ? badge("On layaway", "warn") : item.status === "sold" ? badge("Sold", "muted") : badge("Available", "ok");
   return `<article class="tp-shop-card" data-shop-id="${esc(item.id)}" data-shop-status="${esc(item.status)}">
-    <div class="tp-shop-photo"><img src="${esc(item.photo || "./photos/store-ring.jpg")}" alt="${esc(item.title || "Item")}" loading="lazy" /><span class="tp-price-tag">${tpMoney(item.price)}</span></div>
+    <div class="tp-shop-photo"><img src="${esc(item.photo || "./photos/store-ring.jpg")}" alt="${esc(item.title || "Item")}" loading="lazy"  decoding="async"/><span class="tp-price-tag">${tpMoney(item.price)}</span></div>
     <div class="tp-shop-body">
       <div class="tp-shop-meta">${badge(item.category || "Other", "muted")}${badge(item.condition || "Good", "muted")}${statusBadge}</div>
       <h3>${esc(item.title || "Item")}</h3>
@@ -457,8 +473,9 @@ var tpMineCard = (sub) => {
   let action = "";
   if (!c && sub.adminStatus === "pending") action = `<div class="note mt10">${icon("clock")} Waiting for the Tiger Striped admin desk to review your video and 5 pictures. You will see the offer and contract here.</div>`;
   else if (!c && sub.adminStatus === "declined") action = `<div class="note mt10 bad-note">${icon("x")} Tiger Striped declined this item. No contract was made and no fee is owed.</div>`;
-  else if (c && c.status === "sent") action = `<div class="btn-row mt12"><button type="button" class="btn primary sm" data-action="tp-sign-open" data-id="${esc(sub.id)}">${icon("check")}Accept</button><button type="button" class="btn ghost sm" data-action="tp-contract-decline" data-id="${esc(sub.id)}">${icon("x")}Decline</button></div>`;
+  else if (c && c.status === "sent") action = `<div class="btn-row mt12"><button type="button" class="btn primary sm" data-action="tp-sign-open" data-id="${esc(sub.id)}">${icon("check")}Accept</button><button type="button" class="btn ghost sm" data-action="tp-sign-td-open" data-id="${esc(sub.id)}">${icon("truck")}Use Tool Delivery Driver</button><button type="button" class="btn ghost sm" data-action="tp-contract-decline" data-id="${esc(sub.id)}">${icon("x")}Decline</button></div>`;
   else if (c && c.status === "declined") action = `<div class="note mt10 bad-note">${icon("x")} You declined this offer. No contract was signed.</div>`;
+  else if (c && c.status === "signed" && c.deliveryMethod === "tool_delivery") action = `<div class="tp-next-step mt10" data-tp-tool-delivery="1">${icon("truck")}<div><b>Next: same-city Tool Delivery Driver pickup.</b><div class="small muted">Tool Delivery job <b>${esc(c.toolDelivery?.requestId || "")}</b> · flat $100 + GST $5 = $105 · Tiger Striped keeps $20 · driver gets $80. Be ready at your address in ${esc(c.sellerCity || sub.city || "Calgary")}. The driver signs pickup and drop-off; you sign the pickup release. The driver saves the route and map on the device so it opens with no service.</div></div></div>`;
   else if (c && c.status === "signed") action = `<div class="tp-next-step mt10">${icon("send")}<div><b>Next: mail it by Canada Post.</b><div class="small muted">Post the item within ${TP_MAIL_DAYS} days and send your tracking number plus a photo of the Canada Post receipt as proof it is in the mail on the way.</div><button type="button" class="btn primary sm mt8" data-action="tp-ship-open" data-id="${esc(sub.id)}">${icon("send")}Add Canada Post proof</button></div></div>`;
   else if (c && c.status === "in_transit") action = `<div class="note mt10">${icon("check")} Proof of mailing sent${c.shipping?.tracking ? ` · Canada Post ${esc(c.shipping.tracking)}` : ""}. Waiting for Tiger Striped to mark the item received${sub.kind === "loan" ? " and fund the loan" : " and complete the purchase"}.</div>`;
   else if (c && c.status === "funded") {
@@ -499,6 +516,7 @@ var tpAdminCard = (sub) => {
   else if (!c && sub.adminStatus === "declined") action = `<div class="note mt10 bad-note">${icon("x")} Declined. The seller sees this decision.</div>`;
   else if (c && c.status === "sent") action = `<div class="note mt10">${icon("clock")} Offer and contract sent to ${esc(sub.sellerName || "the seller")}. Waiting for the seller to accept or decline and e-sign.</div>`;
   else if (c && c.status === "declined") action = `<div class="note mt10 bad-note">${icon("x")} The seller declined this offer.</div>`;
+  else if (c && c.status === "signed" && c.deliveryMethod === "tool_delivery") action = `<div class="btn-row mt12"><button type="button" class="btn primary sm" data-action="tp-receive" data-id="${esc(sub.id)}">${icon("truck")}Mark received after Tool Delivery &amp; ${sub.kind === "loan" ? "fund loan" : "complete purchase"}</button><div class="tiny dim mt6">Tool Delivery job ${esc(c.toolDelivery?.requestId || "")} · flat $105 ($100 + GST $5) · Tiger Striped keeps $20 · driver gets $80.</div></div>`;
   else if (c && c.status === "signed") action = `<div class="note mt10">${icon("clock")} Contract e-signed. Waiting for the seller to mail the item by Canada Post and send proof.</div>`;
   else if (c && c.status === "in_transit") action = `<div class="btn-row mt12"><button type="button" class="btn primary sm" data-action="tp-receive" data-id="${esc(sub.id)}">${icon("check")}Mark received &amp; ${sub.kind === "loan" ? "fund loan" : "complete purchase"}</button></div>`;
   else if (c && c.status === "funded") {
@@ -589,7 +607,7 @@ function tigersPawnPage(param) {
     </div>
     <div class="tp-hero-stage">
       <div class="tp-hero-frame">
-        <img class="tp-hero-img" src="./icons/tigers-pawn-hero.jpg" alt="A tiger in a vest behind a pawn shop counter with gold, watches, a guitar and a red pawn ticket" />
+        <img class="tp-hero-img" src="./icons/tigers-pawn-hero.jpg" alt="A tiger in a vest behind a pawn shop counter with gold, watches, a guitar and a red pawn ticket"  loading="lazy" decoding="async"/>
         <span class="tp-stage-tag">${icon("gavel")}Highest offer wins the deal</span>
       </div>
       <div class="tp-stars" aria-hidden="true">★ ★ ★ ★ ★</div>
@@ -773,7 +791,23 @@ var tpStartOpen = (kind) => {
 };
 
 /* ---------- Handlers ---------- */
+var tpSignPreselect = "";
 var handlersPawn = {
+  "tp-sign-td-open": (id) => { tpSignPreselect = "tool_delivery"; return handlersPawn["tp-sign-open"](id); },
+  "tp-sign-delivery-pick": (id) => {
+    const pick = id === "tool_delivery" ? "tool_delivery" : "canada_post";
+    const input = document.getElementById("tp-sign-delivery");
+    if (input) input.value = pick;
+    document.querySelectorAll(".tp-delivery-pick").forEach((btn) => {
+      const on = btn.dataset.id === pick;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    const note = document.getElementById("tp-sign-next-note");
+    if (note) note.textContent = pick === "tool_delivery"
+      ? "After you sign, have the item ready for the same-city Tool Delivery Driver pickup. Tiger Striped pays the flat $105 ($20 kept, $80 driver). No Canada Post fee or fronting fee applies."
+      : "After you sign, mail the item by Canada Post and send your tracking number plus a photo of the receipt. Tiger Striped fronts the delivery fee and takes that repayment first before releasing cash or funding the loan.";
+  },
   "tp-start-open": (id) => {
     tpStartOpen(id === "buy" ? "buy" : "loan");
   },
@@ -982,6 +1016,8 @@ var handlersPawn = {
     render();
   },
   "tp-sign-open": (id) => {
+    const preselect = tpSignPreselect;
+    tpSignPreselect = "";
     const s2 = get();
     const me = tpMe(s2);
     const p = tpStore(s2);
@@ -1014,6 +1050,15 @@ var handlersPawn = {
             ${field({ label: "Second piece of ID", id: "tp-id2-type", type: "select", options: ["Credit card", "Debit card", "Birth certificate", "Treaty card", "Other ID with name"] })}
             ${field({ label: "Second ID number", id: "tp-id2-number", placeholder: "Second ID number" })}
           </div>
+          <div class="mt12" data-tp-delivery-options="${tpTdSameCity(sub) ? "same-city" : "post-only"}">
+            <b>${icon("truck")} Delivery to Tiger Striped</b>
+            <input type="hidden" id="tp-sign-delivery" value="${preselect === "tool_delivery" ? "tool_delivery" : "canada_post"}">
+            <div class="tp-delivery-picks mt6">
+              <button type="button" class="tp-delivery-pick ts-zzz${preselect === "tool_delivery" ? "" : " on"}" data-action="tp-sign-delivery-pick" data-id="canada_post" aria-pressed="${preselect === "tool_delivery" ? "false" : "true"}"><b>Use Canada Post</b><span class="tiny dim">Tiger Striped fronts the fee and is repaid first with the 50% fronting fee.</span></button>
+              <button type="button" class="tp-delivery-pick ts-zzz${preselect === "tool_delivery" ? " on" : ""}" data-action="tp-sign-delivery-pick" data-id="tool_delivery" aria-pressed="${preselect === "tool_delivery" ? "true" : "false"}"><b>Use Tool Delivery Driver · same city only · flat $100 + GST $5 = $105</b><span class="tiny dim">Tiger Striped keeps $20. The driver gets $80. The driver saves the route and map tiles on the device so pickup and drop-off still open with no service. The route snapshot stays for up to 8 routes and the tile cache holds up to 320 tiles.</span></button>
+            </div>
+            <div class="tiny dim mt4">Tool Delivery Driver works only when your city matches Tiger Striped's receiving city (${esc(typeof TD_FLAT_RECEIVING_CITY === "string" ? TD_FLAT_RECEIVING_CITY : "Calgary")}). Pick Canada Post or enter a matching city.</div>
+          </div>
           <div class="tp-terms-box mt12">
             <b>${icon("file")} Terms and conditions</b>
             <div class="small muted mt6">By signing below you agree to the ${loan ? "Pawn Loan and Security Agreement" : "Purchase and Sale Agreement"} above, including the ${TP_LOAN_TERM_DAYS}-day pawn term (for a loan), the 30% loan fee, the Canada Post mailing rules, and the repayment of the delivery fee plus the 50% fronting fee first. You agree to use an electronic signature and confirm your details and IDs are true.</div>
@@ -1024,7 +1069,7 @@ var handlersPawn = {
             <div class="tp-sig-wrap"><canvas id="tp-sig-canvas" width="640" height="170" aria-label="Draw your signature"></canvas></div>
             <div class="btn-row mt6"><button type="button" class="btn xs ghost" id="tp-sig-clear">${icon("x")}Clear signature</button><span class="tiny dim">Draw your signature above with your mouse or finger. It is saved with your contract.</span></div>
           </div>
-          <div class="note mt12">${icon("shield")} After you sign, mail the item by Canada Post and send your tracking number plus a photo of the receipt. Tiger Striped fronts the delivery fee and takes that repayment first before releasing cash or funding the loan.</div>
+          <div class="note mt12">${icon("shield")} <span id="tp-sign-next-note">${preselect === "tool_delivery" ? "After you sign, have the item ready for the same-city Tool Delivery Driver pickup. Tiger Striped pays the flat $105 ($20 kept, $80 driver). No Canada Post fee or fronting fee applies." : "After you sign, mail the item by Canada Post and send your tracking number plus a photo of the receipt. Tiger Striped fronts the delivery fee and takes that repayment first before releasing cash or funding the loan."}</span></div>
         </div>`
     });
     tpBindSignature();
@@ -1064,19 +1109,43 @@ var handlersPawn = {
     const drawn = tpSignatureData();
     if (!drawn) return toast("Sign the contract", "Draw your signature in the box before you sign.", "warn");
     const now = (/* @__PURE__ */ new Date()).toISOString();
+    const wantDelivery = String(val("tp-sign-delivery") || "canada_post");
+    if (wantDelivery === "tool_delivery" && !tpTdSameCity(sub, city)) return toast("Same city only", `Tool Delivery Driver works only when your city matches Tiger Striped's receiving city (${typeof TD_FLAT_RECEIVING_CITY === "string" ? TD_FLAT_RECEIVING_CITY : "Calgary"}). Pick Canada Post or enter a matching city.`, "warn");
     c.status = "signed";
     c.acceptedAt = now;
     c.signedAt = now;
     c.termsVersion = TP_TERMS_VERSION;
     c.signature = { name, address, city, province, postal, phone, email, idType, idNumber, id2Type, id2Number, drawn, agreedAt: now };
-    addAudit({ action: "Pawn contract e-signed", subject: sub.id, outcome: `${c.id} · ${sub.title} · ${sub.kind === "loan" ? "pawn loan" : "purchase"} · e-signed by ${name} · ${city}, ${province} · ${TP_TERMS_VERSION}` });
+    if (wantDelivery === "tool_delivery") {
+      const receiver = typeof TD_FLAT_RECEIVING_CITY === "string" ? TD_FLAT_RECEIVING_CITY : "Calgary";
+      const dropAddr = typeof TD_FLAT_RECEIVING_ADDRESS === "string" ? TD_FLAT_RECEIVING_ADDRESS : "Bay 4, 4720 14 Street NE, Calgary, AB";
+      c.deliveryMethod = "tool_delivery";
+      c.sellerCity = city;
+      c.flatDelivery = { base: 100, gst: 5, total: 105, tigerStripedKeeps: 20, driverGets: 80 };
+      const tdReq = typeof tdFlatCreateRequest === "function" ? tdFlatCreateRequest({
+        source: "TIGERS PAW-N", sourceLabel: "TIGERS PAW-N", sourceRef: sub.id,
+        party: "Tiger Striped Inc.", requestedByName: name, email: email || me.email, phone,
+        sellerCity: city, buyerCity: receiver,
+        pickupAddress: address, dropoffAddress: dropAddr,
+        tools: `Pawn item: ${sub.title || "Item"} (${sub.id} · ${sub.kind === "loan" ? "pawn loan" : "purchase"})`, toolCount: 1,
+        notes: `Buyer pays flat $105 ($100 + $5 GST); Tiger Striped keeps $20; driver gets $80.`
+      }) : null;
+      if (!tdReq) {
+        c.status = "sent"; c.deliveryMethod = ""; c.sellerCity = ""; c.flatDelivery = null;
+        return toast("Could not create the Tool Delivery job", "Check the address and city and try again, or choose Canada Post.", "warn");
+      }
+      c.toolDelivery = { method: "tool_delivery", requestId: tdReq.id, city, flatRate: { base: 100, gst: 5, total: 105, tigerStripedKeeps: 20, driverGets: 80 } };
+    } else {
+      c.deliveryMethod = "canada_post";
+    }
+    addAudit({ action: "Pawn contract e-signed", subject: sub.id, outcome: `${c.id} · ${sub.title} · ${sub.kind === "loan" ? "pawn loan" : "purchase"} · e-signed by ${name} · ${city}, ${province} · ${wantDelivery === "tool_delivery" ? `Tool Delivery Driver same city · flat $105 · Tiger Striped keeps $20 · driver gets $80 · job ${c.toolDelivery?.requestId || ""}` : "Canada Post"} · ${TP_TERMS_VERSION}` });
     if (save() === false) {
       c.status = "sent";
       c.signature = null;
       return toast("Could not save the signature", "Free a little space on this device and try again.", "warn");
     }
     closeModal();
-    toast("Contract signed", "Next: mail the item by Canada Post and send your tracking number and receipt photo as proof.", "ok");
+    toast("Contract signed", wantDelivery === "tool_delivery" ? `Next: same-city Tool Delivery Driver pickup · job ${c.toolDelivery?.requestId || ""} · flat $105 ($20 Tiger Striped, $80 driver).` : "Next: mail the item by Canada Post and send your tracking number and receipt photo as proof.", "ok");
     tpGo("mine");
   },
   "tp-ship-open": (id) => {
@@ -1147,8 +1216,9 @@ var handlersPawn = {
     const sub = p.submissions.find((x) => x.id === id);
     if (!sub || !sub.contract) return toast("Contract not found", "That contract is no longer there.", "warn");
     const c = sub.contract;
-    if (c.status !== "in_transit") return toast("Not in transit", "Wait for the seller's Canada Post proof before marking the item received.", "info");
-    if (!c.shipping || !c.shipping.tracking) return toast("No Canada Post proof", "The seller must send tracking and a receipt photo first.", "warn");
+    const toolDelivery = c.deliveryMethod === "tool_delivery";
+    if (!(c.status === "in_transit" || (toolDelivery && c.status === "signed"))) return toast("Not in transit", "Wait for the seller's Canada Post proof or the same-city Tool Delivery Driver run before marking the item received.", "info");
+    if (!toolDelivery && (!c.shipping || !c.shipping.tracking)) return toast("No Canada Post proof", "The seller must send tracking and a receipt photo first.", "warn");
     const now = Date.now();
     c.receivedAt = new Date(now).toISOString();
     c.fundedAt = c.receivedAt;
@@ -1165,11 +1235,11 @@ var handlersPawn = {
       action: "Pawn item received",
       subject: sub.id,
       outcome: sub.kind === "loan"
-        ? `${c.id} · ${sub.title} · loan ${tpMoney(c.offerAmount)} funded · delivery repaid first ${tpMoney(c.deliveryTotal)} · loan fee ${tpMoney(c.loanFee)} · 30-day term due ${tpDateText(c.dueAt)} · ${me.name}`
-        : `${c.id} · ${sub.title} · purchase completed · seller cash ${tpMoney(c.cashToSeller)} after delivery repayment ${tpMoney(c.deliveryTotal)} · fronting profit ${tpMoney(c.deliveryFrontFee)} · ${me.name}`
+        ? `${c.id} · ${sub.title} · loan ${tpMoney(c.offerAmount)} funded · ${toolDelivery ? `Tool Delivery Driver same city · flat $105 ($100 + GST $5) · Tiger Striped keeps $20 · driver gets $80 · job ${c.toolDelivery?.requestId || ""}` : `delivery repaid first ${tpMoney(c.deliveryTotal)}`} · loan fee ${tpMoney(c.loanFee)} · 30-day term due ${tpDateText(c.dueAt)} · ${me.name}`
+        : `${c.id} · ${sub.title} · purchase completed · ${toolDelivery ? `Tool Delivery Driver same city · flat $105 ($100 + GST $5) · Tiger Striped keeps $20 · driver gets $80 · job ${c.toolDelivery?.requestId || ""} · seller cash ${tpMoney(c.offerAmount)}` : `seller cash ${tpMoney(c.cashToSeller)} after delivery repayment ${tpMoney(c.deliveryTotal)} · fronting profit ${tpMoney(c.deliveryFrontFee)}`} · ${me.name}`
     });
     if (save() === false) return toast("Could not save that", "Free a little space on this device and try again.", "warn");
-    toast(sub.kind === "loan" ? "Item received · loan funded" : "Item received · purchase completed", sub.kind === "loan" ? `${sub.title} · ${tpMoney(c.offerAmount)} loan · ${TP_LOAN_TERM_DAYS} days to redeem for ${tpMoney(c.redemptionTotal)} · due ${fmtDate(c.dueAt)}` : `${sub.title} · seller gets ${tpMoney(c.cashToSeller)} after the ${tpMoney(c.deliveryTotal)} delivery repayment`, "ok");
+    toast(sub.kind === "loan" ? "Item received · loan funded" : "Item received · purchase completed", sub.kind === "loan" ? `${sub.title} · ${tpMoney(c.offerAmount)} loan · ${TP_LOAN_TERM_DAYS} days to redeem for ${tpMoney(c.redemptionTotal)} · due ${fmtDate(c.dueAt)}` : toolDelivery ? `${sub.title} · same-city Tool Delivery Driver · flat $105 ($20 Tiger Striped, $80 driver)` : `${sub.title} · seller gets ${tpMoney(c.cashToSeller)} after the ${tpMoney(c.deliveryTotal)} delivery repayment`, "ok");
     render();
   },
   "tp-redeem-open": (id) => {
@@ -1292,7 +1362,7 @@ var handlersPawn = {
       action: "tp-buy-submit",
       wide: true,
       body: `<input type="hidden" id="tp-buy-id" value="${esc(item.id)}">
-        <div class="tp-buy-box"><img src="${esc(item.photo || "./photos/store-ring.jpg")}" alt="${esc(item.title)}" /><div class="receipt tp-receipt">${kv("Item", esc(item.title))}${kv("Condition", esc(item.condition))}${kv("Price", `<b>${tpMoney(item.price)}</b>`)}${kv("Buyer", `${esc(me.name)} · ${esc(me.email)}`)}</div><p class="small muted mt10">${esc(item.note || "")}</p>
+        <div class="tp-buy-box"><img src="${esc(item.photo || "./photos/store-ring.jpg")}" alt="${esc(item.title)}"  loading="lazy" decoding="async"/><div class="receipt tp-receipt">${kv("Item", esc(item.title))}${kv("Condition", esc(item.condition))}${kv("Price", `<b>${tpMoney(item.price)}</b>`)}${kv("Buyer", `${esc(me.name)} · ${esc(me.email)}`)}</div><p class="small muted mt10">${esc(item.note || "")}</p>
         <div class="note mt12">${icon("shield")} Demo checkout: this records the sale and marks the item sold. No real payment is taken here. You can also hold an item with ${tpPctText(tpLayawayDownPctFor(tpPremium(s2)))} down on layaway${tpPremium(s2) ? " at your Tiger Premium rate" : ""}.</div></div>`
     });
   },
@@ -1336,7 +1406,7 @@ var handlersPawn = {
       action: "tp-lay-submit",
       wide: true,
       body: `<input type="hidden" id="tp-lay-id" value="${esc(item.id)}">
-        <div class="tp-buy-box"><img src="${esc(item.photo || "./photos/store-ring.jpg")}" alt="${esc(item.title)}" /><div class="receipt tp-receipt">${kv("Item", esc(item.title))}${kv("Price", `<b>${tpMoney(item.price)}</b>`)}${kv(`Down payment · ${tpPctText(downPct)} today${premium ? " · Tiger Premium rate" : ""}`, tpMoney(down))}${kv("Balance in 30 days", `<b>${tpMoney(balance)}</b>`)}${kv("Pay balance by", fmtDate(dueAt))}${kv("Buyer", `${esc(me.name)} · ${esc(me.email)}`)}</div>
+        <div class="tp-buy-box"><img src="${esc(item.photo || "./photos/store-ring.jpg")}" alt="${esc(item.title)}"  loading="lazy" decoding="async"/><div class="receipt tp-receipt">${kv("Item", esc(item.title))}${kv("Price", `<b>${tpMoney(item.price)}</b>`)}${kv(`Down payment · ${tpPctText(downPct)} today${premium ? " · Tiger Premium rate" : ""}`, tpMoney(down))}${kv("Balance in 30 days", `<b>${tpMoney(balance)}</b>`)}${kv("Pay balance by", fmtDate(dueAt))}${kv("Buyer", `${esc(me.name)} · ${esc(me.email)}`)}</div>
         <div class="note mt12">${icon("calendar")} Layaway terms: pay ${tpMoney(down)} today to hold the item. Pay the ${tpMoney(balance)} balance within ${TP_LAYAWAY_DAYS} days. If the balance is not paid in time, the layaway cancels and the deposit is kept. Demo checkout only: no real payment is taken.${premium ? "" : ` Tiger Premium members put ${tpPctText(tpLayawayDownPctFor(true))} down instead of ${tpPctText(downPct)}.`}</div></div>`
     });
   },
@@ -1463,7 +1533,7 @@ var handlersPawn = {
       subtitle: key === "proof" ? "Canada Post proof of mailing" : `Picture ${Number(key) + 1} of ${(sub.media?.photos || []).length}`,
       hideCancel: true,
       wide: true,
-      body: `<img class="tp-full-photo" src="${esc(src)}" alt="${esc(sub.title || "Item")} picture" />`
+      body: `<img class="tp-full-photo" src="${esc(src)}" alt="${esc(sub.title || "Item")} picture"  loading="lazy" decoding="async"/>`
     });
     setTimeout(tpHydrateVideos, 40);
   }

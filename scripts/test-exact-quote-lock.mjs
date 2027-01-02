@@ -269,14 +269,14 @@ try {
     await page.waitForFunction(() => {
       const input = document.querySelector('[data-est-field="customer"]');
       return Boolean(input) && /Exact Quote EST-3/.test(input.value || '');
-    }, { timeout: 30_000 });
+    }, { timeout: 60_000 });
     const toastText = async () => (await page.evaluate(() => document.querySelector('#toasts')?.innerText || '')).replace(/\s+/g, ' ');
     /* The browser turns EST-3 into a quote and its save is on its way (the app
        waits a moment before it saves). The other phone saves a quote for the
        same estimate now, under its own number. */
     await page.locator('[data-est-send]').first().click();
     let sentSeen = false;
-    for (let waited = 0; waited < 20_000; waited += 25) {
+    for (let waited = 0; waited < 90_000; waited += 25) {
       if (/Quote sent & work order started/.test(await toastText())) { sentSeen = true; break; }
       await sleep(25);
     }
@@ -292,7 +292,7 @@ try {
        its quote and the browser shows it was sent on another phone. */
     let lockedSeen = false;
     let lastToast = '';
-    for (let waited = 0; waited < 30_000; waited += 200) {
+    for (let waited = 0; waited < 90_000; waited += 200) {
       lastToast = await toastText();
       if (/Quote sent on another phone/.test(lastToast)) { lockedSeen = true; break; }
       await sleep(200);

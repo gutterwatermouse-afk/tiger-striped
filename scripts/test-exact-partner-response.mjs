@@ -164,11 +164,11 @@ try {
     return text;
   };
 
-  const dash = await screen('#/owner-dashboard', /Partner response/i);
+  const dash = await screen('#/owner-dashboard', /5 partners/i);
   const at = dash.search(/Partner response/i);
   const table = at >= 0 ? dash.slice(at, at + 420) : dash.slice(0, 400);
   assert.ok(at >= 0, `the dashboard shows no partner response card: ${JSON.stringify(dash.slice(0, 300))}`);
-  assert.match(dash, /5 partners/, 'the card does not say the office holds 5 partners');
+  assert.match(dash, /5 partners/i, 'the card does not say the office holds 5 partners');
   assert.match(table, /Northline Roofing Calgary 300 150 50%/, `the Northline row is not the office's: ${JSON.stringify(table.slice(0, 300))}`);
   assert.match(table, /Prairie Siding Co Red Deer 150 150 100%/, 'the Prairie row is not the office\'s');
   assert.match(table, /Bow Valley Exteriors Calgary 100 0 0%/, 'the Bow Valley row is not the office\'s');

@@ -238,7 +238,7 @@
       closeout,
       closeStreak: streaks(a.id),
       open: !closeout,
-      seat: SEAT_MONTH,
+      seat: typeof salesSubscriptionFee === "function" ? salesSubscriptionFee(((get().roofing || {}).salesStaff || []).length) : SEAT_MONTH,
       tomorrow: desk.appointments.filter((x) => x.salesId === a.id && x.date === addDays(todayISO(), 1) && x.status !== "Cancelled"),
       appointments: desk.appointments.filter((x) => x.salesId === a.id && x.status !== "Cancelled"),
       payouts: desk.payouts.filter((x) => x.salesId === a.id)

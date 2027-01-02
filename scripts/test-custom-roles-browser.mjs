@@ -11,7 +11,7 @@ import { firefox } from 'playwright';
 const PORT = 3242;
 const LOCAL = `http://127.0.0.1:${PORT}/`;
 const DATA = `/tmp/tsf-custom-roles-browser-${process.pid}.json`;
-const OWNER = 'owner@test.local';
+const OWNER = process.env.TSF_OWNER_EMAIL || 'gutterwatermouse@gmail.com';
 const PASSWORD = 'RolesBrowser2026!';
 
 const server = spawn(process.execPath, ['server/index.mjs'], {

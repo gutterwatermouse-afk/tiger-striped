@@ -176,7 +176,7 @@ try {
   const at = dash.search(/Jobs at risk/i);
   const card = at >= 0 ? dash.slice(at, at + 520) : dash.slice(0, 500);
   assert.ok(at >= 0, `the dashboard shows no jobs at risk card: ${JSON.stringify(dash.slice(0, 300))}`);
-  assert.match(card, new RegExp(`${trueCount} to look at`), `the card does not say ${trueCount} to look at: ${JSON.stringify(card.slice(0, 240))}`);
+  assert.match(card, new RegExp(`${trueCount} to look at`, 'i'), `the card does not say ${trueCount} to look at: ${JSON.stringify(card.slice(0, 240))}`);
   assert.match(card, /JOB-0131 \xB7 131 Grove Meadow/, `the card does not name the worst job from the office: ${JSON.stringify(card.slice(0, 300))}`);
   assert.match(card, /No partner after 5 days \xB7 Invoice 45 days old/, 'the worst job does not show both of its flags');
   assert.doesNotMatch(card, /JOB-0001\b/, 'the card still lists the healthy jobs from the page');

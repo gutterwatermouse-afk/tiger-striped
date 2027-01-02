@@ -82,7 +82,7 @@
             <div style="min-width:0">
               <div class="pc-name">${esc(c.c.name)}</div>
               <div class="pc-team">${esc(c.c.company)}</div>
-              <div class="pc-city">${esc(c.c.city)}, AB \xB7 ${c.crew} crew \xB7 one partner subscription</div>
+              <div class="pc-city">${esc(c.c.city)}, AB \xB7 ${c.crew} worker${Number(c.crew) === 1 ? "" : "s"} \xB7 ${esc(typeof partnerSeatPlanText === "function" ? partnerSeatPlanText(c.c) : "partner crew seats")}</div>
             </div>
             <div class="pc-rating">${c.rating.toFixed(2)}<span>\u2605</span></div>
           </div>
@@ -368,7 +368,7 @@
       <div class="page-head">
         <div><div class="flex gap8 mb6">${mainPartnerActive(c) ? badge("Main partner", "tiger") : ""}${badge("Partner card", "viking")}${held.length ? badge(`${held.length} record${held.length === 1 ? "" : "s"} held`, "tiger") : badge("On the roster", "muted")}</div>
         <h1 class="${partnerGold ? "xp-gold-name" : ""}">${esc(c.name)}</h1>
-        <div class="lede">${esc(c.company)} \xB7 ${esc(c.city)}, Alberta \xB7 ${st.crew} crew \xB7 one partner subscription \xB7 joined ${fmtDate(c.joined)}</div></div>${back}</div>
+        <div class="lede">${esc(c.company)} \xB7 ${esc(c.city)}, Alberta \xB7 ${st.crew} worker${st.crew === 1 ? "" : "s"} \xB7 ${esc(typeof partnerSeatPlanText === "function" ? partnerSeatPlanText(c) : "partner crew seats")} \xB7 joined ${fmtDate(c.joined)}</div></div>${back}</div>
 
       <div class="card mb18 xp-card" id="partner-xp" data-xp="${xp.totalXp}" data-installed="${xp.installedBundles}" data-install-xp="${xp.installXp}" data-done-jobs="${xp.doneJobs}" data-done-xp="${xp.doneXp}" data-shop-xp="${xp.shopXp}" data-tier="${esc(xpTierFor(xp.totalXp).current.id)}">
         <div class="card-head"><h3>${icon("star")}Contractor partner XP</h3><div class="right flex gap8 wrap">${xpTierBadgeHtml(xp.totalXp)}${badge(`${n2(xp.totalXp)} XP`, "tiger")}${canSeeSuper ? superTokenChipHtml("partner", c.id, "partner-xp-tokens") : ""}</div></div>
@@ -496,6 +496,8 @@
         <div class="tiny dim mt10">Every figure comes from the day logs on the work orders: a crew's units are the days it logged and its jobs are the jobs it won. Nothing here is money, so a crew can read its own line.</div>
         ${canEditCrews ? `<div class="btn-row mt10"><button class="btn sm subtle" data-action="partner-crew-targets-edit" data-id="${esc(c.id)}">${icon("chart")}Weekly targets</button><span class="tiny dim">${crews.length ? "One target per crew, in units a week." : "Set one target for this partner's crew."}</span></div>` : ""}
       </div>
+
+      ${crewRows.length ? crewStatsGraphsHtml(c.id, crewRows.map((r) => r.crew)) : ""}
 
       <div class="grid g4 mb18">
         ${stat({ k: "This month", v: n2(st.monthUnits), s: "units installed" })}

@@ -27,6 +27,9 @@
     const jobs = Array.isArray(data.jobs) ? data.jobs : [];
     const holdbacks = Array.isArray(data.holdbacks) ? data.holdbacks : [];
     const expenses = data.expenses || { rows: [], total: 0, writtenOff: 0, byCategory: [] };
+    const td = data.toolDelivery || { completion: [], manual: [], all: [], drivers: [], total: 0, manualTotal: 0, grandTotal: 0, range: { label: "All payout dates", active: false } };
+    const tdRows = Array.isArray(td.all) ? td.all : [...(td.completion || []), ...(td.manual || [])];
+    const tdDrivers = Array.isArray(td.drivers) ? td.drivers : [];
     const cash = Number(data.cash) || 0;
     const feeAmountOf = (code) => (pl.revenue || []).filter((a) => a.code === code).reduce((sum8, a) => sum8 + (Number(a.amount) || 0), 0);
     const procurementFeeIncome = feeAmountOf("4250");
@@ -226,6 +229,52 @@
       row2("Claimed as write-offs", moneyPdf2(expenses.writtenOff));
       row2("Not deductible", moneyPdf2(expenses.notDeductible));
     }
+    const tdCompletion = Array.isArray(td.completion) ? td.completion : tdRows.filter((r) => !r.manual);
+    const tdManualRows = Array.isArray(td.manual) ? td.manual : tdRows.filter((r) => r.manual);
+    const tdRangeLabel = td.range?.label || "All payout dates";
+    const tdDriverLabel = td.driverActive ? String(td.driverLabel || "Selected driver") : "";
+    section(td.driverActive ? `TOOL DELIVERY DRIVER PAYOUTS \u2014 DRIVER FILTER: ${tdDriverLabel.toUpperCase()}` : "TOOL DELIVERY DRIVER PAYOUTS");
+    if (td.driverActive) note(`Filtered report: only payouts to driver ${tdDriverLabel} are included in this Tool Delivery section.`, 9);
+    heading2("Payout summary");
+    if (td.driverActive) row2("Driver filter", `${tdDriverLabel} \u2014 only this driver's payouts`, { bold: true });
+    row2("Total payouts", moneyPdf2(td.grandTotal), { bold: true });
+    row2("Completion payouts", `${tdCompletion.length} payout${tdCompletion.length === 1 ? "" : "s"}`);
+    row2("Manual payouts", `${tdManualRows.length} payout${tdManualRows.length === 1 ? "" : "s"}`);
+    row2("Date range", tdRangeLabel, { bold: true });
+    note(`Payout summary follows the payout date and driver filters. Manual payouts are payouts the office marked paid by hand, kept separate from payouts released automatically on completion.`, 8);
+    row2("Paid on completion", moneyPdf2(td.total));
+    row2("Paid manually", moneyPdf2(td.manualTotal));
+    row2("Total driver payouts", moneyPdf2(td.grandTotal), { bold: true });
+    if (tdRows.length) {
+      heading2("Payouts by job and driver");
+      table(
+        [["Date paid", 50, "left"], ["Tool Delivery job", 105, "left"], ["Work order", 64, "left"], ["Driver", 155, "left"], ["Type", 60, "left"], ["Amount", 70, "right"]],
+        tdRows.map((r) => [
+          r.paidAt ? dayLabel(r.paidAt) : "\u2014",
+          `${r.id} \xB7 ${r.job || r.pickup || ""}`,
+          r.woId || "\u2014",
+          r.driver || "Driver",
+          r.manual ? "Manual" : "Completion",
+          moneyPdf2(r.amount)
+        ])
+      );
+    } else {
+      note(td.driverActive ? `No Tool Delivery driver payouts for ${tdDriverLabel} fall in this payout date range.` : "No Tool Delivery driver payouts fall in this payout date range.", 9);
+    }
+    if (tdDrivers.length) {
+      heading2(td.driverActive ? `Driver totals \u2014 ${tdDriverLabel}` : "Driver totals");
+      table(
+        [["Driver", 185, "left"], ["Payouts", 50, "right"], ["Completion", 90, "right"], ["Manual", 90, "right"], ["Total paid", 89, "right"]],
+        tdDrivers.map((d) => [
+          d.driver || "Driver",
+          String(d.count || 0),
+          moneyPdf2(d.completion || 0),
+          moneyPdf2(d.manual || 0),
+          moneyPdf2(d.total || 0)
+        ])
+      );
+      row2(td.driverActive ? `Driver filter: ${tdDriverLabel}` : "All drivers", `${tdRows.length} payouts \xB7 ${moneyPdf2(td.grandTotal)}`, { bold: true, size: 9 });
+    }
     section("TRIAL BALANCE");
     row2("Total debits", moneyPdf2(tb.dr));
     row2("Total credits", moneyPdf2(tb.cr));
@@ -235,16 +284,22 @@
     flushPage();
     return pdfBytesFromPages(pages.length ? pages : [""], pdfBrandImages(), { title: "Accounting statement" });
   }
-  function accountingPdfName(date = /* @__PURE__ */ new Date()) {
+  function accountingPdfName(date = /* @__PURE__ */ new Date(), toolDelivery = null) {
     const stamp2 = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    if (toolDelivery && toolDelivery.driverActive) {
+      const driverSlug = String(toolDelivery.driverLabel || "driver").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "driver";
+      const range = toolDelivery.range || {};
+      const rangeSlug = range.active ? `${range.from || "start"}-to-${range.to || stamp2}` : "all-dates";
+      return `Tiger-Striped-Accounting-${driverSlug}-${rangeSlug}.pdf`;
+    }
     return `Tiger-Striped-Accounting-${stamp2}.pdf`;
   }
-  function saveAccountingPdf(data = {}) {
+  function saveAccountingPdf(data = {}, filename = "") {
     const blob = new Blob([buildAccountingPdfString(data)], { type: "application/pdf" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = accountingPdfName();
+    a.download = filename || accountingPdfName();
     a.rel = "noopener";
     document.body.appendChild(a);
     a.click();

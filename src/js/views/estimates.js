@@ -37,7 +37,16 @@
       factor: typeof brandFactor === "function" ? Number(brandFactor(trade, value)) || 1 : 1
     }));
   };
-  var quotePackagePlan = (trade, finish) => {
+  var normalizePackagePlan = (plan) => {
+    if (!plan || typeof plan !== "object") return null;
+    const out = {};
+    ["good", "better", "best"].forEach((key) => {
+      const value = String(plan[key] || "").trim();
+      if (value) out[key] = value;
+    });
+    return Object.keys(out).length ? out : null;
+  };
+  var quotePackagePlan = (trade, finish, customPlan) => {
     const list = quotePackageProducts(trade, finish);
     if (!list.length) list.push({ value: "", label: "Standard materials", tier: "Standard", factor: 1 });
     const sorted = list.slice().sort((a, b) => a.factor - b.factor);
@@ -50,18 +59,30 @@
     const baseF = better && better.factor > 0 ? better.factor : 1;
     const goodRaw = good && good.factor < baseF - 5e-3 ? good.factor / baseF : 0.94;
     const bestRaw = best && best.factor > baseF + 5e-3 ? best.factor / baseF : 1.12;
-    const ratios = {
+    const defaultRatios = {
       good: Math.max(0.7, Math.min(0.98, goodRaw)),
       better: 1,
       best: Math.max(1.02, Math.min(1.6, bestRaw))
     };
-    const items = { good, better: better || good, best };
+    const defaults = { good, better: better || good, best };
+    const custom = normalizePackagePlan(customPlan);
+    const chosen = custom ? {
+      good: list.find((x) => x.value === custom.good) || defaults.good,
+      better: list.find((x) => x.value === custom.better) || defaults.better,
+      best: list.find((x) => x.value === custom.best) || defaults.best
+    } : defaults;
+    const cBetter = chosen.better;
+    const ratios = custom && cBetter && cBetter.factor > 0 ? {
+      good: Math.max(0.5, Math.min(2, Number(chosen.good.factor || 1) / cBetter.factor)),
+      better: 1,
+      best: Math.max(0.5, Math.min(2, Number(chosen.best.factor || 1) / cBetter.factor))
+    } : defaultRatios;
     return PACKAGE_TIERS.map((t) => ({
       ...t,
-      product: (items[t.key] && items[t.key].value) || "",
-      productLabel: (items[t.key] && items[t.key].label) || "Standard materials",
-      productTier: (items[t.key] && items[t.key].tier) || "",
-      factor: (items[t.key] && items[t.key].factor) || 1,
+      product: (chosen[t.key] && chosen[t.key].value) || "",
+      productLabel: (chosen[t.key] && chosen[t.key].label) || "Standard materials",
+      productTier: (chosen[t.key] && chosen[t.key].tier) || "",
+      factor: (chosen[t.key] && chosen[t.key].factor) || 1,
       ratio: ratios[t.key]
     }));
   };
@@ -94,7 +115,7 @@
     const trade = est.trade || "roofing";
     const finish = est.finish || (trade === "roofing" && typeof roofFinishOfJob === "function" ? roofFinishOfJob(est).id : "charcoal");
     const tier = ["good", "better", "best"].includes(est.packageTier) ? est.packageTier : "better";
-    const plan = quotePackagePlan(trade, finish);
+    const plan = quotePackagePlan(trade, finish, est.packagePlan);
     const selected = plan.find((x) => x.key === tier) || plan[1];
     const ratioSel = (selected && selected.ratio) || 1;
     const quoted = Number(est.estimate) || 0;
@@ -126,8 +147,10 @@
     const price = book ? Number(book.price) || 0 : Math.max(0, Number(w.estimate ?? est?.estimate) || 0);
     const procurement = book ? Number(book.procurement) || 0 : 0;
     const officeFee = book ? Number(book.officeFee) || 0 : 0;
+    const wHasPlan = Boolean(w && Object.prototype.hasOwnProperty.call(w, "packagePlan"));
+    const customPlan = wHasPlan ? normalizePackagePlan(w.packagePlan) : normalizePackagePlan(est?.packagePlan);
     let packages = typeof quotePackagesForEstimate === "function"
-      ? quotePackagesForEstimate({ ...(est || {}), trade, finish, packageTier: tier, estimate: price }, price, procurement, officeFee)
+      ? quotePackagesForEstimate({ ...(est || {}), trade, finish, packageTier: tier, estimate: price, packagePlan: customPlan }, price, procurement, officeFee)
       : [];
     if (Array.isArray(packages) && w.product) packages = packages.map((pk) => pk.key === tier && !pk.productLabel ? { ...pk, productLabel: w.product } : pk);
     const selected = packages.find((pk) => pk.key === tier) || packages[1] || packages[0] || { key: tier, label: tier[0].toUpperCase() + tier.slice(1), tag: "", blurb: "", productLabel: w.product || "Standard materials", total: book ? book.total : price, current: true };
@@ -200,6 +223,9 @@
     product: DEFAULT_ROOF_PRODUCT,
     colour: defaultColour("roofing", DEFAULT_ROOF_PRODUCT),
     packageTier: "better",
+    packageCustom: false,
+    packagePlan: null,
+    rateOverride: "",
     areaSqft: 2200,
     pitch: 6,
     /* Wall height for siding taken from the satellite: the outline gives the run
@@ -231,6 +257,9 @@
     /* Typed by the office to override the calculated quote price. Empty means the
        price follows the takeoff. */
     quotePrice: "",
+    /* Typed by the office to override the calculated crew labour allowance. Empty
+       means crew labour follows the takeoff and city labour table. */
+    labourOverride: "",
     studio3d: null
   });
   var loadBuilder = () => {
@@ -245,6 +274,8 @@
         merged.finish = fin.id;
         if (!roofFinishBrandList(fin.id).some((b) => b.value === merged.product)) merged.product = roofFinishDefaultBrand(fin.id);
       } else if (!merged.finish) merged.finish = "charcoal";
+      merged.packagePlan = normalizePackagePlan(merged.packagePlan);
+      merged.packageCustom = Boolean(merged.packagePlan);
       return merged;
     } catch {
       return blankBuilder();
@@ -252,12 +283,43 @@
   };
   var B = loadBuilder();
   if (!B.measure) B.measure = blankMeasure();
+  var accountDraftApplying = false;
   var remember2 = () => {
     try {
       sessionStorage.setItem(EST_KEY, JSON.stringify(B));
     } catch {
     }
+    if (!accountDraftApplying && typeof accountDataPut === "function") accountDataPut("estimator.draft", B);
   };
+  function accountEstimatorApply(value) {
+    if (!value || typeof value !== "object") return;
+    try { sessionStorage.setItem(EST_KEY, JSON.stringify(value)); } catch (err) { return; }
+    accountDraftApplying = true;
+    try {
+      B = loadBuilder();
+      if (!B.measure) B.measure = blankMeasure();
+      if (document.querySelector("[data-est-summary]") && typeof rerender === "function") rerender();
+    } catch (err) {
+      /* keep the local draft as it was */
+    } finally {
+      accountDraftApplying = false;
+    }
+  }
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("estimator.draft", {
+      apply: accountEstimatorApply,
+      read: () => {
+        try {
+          const raw = sessionStorage.getItem(EST_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === "object" ? parsed : null;
+        } catch (err) {
+          return null;
+        }
+      },
+    });
+  }
   var num2 = (v, fallback = 0) => {
     const n4 = Number(v);
     return Number.isFinite(n4) ? n4 : fallback;
@@ -265,12 +327,15 @@
   var priceEstimate = (b = B) => {
     const p = priceEstimateRaw(b);
     const tier = ["good", "better", "best"].includes(b?.packageTier) ? b.packageTier : "better";
-    const plan = quotePackagePlan(p.trade, p.finish || b?.finish || "charcoal");
-    const basePkgs = packagePrices(plan, p.estimate);
-    const selected = basePkgs.find((x) => x.key === tier) || basePkgs[1];
-    const calculated = selected ? selected.price : p.estimate;
+    const plan = quotePackagePlan(p.trade, p.finish || b?.finish || "charcoal", b?.packagePlan);
+    const selectedPlan = plan.find((x) => x.key === tier) || plan[1] || plan[0];
+    const ratioSel = selectedPlan && selectedPlan.ratio ? selectedPlan.ratio : 1;
     const typed = num2(b?.quotePrice, 0);
     const overridden = typed > 0;
+    const baseBetter = overridden ? round2(typed / ratioSel) : p.estimate;
+    const basePkgs = packagePrices(plan, baseBetter);
+    const selected = basePkgs.find((x) => x.key === tier) || basePkgs[1];
+    const calculated = selected ? selected.price : baseBetter;
     const estimate = overridden ? round2(typed) : calculated;
     const packages = scalePackages(basePkgs, estimate, tier);
     return { ...p, calculated, estimate, priceOverridden: overridden, packageTier: tier, packages };
@@ -286,24 +351,36 @@
       const job2 = { id: "EST", title: b.title || "Estimate", areaSqft: area, roofType: b.roofType || "gable", pitch: num2(b.pitch, 6), product: b.product, finish: finish.id, wastePct };
       const base = takeoff(job2);
       const t = takeoff({ ...job2, roof: withRuns(base.roof, b.roofRuns || {}) });
-      const rate2 = round2(cityBaseRate(b.city) * roofFinishRateFactor(finish.id));
-      const estimate2 = pitchEstimate(t.bundles, rate2, num2(b.pitch, 6));
+      const autoRate = round2(cityBaseRate(b.city) * roofFinishRateFactor(finish.id));
+      const pitchNow = num2(b.pitch, 6);
+      let rate2 = Number(b.rateOverride) > 0 ? round2(num2(b.rateOverride, autoRate)) : autoRate;
+      let estimate2 = pitchEstimate(t.bundles, rate2, pitchNow);
+      const typedNow = num2(b.quotePrice, 0);
+      if (typedNow > 0) {
+        estimate2 = round2(typedNow);
+        const planNow = quotePackagePlan(trade, finish.id, b.packagePlan);
+        const tierNow = ["good", "better", "best"].includes(b.packageTier) ? b.packageTier : "better";
+        const ratioNow = ((planNow.find((x) => x.key === tierNow) || planNow[1] || {}).ratio) || 1;
+        const denom = squaresFor(t.bundles) * pitchMultiplier(pitchNow) * ratioNow;
+        if (denom > 0) rate2 = round2(typedNow / denom);
+      }
       const lines2 = t.lines.map((takeoffLine) => {
         const base5 = MATERIALS.find((m) => m.id === takeoffLine.id) || takeoffLine;
         const chosen = materialById(trade, b.lineChoice?.[takeoffLine.id]) || null;
-        const label = chosen ? chosen.label : takeoffLine.label || base5.label;
-        const unit = chosen ? chosen.unit : takeoffLine.unit || base5.unit;
+        const lineEdit = b.lineEdits?.[takeoffLine.id] || {};
+        const label = lineEdit.label || (chosen ? chosen.label : takeoffLine.label || base5.label);
+        const unit = lineEdit.unit || (chosen ? chosen.unit : takeoffLine.unit || base5.unit);
         return {
           ...base5,
           ...takeoffLine,
           label,
           unit,
-          qty: Number(b.lineEdits?.[takeoffLine.id]?.qty ?? t.matQty[takeoffLine.id] ?? takeoffLine.qty ?? 0),
-          cost: Number(b.lineEdits?.[takeoffLine.id]?.cost ?? (chosen ? (supplierPriceFor(trade, chosen.id) ?? chosen.cost) : (takeoffLine.cost ?? base5.cost))),
+          qty: Number(lineEdit.qty ?? t.matQty[takeoffLine.id] ?? takeoffLine.qty ?? 0),
+          cost: Number(lineEdit.cost ?? (chosen ? (supplierPriceFor(trade, chosen.id) ?? chosen.cost) : (takeoffLine.cost ?? base5.cost))),
           supplier: supplierNameFor(trade, chosen ? chosen.id : takeoffLine.id),
           carrier: supplierCarrierFor(trade, chosen ? chosen.id : takeoffLine.id),
           baseQty: t.matQty[takeoffLine.id] ?? takeoffLine.qty ?? 0,
-          edited: Boolean(b.lineEdits?.[takeoffLine.id])
+          edited: Object.keys(lineEdit).length > 0
         };
       });
       const typedShingle = Math.round(Number(b.lineEdits?.shingle?.qty) || 0);
@@ -340,15 +417,16 @@
     const lines = catalogue.map((m) => {
       const derived = (tk.materials || []).find((x) => x.id === m.id);
       const chosen = materialById(trade, b.lineChoice?.[m.id]) || m;
+      const lineEdit = b.lineEdits?.[m.id] || {};
       return {
         ...m,
-        label: chosen.label,
-        unit: chosen.unit,
-        qty: Number(b.lineEdits[m.id]?.qty ?? derived?.qty ?? 0),
-        cost: Number(b.lineEdits[m.id]?.cost ?? supplierPriceFor(trade, chosen.id) ?? (b.lineChoice?.[m.id] ? chosen.cost : derived?.cost ?? chosen.cost ?? m.cost)),
+        label: lineEdit.label || chosen.label,
+        unit: lineEdit.unit || chosen.unit,
+        qty: Number(lineEdit.qty ?? derived?.qty ?? 0),
+        cost: Number(lineEdit.cost ?? supplierPriceFor(trade, chosen.id) ?? (b.lineChoice?.[m.id] ? chosen.cost : derived?.cost ?? chosen.cost ?? m.cost)),
         supplier: supplierNameFor(trade, chosen.id),
         baseQty: derived?.qty ?? 0,
-        edited: Boolean(b.lineEdits[m.id])
+        edited: Object.keys(lineEdit).length > 0
       };
     });
     const estimate = round2(units * rate);
@@ -377,7 +455,11 @@
     if (rate) return round2(rate);
     return p.units > 0 ? round2(p.estimate * 0.34 / p.units) : 0;
   };
-  var labourFor = (p) => round2(labourPerUnit(p) * Math.max(1, p.units));
+  var labourFor = (p, b = B) => {
+    const typed = b?.labourOverride;
+    if (typed !== "" && typed != null && Number.isFinite(Number(typed)) && Number(typed) >= 0) return round2(Number(typed));
+    return round2(labourPerUnit(p) * Math.max(1, p.units));
+  };
   var selectField = (label, field2, value, options2, hint = "") => `
   <div class="field">
     <span>${esc(label)}</span>
@@ -404,6 +486,317 @@
   </div>`;
   var money0 = (v) => money(Math.round(num2(v)));
   var printNum = (v) => new Intl.NumberFormat("en-CA", { maximumFractionDigits: 2 }).format(Number(v) || 0);
+  var editFigureBtn = (attrs, label) => `<button type="button" class="btn xs ghost est-edit-btn" ${attrs} aria-label="Edit ${esc(String(label || "figure"))}">${icon("edit")}Edit</button>`;
+  var estFigField = (label, id, value, opts = {}) => `<label class="field"><span>${esc(label)}</span><input id="${id}" type="${opts.type || "number"}"${opts.type === "text" ? "" : ` min="${opts.min ?? 0}" step="${opts.step ?? "0.01"}"`} value="${esc(String(value ?? ""))}"${opts.placeholder ? ` placeholder="${esc(opts.placeholder)}"` : ""}></label>`;
+  var wireFigureModal = (handler) => {
+    const form = document.querySelector("#modal-root [data-modal-form]");
+    if (!form) return;
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      handler();
+    });
+    form.addEventListener("click", (ev) => {
+      const useMath = ev.target.closest("[data-est-fig-use-math]");
+      if (!useMath || typeof handler !== "function") return;
+      ev.preventDefault();
+      form.dataset.useMath = "1";
+      form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    });
+  };
+  var clearEstimatorQtyEdits = () => {
+    const edits = B.lineEdits || {};
+    Object.keys(edits).forEach((id) => {
+      const row = edits[id];
+      if (!row || typeof row !== "object") return;
+      const { qty, ...rest } = row;
+      if (Object.keys(rest).length) edits[id] = rest;
+      else delete edits[id];
+    });
+  };
+  var applyEstimateMathEdit = (source, detail) => {
+    const p = priceEstimate(B);
+    remember2();
+    if (typeof closeModal === "function") {
+      try { closeModal(); } catch (err) {}
+    }
+    rerender();
+    const fees = quoteFeesFor(p.materialsTotal);
+    const sub = round2(p.estimate + fees.fees);
+    const total = round2(sub + round2(sub * 0.05));
+    toast(source || "Figures updated", `${detail ? `${detail} \xB7 ` : ""}AI math updated: job ${money0(p.estimate)} \xB7 materials ${money0(p.materialsTotal)} \xB7 GST ${money(round2(p.estimate * 0.05))} \xB7 customer total ${money(total)}`, "ok");
+    return p;
+  };
+  var openFigureEditor = (kind, id = "") => {
+    if (typeof openModal !== "function") return;
+    const p = priceEstimate(B);
+    const titleFor = {
+      line: "Edit material line",
+      custom: "Edit extra line",
+      quotePrice: "Edit quote price",
+      rate: "Edit installed rate",
+      labour: "Edit crew labour allowance",
+      area: "Edit measured area",
+      pitch: "Edit roof pitch",
+      waste: "Edit waste allowance",
+      roofType: "Edit roof type",
+      units: "Edit order quantity",
+      runs: "Edit roof edge runs",
+      materials: "Edit material prices"
+    };
+    const title = titleFor[kind] || "Edit figure";
+    const subtitle = "AI math recalculates every figure the moment you save.";
+    if (kind === "line") {
+      const l = (p.lines || []).find((x) => x.id === id);
+      if (!l) return;
+      const chosenId = B.lineChoice?.[id] || id;
+      const known = (typeof catalogueFor === "function" ? catalogueFor(p.trade) : []).some((m) => m && m.id === chosenId);
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `<div class="grid g2">
+          ${estFigField("Material / line name", "est-fig-name", l.label, { type: "text" })}
+          ${estFigField("Unit", "est-fig-unit", l.unit, { type: "text" })}
+          ${estFigField("Quantity", "est-fig-qty", l.qty, { min: 0, step: 1 })}
+          ${estFigField("Unit cost (CAD)", "est-fig-cost", l.cost, { min: 0, step: 0.01 })}
+          ${estFigField("Line total (CAD)", "est-fig-total", round2(l.qty * l.cost), { min: 0, step: 0.01 })}
+        </div>
+        <div class="tiny dim mt6">Change unit cost or change line total \u2014 the other one and the estimate update together.</div>
+        ${known ? `<label class="checkline mt10"><input type="checkbox" id="est-fig-save-supplier"> <span>Save this unit cost for <b>${esc(l.label)}</b> everywhere this material is priced (supplier prices, new estimates and work orders).</span></label>` : ""}
+        <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      wireFigureModal(() => {
+        const name = String(document.getElementById("est-fig-name")?.value || "").trim();
+        const unit = String(document.getElementById("est-fig-unit")?.value || "").trim();
+        const qty = Math.max(0, num2(document.getElementById("est-fig-qty")?.value, l.qty));
+        let cost = Math.max(0, num2(document.getElementById("est-fig-cost")?.value, l.cost));
+        const totalRaw = String(document.getElementById("est-fig-total")?.value ?? "").trim();
+        const initTotal = round2(num2(l.qty) * num2(l.cost));
+        if (totalRaw !== "" && Math.abs(num2(totalRaw, initTotal) - initTotal) > 0.004) cost = qty > 0 ? round2(Math.max(0, num2(totalRaw, 0)) / qty) : 0;
+        const edit = { ...(B.lineEdits?.[id] || {}), qty, cost };
+        if (name) edit.label = name; else delete edit.label;
+        if (unit) edit.unit = unit; else delete edit.unit;
+        B.lineEdits = B.lineEdits || {};
+        B.lineEdits[id] = edit;
+        const saveEverywhere = Boolean(document.getElementById("est-fig-save-supplier")?.checked) && known && typeof setSupplierPrice === "function";
+        if (saveEverywhere) {
+          const owner = typeof supplierLineOwner === "function" ? supplierLineOwner(p.trade, chosenId) : "Other suppliers";
+          setSupplierPrice(p.trade, owner, chosenId, cost);
+        }
+        applyEstimateMathEdit("Material line updated", `${name || l.label} \xB7 ${numFmt(qty)} \xD7 ${money(cost)} = ${money(round2(qty * cost))}${saveEverywhere ? " \xB7 saved for this material" : ""}`);
+      });
+      return;
+    }
+    if (kind === "custom") {
+      const idx = Number(id);
+      const l = (B.customLines || [])[idx];
+      if (!l) return;
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `<div class="grid g2">
+          ${estFigField("Line name", "est-fig-name", l.label || "", { type: "text" })}
+          ${estFigField("Unit", "est-fig-unit", l.unit || "each", { type: "text" })}
+          ${estFigField("Quantity", "est-fig-qty", num2(l.qty), { min: 0, step: 1 })}
+          ${estFigField("Unit cost (CAD)", "est-fig-cost", num2(l.cost), { min: 0, step: 0.01 })}
+          ${estFigField("Line total (CAD)", "est-fig-total", round2(num2(l.qty) * num2(l.cost)), { min: 0, step: 0.01 })}
+        </div>
+        <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      wireFigureModal(() => {
+        const label = String(document.getElementById("est-fig-name")?.value || "").trim() || l.label || "Extra line";
+        const unit = String(document.getElementById("est-fig-unit")?.value || "").trim() || l.unit || "each";
+        const qty = Math.max(0, num2(document.getElementById("est-fig-qty")?.value, num2(l.qty)));
+        let cost = Math.max(0, num2(document.getElementById("est-fig-cost")?.value, num2(l.cost)));
+        const totalRaw = String(document.getElementById("est-fig-total")?.value ?? "").trim();
+        const initTotal = round2(num2(l.qty) * num2(l.cost));
+        if (totalRaw !== "" && Math.abs(num2(totalRaw, initTotal) - initTotal) > 0.004) cost = qty > 0 ? round2(Math.max(0, num2(totalRaw, 0)) / qty) : 0;
+        B.customLines = B.customLines || [];
+        B.customLines[idx] = { ...l, label, unit, qty, cost };
+        applyEstimateMathEdit("Extra line updated", `${label} \xB7 ${numFmt(qty)} \xD7 ${money(cost)} = ${money(round2(qty * cost))}`);
+      });
+      return;
+    }
+    if (kind === "quotePrice") {
+      const pkgKey = id ? packageTierKey(id) : p.packageTier;
+      const pk = (p.packages || []).find((x) => x.key === pkgKey) || null;
+      const current = pkgKey === p.packageTier ? p.estimate : pk ? pk.price : p.estimate;
+      openModal({
+        title: `${title}${pk ? ` \xB7 ${pk.label} package` : ""}`,
+        subtitle,
+        action: "",
+        body: `${estFigField("Final quote price before GST (CAD)", "est-fig-quote", current, { min: 0, step: 1, placeholder: money0(p.calculated) })}
+          <div class="tiny dim mt6">Leave the box empty and press Save to follow the takeoff math again. The rate per square, package prices, fees, GST and total recalculate immediately.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button><button class="btn ghost" type="button" data-est-fig-use-math="quote">${icon("settings")}Use takeoff math</button></div>`
+      });
+      wireFigureModal(() => {
+        const form = document.querySelector("#modal-root [data-modal-form]");
+        const useMath = form?.dataset.useMath === "1";
+        if (useMath) {
+          B.quotePrice = "";
+          applyEstimateMathEdit("Quote price back on the takeoff math", "");
+          return;
+        }
+        if (id) {
+          const chosen = quotePackagePlan(B.trade, B.finish || "charcoal", B.packagePlan).find((x) => x.key === pkgKey);
+          B.packageTier = pkgKey;
+          if (chosen && chosen.product) {
+            B.product = chosen.product;
+            B.colour = defaultColour(B.trade, B.product);
+            B.lineEdits = {};
+            B.lineChoice = {};
+          }
+        }
+        const raw = String(document.getElementById("est-fig-quote")?.value ?? "").trim();
+        B.quotePrice = raw === "" ? "" : Math.max(0, num2(raw, 0));
+        applyEstimateMathEdit("Quote price updated", raw === "" ? "back on takeoff math" : `${pk ? `${pk.label} package \xB7 ` : ""}${money(B.quotePrice)} before GST`);
+      });
+      return;
+    }
+    if (kind === "rate") {
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `${estFigField("Installed rate per square at 4/12 (CAD)", "est-fig-rate", p.rate, { min: 0, step: 0.01 })}
+          <div class="tiny dim mt6">Leave the box empty and press Save to follow the city and finish rate again. The quote price, package prices, fees, GST and total recalculate immediately.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button><button class="btn ghost" type="button" data-est-fig-use-math="rate">${icon("settings")}Use city rate</button></div>`
+      });
+      wireFigureModal(() => {
+        const form = document.querySelector("#modal-root [data-modal-form]");
+        const raw = form?.dataset.useMath === "1" ? "" : String(document.getElementById("est-fig-rate")?.value ?? "").trim();
+        B.rateOverride = raw === "" ? "" : Math.max(0, round2(num2(raw, p.rate)));
+        B.quotePrice = "";
+        applyEstimateMathEdit("Installed rate updated", raw === "" ? "city rate restored" : `${money(B.rateOverride)} per square`);
+      });
+      return;
+    }
+    if (kind === "labour") {
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `${estFigField("Crew labour allowance (CAD)", "est-fig-labour", labourFor(p), { min: 0, step: 1 })}
+          <div class="tiny dim mt6">Leave the box empty and press Save to use the calculated city labour again. Gross before overhead and margin recalculate immediately.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button><button class="btn ghost" type="button" data-est-fig-use-math="labour">${icon("settings")}Use labour math</button></div>`
+      });
+      wireFigureModal(() => {
+        const form = document.querySelector("#modal-root [data-modal-form]");
+        const raw = form?.dataset.useMath === "1" ? "" : String(document.getElementById("est-fig-labour")?.value ?? "").trim();
+        B.labourOverride = raw === "" ? "" : Math.max(0, round2(num2(raw, 0)));
+        applyEstimateMathEdit("Crew labour updated", raw === "" ? "labour math restored" : `${money(B.labourOverride)}`);
+      });
+      return;
+    }
+    if (kind === "area" || kind === "pitch" || kind === "waste" || kind === "roofType" || kind === "units" || kind === "runs") {
+      let body = "";
+      if (kind === "area") body = estFigField("Measured roof area (sq ft)", "est-fig-area", p.area, { min: p.trade === "roofing" ? 50 : measureMinimum(p.trade), step: 1 });
+      else if (kind === "pitch") body = estFigField("Roof pitch (rise per 12)", "est-fig-pitch", num2(B.pitch, 6), { min: 2, step: 0.1 });
+      else if (kind === "waste") body = estFigField("Waste allowance (%)", "est-fig-waste", p.wastePct, { min: 0, step: 1 });
+      else if (kind === "roofType") body = `<label class="field"><span>Roof type</span><select id="est-fig-rooftype">${ROOF_TYPES.map((t) => `<option value="${esc(t.id)}"${String(B.roofType || "gable") === t.id ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select></label>`;
+      else if (kind === "units") body = estFigField("Shingle order quantity (bundles)", "est-fig-units", p.units, { min: 1, step: 1 });
+      else if (kind === "runs") {
+        const r = p.roof || {};
+        const keys = typeof RUN_KEYS !== "undefined" ? RUN_KEYS : ["eavesLF", "valleyLF", "hipLF", "ridgeLF", "rakesLF", "sidewallLF"];
+        body = `<div class="grid g2">${keys.map((key) => estFigField(key.replace(/LF$/, "") + " (LF)", `est-fig-run-${key}`, num2(r[key]), { min: 0, step: 1 })).join("")}</div>`;
+      }
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `${body}
+          <div class="tiny dim mt6">${kind === "units" ? "Other material quantities stay on the takeoff math." : "Material quantities, the order list, the estimate and every dependent figure recalculate immediately."}</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      wireFigureModal(() => {
+        let detail = "";
+        if (kind === "area") {
+          B.areaSqft = Math.max(p.trade === "roofing" ? 50 : measureMinimum(p.trade), Math.round(num2(document.getElementById("est-fig-area")?.value, p.area)));
+          clearEstimatorQtyEdits();
+          B.quotePrice = "";
+          detail = `${numFmt(B.areaSqft)} sq ft`;
+        } else if (kind === "pitch") {
+          B.pitch = clamp(round2(num2(document.getElementById("est-fig-pitch")?.value, 6)), 2, 12);
+          clearEstimatorQtyEdits();
+          B.quotePrice = "";
+          detail = `${numFmt(B.pitch)}/12`;
+        } else if (kind === "waste") {
+          B.wastePct = clamp(Math.round(num2(document.getElementById("est-fig-waste")?.value, 5)), 0, 40);
+          clearEstimatorQtyEdits();
+          B.quotePrice = "";
+          detail = `${B.wastePct}% waste`;
+        } else if (kind === "roofType") {
+          B.roofType = String(document.getElementById("est-fig-rooftype")?.value || "gable");
+          clearEstimatorQtyEdits();
+          B.quotePrice = "";
+          detail = B.roofType;
+        } else if (kind === "units") {
+          B.lineEdits = B.lineEdits || {};
+          B.lineEdits.shingle = { ...(B.lineEdits.shingle || {}), qty: Math.max(1, Math.round(num2(document.getElementById("est-fig-units")?.value, p.units))) };
+          detail = `${numFmt(B.lineEdits.shingle.qty)} bundles`;
+        } else if (kind === "runs") {
+          const keys = typeof RUN_KEYS !== "undefined" ? RUN_KEYS : ["eavesLF", "valleyLF", "hipLF", "ridgeLF", "rakesLF", "sidewallLF"];
+          B.roofRuns = { ...(B.roofRuns || {}) };
+          keys.forEach((key) => {
+            const el = document.getElementById(`est-fig-run-${key}`);
+            if (!el) return;
+            B.roofRuns[key] = Math.max(0, Math.round(num2(el.value, num2((p.roof || {})[key]))));
+          });
+          clearEstimatorQtyEdits();
+          B.quotePrice = "";
+          detail = "edge runs updated";
+        }
+        applyEstimateMathEdit("Takeoff figures updated", detail);
+      });
+      return;
+    }
+    if (kind === "materials") {
+      openModal({
+        title,
+        subtitle: "Change any material quantity or unit cost. All lines and totals update together.",
+        action: "",
+        wide: true,
+        body: `<div class="tbl-wrap"><table class="tbl compact"><thead><tr><th>Material</th><th class="r">Qty</th><th class="r">Unit cost (CAD)</th><th class="r">Line total</th></tr></thead><tbody>
+          ${(p.lines || []).map((l) => `<tr data-est-mat-row="${esc(l.id)}"><td><b>${esc(l.label)}</b><div class="tiny dim">${esc(l.unit)}</div></td><td class="r"><input data-est-mat-qty="${esc(l.id)}" type="number" min="0" step="1" value="${l.qty}" style="width:82px;text-align:right" aria-label="${esc(`${l.label} quantity`)}"></td><td class="r"><input data-est-mat-cost="${esc(l.id)}" type="number" min="0" step="0.01" value="${l.cost}" style="width:96px;text-align:right" aria-label="${esc(`${l.label} unit cost`)}"></td><td class="r num" data-est-mat-line-total="${esc(l.id)}">${money(round2(l.qty * l.cost))}</td></tr>`).join("")}
+        </tbody></table></div>
+        <div class="tiny dim mt8">Line totals follow quantity \xD7 unit cost as you type. For a name, unit, line total or to save a supplier price, use Edit on that material line.</div>
+        <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save all &amp; update math</button></div>`
+      });
+      const modalForm = document.querySelector("#modal-root [data-modal-form]");
+      if (modalForm) modalForm.addEventListener("input", (ev) => {
+        const input = ev.target.closest("[data-est-mat-qty],[data-est-mat-cost]");
+        if (!input) return;
+        const lineId = input.getAttribute("data-est-mat-qty") || input.getAttribute("data-est-mat-cost");
+        const row = modalForm.querySelector(`[data-est-mat-row="${CSS.escape(lineId)}"]`);
+        if (!row) return;
+        const q = num2(row.querySelector("[data-est-mat-qty]")?.value, 0);
+        const c = num2(row.querySelector("[data-est-mat-cost]")?.value, 0);
+        const cell = row.querySelector("[data-est-mat-line-total]");
+        if (cell) cell.textContent = money(round2(q * c));
+      });
+      wireFigureModal(() => {
+        B.lineEdits = B.lineEdits || {};
+        let changed = 0;
+        (p.lines || []).forEach((l) => {
+          const qEl = document.querySelector(`[data-est-mat-qty="${CSS.escape(l.id)}"]`);
+          const cEl = document.querySelector(`[data-est-mat-cost="${CSS.escape(l.id)}"]`);
+          if (!qEl || !cEl) return;
+          const qNow = Math.max(0, num2(qEl.value, l.qty));
+          const cNow = Math.max(0, num2(cEl.value, l.cost));
+          const existing = { ...(B.lineEdits[l.id] || {}) };
+          if (Math.abs(qNow - l.qty) > 0.0001) existing.qty = qNow;
+          if (Math.abs(cNow - l.cost) > 0.0001) existing.cost = round2(cNow);
+          if (Object.keys(existing).length) B.lineEdits[l.id] = existing;
+          else delete B.lineEdits[l.id];
+          if (Math.abs(qNow - l.qty) > 0.0001 || Math.abs(cNow - l.cost) > 0.0001) changed += 1;
+        });
+        applyEstimateMathEdit("Material figures updated", `${changed} line${changed === 1 ? "" : "s"} changed`);
+      });
+      return;
+    }
+  };
   var estimatePrintHtml = (b, p) => {
     const panels = b.roofPanels || [];
     const panelTotal = panelsTotal(panels);
@@ -517,6 +910,22 @@
     ${done < steps.length ? `<div class="btn-row mt10"><button class="btn xs ghost" type="button" data-est-mode="deep">${icon("camera")}Add measurements &amp; photos</button></div>` : ""}
   </div>`;
   };
+  var estimatePricingNote = (b, p) => {
+    if (p.trade !== "roofing") {
+      return `Priced at ${money(p.rate)} per ${esc(p.tr.unit)} for ${numFmt(p.units)} ${esc(p.tr.unitMany)} in ${esc(b.city)}.`;
+    }
+    const city = cityRateInfo(b.city);
+    const fallback = city.fallback ? ` Priced on the provincial average \u2014 no rate card for ${esc(b.city)}.` : "";
+    const selPk = (p.packages || []).find((x) => x.key === p.packageTier);
+    const pkgFactor = selPk && Math.abs((selPk.ratio || 1) - 1) > 0.001 ? ` and the ${esc(selPk.label)} package factor (${Number(selPk.ratio).toFixed(3)}\xD7)` : "";
+    if (p.priceOverridden) {
+      return `Worked back from the final price of ${money(p.estimate)} before GST: ${numFmt(squaresFor(p.units))} squares at ${money(p.rate)} per square base rate in ${esc(city.city)}, plus the ${numFmt(p.pitch)}/12 pitch premium${pkgFactor}.${fallback}`;
+    }
+    const basis = Number(b.rateOverride) > 0
+      ? ` \u2014 starting rate${b.satellite ? " after the satellite measure" : ""} in ${esc(city.city)}`
+      : ` \u2014 updated 2026 city rate in ${esc(city.city)}`;
+    return `Priced from ${numFmt(squaresFor(p.units))} squares at ${money(p.rate)} per square${basis} plus the ${numFmt(p.pitch)}/12 pitch premium${pkgFactor}.${fallback}`;
+  };
   var summaryHtml = (b, p) => {
     const lab = labourFor(p);
     const custom = customTotal(p.customLines);
@@ -524,27 +933,36 @@
     const margin = p.estimate > 0 ? gross / p.estimate * 100 : 0;
     const pkgFees = quoteFeesFor(p.materialsTotal);
     const chosenPkg = (p.packages || []).find((x) => x.key === p.packageTier) || (p.packages || [])[1] || null;
-    const saved3d = b.savedId ? (get().roofing?.estimates || []).find((e2) => e2 && e2.id === b.savedId) : null;
-    const sent3d = saved3d?.studio3d?.sentAt ? saved3d.studio3d : (b.studio3d?.sentAt ? b.studio3d : null);
     return `
     ${readinessCard(b, p)}
     <div class="card" style="border-color:rgba(255,138,31,.3)">
-      <div class="card-head"><h3>Estimate</h3><div class="right">${badge(p.tr.label, "viking")}</div></div>
-      <div class="num" style="font-size:38.2px;font-weight:750;letter-spacing:-.02em">${money0(p.estimate)}</div>
-      <div class="tiny dim">${numFmt(p.units)} ${esc(p.unitsLabel)}${p.trade === "roofing" ? ` \xB7 ${numFmt(p.squares)} squares \xB7 ${p.wastePct}% waste` : ` \xB7 ${esc(p.tr.measuredLabel.toLowerCase())} ${numFmt(p.area)}`}</div>
-      <div class="field mt12"><span>Final quote price (CAD)</span>
-        <input data-est-quote-price type="number" min="0" step="1" value="${b.quotePrice === "" || b.quotePrice == null ? "" : esc(String(b.quotePrice))}" placeholder="${money0(p.calculated)}">
-        <em>${p.priceOverridden ? `Your price. Calculated from the takeoff: ${money0(p.calculated)} (${p.calculated > 0 ? `${((p.estimate - p.calculated) / p.calculated * 100).toFixed(1)}%` : "\u2014"}). <button class="btn xs ghost" type="button" data-est-quote-reset>Use math</button>` : `Following the takeoff: work it back to rate \xD7 units, materials or labour, or type a price here to quote a different number.`}</em>
+      <div class="card-head"><h3>Estimate</h3><div class="right"><button class="btn xs ghost est-edit-btn" type="button" data-est-ai-refresh aria-label="AI math refresh">${icon("spark")}AI math refresh</button>${badge(p.tr.label, "viking")}</div></div>
+      <div class="between gap8" style="align-items:flex-start">
+        <div class="num" style="font-size:38.2px;font-weight:750;letter-spacing:-.02em">${money0(p.estimate)}</div>
+        ${editFigureBtn('data-est-edit-figure="quotePrice"', "final quote price")}
       </div>
+      <div class="between gap8 mt4">
+        <div class="tiny dim">${numFmt(p.units)} ${esc(p.unitsLabel)}${p.trade === "roofing" ? ` \xB7 ${numFmt(p.squares)} squares \xB7 ${p.wastePct}% waste` : ` \xB7 ${esc(p.tr.measuredLabel.toLowerCase())} ${numFmt(p.area)}`}</div>
+        ${editFigureBtn('data-est-edit-figure="area"', "measured area")}
+      </div>
+      <div class="field mt12"><span>Final quote price before GST (CAD)</span>
+        <input data-est-quote-price type="number" min="0" step="1" value="${b.quotePrice === "" || b.quotePrice == null ? "" : esc(String(b.quotePrice))}" placeholder="${money0(p.calculated)}">
+        <em>${p.priceOverridden ? `Your price. Calculated from the takeoff: ${money0(p.calculated)} (${p.calculated > 0 ? `${((p.estimate - p.calculated) / p.calculated * 100).toFixed(1)}%` : "\u2014"}). <button class="btn xs ghost" type="button" data-est-quote-reset>Use math</button>` : `Following the takeoff. Type the final price before GST here and the rate per square below works back from it.`}</em>
+      </div>
+      ${p.trade === "roofing" && b.satellite ? `<div class="between small mt6" data-est-startrate><span class="muted">Starting price / square \xB7 ${esc(cityRateInfo(b.city).city)}</span><b>${money(roofSatelliteStartRate(b.city, p.finish))} / square</b></div>` : ""}
+      ${p.trade === "roofing" ? `<div class="field mt10"><div class="between gap6"><span>Installed rate per square (CAD)</span>${editFigureBtn('data-est-edit-figure="rate"', "installed rate per square")}</div>
+        <input data-est-rate type="number" min="0" step="0.01" value="${esc(String(p.rate))}">
+        <em>Base rate per square at 4/12 before the pitch premium. It follows the city and finish, updates when you type the final price, and stays editable after a satellite measure.</em>
+      </div>` : ""}
       <div class="tiny dim mt4">Material colour \xB7 ${colourChip(p.trade, b.product, p.colour)}</div>
       ${p.trade === "roofing" && p.finishName ? `<div class="tiny dim mt4">Roof finish \xB7 <b>#${p.finishRank} ${esc(p.finishName)}</b> \xB7 score ${Number(p.finishScore || 0).toFixed(1)}/10</div>` : ""}
       <div class="col gap6 mt14">
-        <div class="between small"><span class="muted">Materials takeoff</span><b>${money0(p.materialsTotal)}</b></div>
-        ${custom ? `<div class="between small"><span class="muted">Extra lines</span><b>${money0(custom)}</b></div>` : ""}
-        <div class="between small"><span class="muted">Crew labour allowance</span><b>${money0(lab)}</b></div>
-        <div class="between small" style="border-top:1px solid var(--line);padding-top:6px"><span class="muted">Gross before overhead</span><b style="color:${gross >= 0 ? "var(--ok)" : "var(--bad)"}">${money0(gross)} \xB7 ${margin.toFixed(0)}%</b></div>
+        <div class="between small"><span class="muted">Materials takeoff</span><span class="flex gap6 wrap" style="align-items:center;justify-content:flex-end"><b>${money0(p.materialsTotal)}</b>${editFigureBtn('data-est-edit-figure="materials"', "materials takeoff prices")}</span></div>
+        ${custom ? `<div class="between small"><span class="muted">Extra lines</span><span class="flex gap6 wrap" style="align-items:center;justify-content:flex-end"><b>${money0(custom)}</b>${(p.customLines || []).map((l, i) => editFigureBtn(`data-est-edit-custom="${i}"`, l.label || `extra line ${i + 1}`)).join("")}</span></div>` : ""}
+        <div class="between small"><span class="muted">Crew labour allowance</span><span class="flex gap6 wrap" style="align-items:center;justify-content:flex-end"><b>${money0(lab)}</b>${editFigureBtn('data-est-edit-figure="labour"', "crew labour allowance")}</span></div>
+        <div class="between small" style="border-top:1px solid var(--line);padding-top:6px"><span class="muted">Gross before overhead <span class="tiny dim">\xB7 auto</span></span><b style="color:${gross >= 0 ? "var(--ok)" : "var(--bad)"}">${money0(gross)} \xB7 ${margin.toFixed(0)}%</b></div>
       </div>
-      <div class="note mt14">${p.trade === "roofing" ? `Priced from ${numFmt(p.squares)} squares at ${money(p.rate)} per square in ${esc(cityRateInfo(b.city).city)} \u2014 updated 2026 city rate \u2014 plus the ${numFmt(p.pitch)}/12 pitch premium.` : `Priced at ${money(p.rate)} per ${esc(p.tr.unit)} for ${numFmt(p.units)} ${esc(p.tr.unitMany)} in ${esc(b.city)}.`}${cityRateInfo(b.city).fallback ? ` Priced on the provincial average \u2014 no rate card for ${esc(b.city)}.` : ""}</div>
+      <div class="note mt14" data-est-rate-note>${estimatePricingNote(b, p)}</div>
       ${(() => {
         const fq = quoteFeesFor(p.materialsTotal);
         const qsub = round2(p.estimate + fq.fees);
@@ -558,17 +976,24 @@
           <div class="between small"><span class="muted">Customer total including GST</span><b>${money(round2(qsub + qgst))}</b></div>
         </div>`;
       })()}
+      <div class="note ok mt12" data-est-auto-math>${icon("spark")} <b>AI math auto-updates.</b> Every figure edit recalculates the takeoff, fees, GST, packages and totals immediately.${p.trade === "roofing" ? " Pick Edit on any material, takeoff fact or dollar figure to change it." : ""} Press <b>AI math refresh</b> to recalculate the estimate totals from the current prices and quantities without wiping manual edits. The math is the built-in estimator calculator and does not call an outside AI service.</div>
     </div>
     <div class="card" id="est-packages">
       <div class="card-head"><h3>Good \xB7 Better \xB7 Best</h3><div class="right">${badge(`Quoted: ${chosenPkg ? chosenPkg.label : "Better"}`, "viking")}</div></div>
       <div class="small muted">Pick the package to quote. Each one uses a real product from the ${esc(p.tr.label)} shelf, and the quote shows all three options to the customer.</div>
+      ${b.trade === "roofing" ? `<div class="between wrap gap8 mt10"><span class="tiny dim">Office option: change the shingle brand and class for Good, Better or Best.</span><button type="button" class="btn xs ${b.packageCustom ? "primary" : "ghost"}" data-est-package-toggle aria-pressed="${b.packageCustom ? "true" : "false"}">${icon("settings")}${b.packageCustom ? "Custom brands on" : "Customize brands & classes"}</button></div>` : ""}
+      ${b.trade === "roofing" && b.packageCustom ? `<div class="grid g3 mt10" data-est-pkg-brands>${PACKAGE_TIERS.map((t) => {
+        const brands = roofFinishBrandList(p.finish || b.finish || "charcoal");
+        const selectedBrand = (normalizePackagePlan(b.packagePlan) || {})[t.key] || ((p.packages || []).find((pk) => pk.key === t.key) || {}).product || "";
+        return `<label class="field"><span>${esc(t.label)} brand &amp; class</span><select data-est-pkg-brand="${esc(t.key)}" aria-label="${esc(t.label)} shingle brand and class">${brands.map((br) => `<option value="${esc(br.value)}" ${br.value === selectedBrand ? "selected" : ""}>${esc(br.label)}</option>`).join("")}</select></label>`;
+      }).join("")}</div>` : ""}
       <div class="col gap8 mt12">
         ${(p.packages || []).map((pk) => {
           const sub = round2(pk.price + pkgFees.fees);
           const gst = round2(sub * 0.05);
           const total = round2(sub + gst);
           const on = pk.key === p.packageTier;
-          return `<button type="button" data-est-package="${esc(pk.key)}" class="card pad-sm" style="width:100%;text-align:left;cursor:pointer;color:inherit;font:inherit;border:1px solid ${on ? "var(--tiger)" : "var(--line)"};background:${on ? "rgba(255,138,31,.12)" : "transparent"}">
+          return `<div role="button" tabindex="0" data-est-package="${esc(pk.key)}" class="card pad-sm" style="width:100%;text-align:left;cursor:pointer;color:inherit;font:inherit;border:1px solid ${on ? "var(--tiger)" : "var(--line)"};background:${on ? "rgba(255,138,31,.12)" : "transparent"}">
             <div class="between gap10" style="align-items:flex-start">
               <div style="min-width:0">
                 <div class="flex gap8 wrap" style="align-items:center"><b style="font-size:17px">${esc(pk.label)}</b>${on ? badge("Quoted", "ok") : badge(pk.tag, "muted")}</div>
@@ -577,7 +1002,8 @@
               </div>
               <div class="right" style="flex-shrink:0"><div class="num" style="font-weight:750;font-size:21px;white-space:nowrap">${money(pk.price)}</div><div class="tiny dim" style="white-space:nowrap">Total incl GST ${money(total)}</div></div>
             </div>
-          </button>`;
+            <div class="flex gap6 mt8" style="justify-content:flex-end"><button type="button" class="btn xs ghost est-edit-btn" data-est-edit-package="${esc(pk.key)}" aria-label="Edit ${esc(pk.label)} package price">${icon("edit")}Edit price</button></div>
+          </div>`;
         }).join("")}
       </div>
       <div class="tiny dim mt8">The quoted package sets the job price and the product on the quote and work order. The customer sees Good, Better and Best with each total including GST.</div>
@@ -585,7 +1011,7 @@
     <div class="card">
       <div class="card-head"><h3>Material takeoff</h3><div class="right">${badge(`${p.lines.length} lines`, "muted")}</div></div>
       <div class="col gap6">
-        ${p.lines.slice(0, 8).map((l) => `<div class="between tiny"><span class="muted">${esc(l.label)}</span><span>${numFmt(l.qty)} \xD7 ${money(l.cost)}</span></div>`).join("")}
+        ${p.lines.slice(0, 8).map((l) => `<div class="between tiny"><span class="muted">${esc(l.label)}</span><span class="flex gap6" style="align-items:center;justify-content:flex-end"><span>${numFmt(l.qty)} \xD7 ${money(l.cost)}</span>${editFigureBtn(`data-est-edit-line="${esc(l.id)}"`, l.label)}</span></div>`).join("")}
       </div>
       ${p.lines.length > 8 ? `<div class="tiny dim mt8">+ ${p.lines.length - 8} more lines in the in-depth view</div>` : ""}
       <div class="btn-row mt12">
@@ -597,7 +1023,7 @@
       <div class="card-head"><h3>Finish cost estimate</h3><div class="right">${badge(`#${p.finishRank} \xB7 ${Number(p.finishScore || 0).toFixed(1)}/10`, "viking")}</div></div>
       <div class="between small"><span class="muted">Typical installed (${numFmt(p.finishCost.squares)} squares)</span><b>${money0(p.finishCost.typical)}</b></div>
       <div class="between tiny mt6"><span class="muted">Planning range</span><span>${money0(p.finishCost.low)} \u2013 ${money0(p.finishCost.high)}</span></div>
-      <div class="between tiny mt4"><span class="muted">Covering material allowance (+${p.finishCost.wastePct}% waste)</span><span>${money0(p.finishCost.material)}</span></div>
+      <div class="between tiny mt4"><span class="muted">Covering material allowance (+${p.finishCost.wastePct}% waste)</span><span class="flex gap6" style="align-items:center">${money0(p.finishCost.material)}${editFigureBtn('data-est-edit-figure="materials"', "finish material prices")}</span></div>
       <div class="between tiny mt4"><span class="muted">Labour &amp; installation allowance</span><span>${money0(p.finishCost.labour)}</span></div>
       <div class="tiny dim mt8">${esc(p.finishName)} at ${money(p.finishCost.perSquare)} per square typical, Alberta 2026 planning band before GST. Confirm with itemized local quotes.</div>
     </div>` : ""}
@@ -613,12 +1039,7 @@
       })() : ""}
       <div class="tiny dim mt8">${b.savedId ? `Link points at ${esc(b.savedId)}.` : "Save the estimate first, then the link is ready."}</div>
     </div>
-    ${["sales", "admin"].includes(get().role) ? `<div class="card" id="est-send-3d">
-      <div class="card-head"><h3>${icon("roof")}Customer 3D Studio</h3><div class="right">${sent3d ? badge(`Sent ${fmtDate(sent3d.sentAt)}`, "ok") : badge("Not sent yet", "muted")}</div></div>
-      <div class="small muted">Send this home to the customer's own 3D Studio. It opens with a 3D model they can turn to see every side of the roof, plus the roof blueprint, 3D roof drawing and roof pictures.</div>
-      <div class="btn-row mt12"><button class="btn sm primary" type="button" data-est-send-3d>${icon("send")}Send 3D to customer</button></div>
-      <div class="tiny dim mt8">${String(b.customerEmail || "").trim() ? `Sends to ${esc(b.customerEmail)}'s customer portal.` : "Add the customer's email so the 3D Studio lands in their portal."}${sent3d ? ` Last sent ${esc(fmtDateTime(sent3d.sentAt))} by ${esc(sent3d.sentBy || "the office")}.` : ""}</div>
-    </div>` : ""}`;
+    `;
   };
   var photoStrip = (b) => b.photos.length ? `<div class="grid g4 mt10">${b.photos.map((ph, i) => `<div class="card pad-sm" style="padding:6px">
       <img src="${ph.data}" alt="${esc(ph.name)}" style="width:100%;height:82px;object-fit:cover;border-radius:8px" loading="lazy" decoding="async">
@@ -1043,45 +1464,41 @@
   var roofTakeoffPics = (b, p) => {
     const top = typeof sitePhotoData === "function" ? sitePhotoData(b.sitePhotos || {}, "top") : "";
     let bp = "";
-    let three = "";
     try {
       if (typeof quoteRoofPlan === "function" && typeof roofDrawImages === "function") {
         const plan = quoteRoofPlan(b, p);
         if (plan && Array.isArray(plan.ring) && plan.ring.length >= 3) {
           const imgs = roofDrawImages(plan);
           bp = imgs && imgs.plan && imgs.plan.data ? imgs.plan.data : "";
-          three = imgs && imgs.roof3d && imgs.roof3d.data ? imgs.roof3d.data : "";
         }
       }
     } catch (err) {
       bp = "";
-      three = "";
     }
-    return { top, bp, three };
+    return { top, bp };
   };
   var roofTakeoffHtml = (b, p) => {
     const pics = roofTakeoffPics(b, p);
     const r = p.roof || {};
     const facts = [
-      ["Measured roof area", `${numFmt(p.area)} sq ft`],
-      ["Pitch", `${numFmt(num2(b.pitch, 6))}/12`],
-      ["Roof type", String(b.roofType || r.type || "gable")],
-      ["Waste allowance", `${p.wastePct}%`],
-      ["Squares with waste", numFmt(p.squares)],
-      ["Order quantity", `${numFmt(p.units)} ${esc(p.unitsLabel)}`],
-      ["Eave + rake runs", `${numFmt((Number(r.eavesLF) || 0) + (Number(r.rakesLF) || 0))} LF`]
+      { label: "Measured roof area", value: `${numFmt(p.area)} sq ft`, edit: 'data-est-edit-figure="area"' },
+      { label: "Pitch", value: `${numFmt(num2(b.pitch, 6))}/12`, edit: 'data-est-edit-figure="pitch"' },
+      { label: "Roof type", value: String(b.roofType || r.type || "gable"), edit: 'data-est-edit-figure="roofType"' },
+      { label: "Waste allowance", value: `${p.wastePct}%`, edit: 'data-est-edit-figure="waste"' },
+      { label: "Squares with waste", value: numFmt(p.squares), edit: 'data-est-edit-figure="waste"' },
+      { label: "Order quantity", value: `${numFmt(p.units)} ${esc(p.unitsLabel)}`, edit: 'data-est-edit-figure="units"' },
+      { label: "Eave + rake runs", value: `${numFmt((Number(r.eavesLF) || 0) + (Number(r.rakesLF) || 0))} LF`, edit: 'data-est-edit-figure="runs"' }
     ];
     return `<div class="card roof-takeoff mt18" data-roof-takeoff>
-      <div class="card-head"><h3>${icon("roof")}Roof takeoff from the satellite</h3><div class="right flex gap8"><span class="tiny dim">${pics.top ? "Satellite view, blueprint and 3D" : "No satellite picture yet"}</span><button class="btn xs ghost" type="button" data-est-print-order>${icon("bill")}Print order list</button></div></div>
+      <div class="card-head"><h3>${icon("roof")}Roof takeoff from the satellite</h3><div class="right flex gap8"><span class="tiny dim">${pics.top ? "Satellite view and blueprint" : "No satellite picture yet"}</span><button class="btn xs ghost" type="button" data-est-print-order>${icon("bill")}Print order list</button></div></div>
       <div class="roof-takeoff-grid">
         <div class="roof-takeoff-pics">
-          ${pics.top ? `<figure><img src="${pics.top}" alt="Satellite view of the roof at ${esc(b.address || "the property")}" loading="lazy" decoding="async"><figcaption>Satellite view</figcaption></figure>` : `<div class="roof-takeoff-empty tiny dim">Take a picture with the roof camera above and press <b>Use this photo</b>. The top view, blueprint and 3D roof appear here after you press <b>Blueprint and 3D drawings are good</b>.</div>`}
+          ${pics.top ? `<figure><img src="${pics.top}" alt="Satellite view of the roof at ${esc(b.address || "the property")}" loading="lazy" decoding="async"><figcaption>Satellite view</figcaption></figure>` : `<div class="roof-takeoff-empty tiny dim">Take a picture with the roof camera above and press <b>Use this photo</b>. The top view and blueprint appear here after you press <b>Blueprint is good</b>.</div>`}
           ${pics.bp ? `<figure><img src="${pics.bp}" alt="Roof blueprint from the satellite with dimensions" loading="lazy" decoding="async"><figcaption>Roof blueprint \xB7 every side dimensioned</figcaption></figure>` : ""}
-          ${pics.three ? `<figure><img src="${pics.three}" alt="3D roof drawing built from the measured outline" loading="lazy" decoding="async"><figcaption>3D roof drawing</figcaption></figure>` : ""}
         </div>
         <div class="roof-takeoff-facts">
-          ${facts.map(([k, v]) => `<div class="between tiny"><span class="muted">${esc(k)}</span><b>${v}</b></div>`).join("")}
-          <div class="tiny dim mt6">Quantities and the order list come from the roof picture you approved with <b>Blueprint and 3D drawings are good</b>, plus the waste setting.</div>
+          ${facts.map((f) => `<div class="between tiny gap6" style="align-items:center;flex-wrap:wrap"><span class="muted">${esc(f.label)}</span><span class="flex gap6" style="align-items:center;justify-content:flex-end;flex-wrap:wrap;max-width:100%"><b>${f.value}</b>${editFigureBtn(f.edit, f.label)}</span></div>`).join("")}
+          <div class="tiny dim mt6">Quantities and the order list come from the roof picture you approved with <b>Blueprint is good</b>, plus the waste setting. Press <b>Edit</b> on any fact to change it; the takeoff, materials and price recalculate immediately.</div>
         </div>
       </div>
     </div>`;
@@ -1117,7 +1534,7 @@
     <div class="ep-rule"></div>
     <section class="ep-section">
       <h2>Roof takeoff from the satellite</h2>
-      ${pics.top || pics.bp || pics.three ? `<div class="ep-pics">${pics.top ? `<figure><img src="${pics.top}" alt="Satellite view of the roof at ${esc(b.address || "the property")}"><figcaption>Satellite view</figcaption></figure>` : ""}${pics.bp ? `<figure><img src="${pics.bp}" alt="Roof blueprint with dimensions"><figcaption>Roof blueprint \xB7 every side dimensioned</figcaption></figure>` : ""}${pics.three ? `<figure><img src="${pics.three}" alt="3D roof drawing"><figcaption>3D roof drawing</figcaption></figure>` : ""}</div>` : `<div class="ep-note">No satellite picture on this estimate yet. Type the property address in the estimate portal, then print this list again.</div>`}
+      ${pics.top || pics.bp ? `<div class="ep-pics">${pics.top ? `<figure><img src="${pics.top}" alt="Satellite view of the roof at ${esc(b.address || "the property")}" loading="lazy" decoding="async"><figcaption>Satellite view</figcaption></figure>` : ""}${pics.bp ? `<figure><img src="${pics.bp}" alt="Roof blueprint with dimensions" loading="lazy" decoding="async"><figcaption>Roof blueprint \xB7 every side dimensioned</figcaption></figure>` : ""}</div>` : `<div class="ep-note">No satellite picture on this estimate yet. Type the property address in the estimate portal, then print this list again.</div>`}
       <div class="ep-kpis">
         <div><span>Measured roof area</span><b>${numFmt(p.area)} sq ft</b></div>
         <div><span>Pitch</span><b>${numFmt(num2(b.pitch, 6))}/12</b></div>
@@ -1175,6 +1592,7 @@
     const productChoices = productOptions(b.trade, b.finish);
     const colours = colourOptions(b.trade, b.product);
     if (!colours.options.some((o) => o.value === b.colour)) b.colour = colours.defaultColour;
+    b.packageCustom = Boolean(normalizePackagePlan(b.packagePlan));
     const equipmentChoices = equipmentOptions(b.trade);
     const saved = s2.roofing.estimates || [];
     const deep = b.mode === "deep";
@@ -1304,10 +1722,10 @@
 
           ${deep ? `
           ${b.trade === "roofing" ? roofTakeoffHtml(b, p) : ""}
-          <div class="between mt18 mb8"><h4>Material takeoff</h4><span class="right flex gap8 wrap"><span class="tiny dim">${p.lines.length} lines \xB7 type in a line to change its material</span><button class="btn xs ghost" type="button" data-est-print-order>${icon("bill")}Print order list</button></span></div>
-          <div class="tiny dim mb8">Each line offers only the materials that do the same job. Search by name, unit or price; the quantity and cost stay editable beside it.</div>
+          <div class="between mt18 mb8"><h4>Material takeoff</h4><span class="right flex gap8 wrap"><span class="tiny dim">${p.lines.length} lines \xB7 every dollar and figure has an Edit button</span><button class="btn xs ghost" type="button" data-est-print-order>${icon("bill")}Print order list</button></span></div>
+          <div class="tiny dim mb8">Each line offers only the materials that do the same job. Type qty or cost beside it, or press <b>Edit</b> to change the name, unit, quantity, unit cost or line total, and optionally save that price for the material everywhere.</div>
           <div class="tbl-wrap">
-            <table class="tbl compact est-mats"><thead><tr><th>Line</th><th>Unit</th><th class="r">Qty</th><th class="r">Cost</th><th class="r">Total</th></tr></thead><tbody>
+            <table class="tbl compact est-mats"><thead><tr><th>Line</th><th>Unit</th><th class="r">Qty</th><th class="r">Cost</th><th class="r">Total</th><th class="r">Edit</th></tr></thead><tbody>
               ${p.lines.map((l) => {
         const choices = materialOptionsFor(b.trade, l.id);
         const swap = choices.length > 1;
@@ -1317,6 +1735,7 @@
                 <td class="r"><input data-est-line="${esc(l.id)}" data-prop="qty" type="number" min="0" step="1" value="${l.qty}" style="width:88px;text-align:right"></td>
                 <td class="r"><input data-est-line="${esc(l.id)}" data-prop="cost" type="number" min="0" step="0.01" value="${l.cost}" style="width:96px;text-align:right"></td>
                 <td class="r num" data-est-total="${esc(l.id)}">${money0(l.qty * l.cost)}</td>
+                <td class="r">${editFigureBtn(`data-est-edit-line="${esc(l.id)}"`, l.label)}</td>
               </tr>`;
       }).join("")}
             </tbody></table>
@@ -1328,7 +1747,7 @@
             <input id="est-extra-cost" type="number" placeholder="Cost" min="0" step="0.01" value="0">
           </div>
           <button class="btn xs ghost mt8" type="button" data-est-add-line>${icon("plus")}Add extra line</button>
-          ${p.customLines.length ? `<div class="col gap6 mt10">${p.customLines.map((l, i) => `<div class="between small"><span>${esc(l.label)} \xB7 ${numFmt(l.qty)} ${esc(l.unit)}</span><span class="flex gap8">${money0(num2(l.qty) * num2(l.cost))}<button class="btn xs ghost" type="button" data-est-del-line="${i}">\xD7</button></span></div>`).join("")}</div>` : ""}
+          ${p.customLines.length ? `<div class="col gap6 mt10">${p.customLines.map((l, i) => `<div class="between small"><span>${esc(l.label)} \xB7 ${numFmt(l.qty)} ${esc(l.unit)}</span><span class="flex gap6 wrap" style="align-items:center;justify-content:flex-end">${money0(num2(l.qty) * num2(l.cost))}${editFigureBtn(`data-est-edit-custom="${i}"`, l.label || `extra line ${i + 1}`)}<button class="btn xs ghost" type="button" data-est-del-line="${i}" aria-label="Remove ${esc(l.label || "extra line")}">\xD7</button></span></div>`).join("")}</div>` : ""}
 
           <div class="between mt18 mb8"><h4>Equipment for this job</h4><span class="tiny dim">${(b.equipment || []).length} selected \xB7 grouped by what it does</span></div>
           <div class="tiny dim mb8">Search every machine, lift, nailer and safety kit for this trade. Type a word and pick it from the group.</div>
@@ -1364,6 +1783,18 @@
     const host = document.querySelector("[data-est-summary]");
     if (!host) return;
     host.innerHTML = summaryHtml(B, priceEstimate(B));
+  };
+  var paintKeepSummaryInput = (selector, rawValue, caret) => {
+    const host = document.querySelector("[data-est-summary]");
+    if (!host) return;
+    host.innerHTML = summaryHtml(B, priceEstimate(B));
+    const next = host.querySelector(selector);
+    if (!next) return;
+    if (rawValue != null) next.value = rawValue;
+    try { next.focus({ preventScroll: true }); } catch (err) { next.focus(); }
+    if (caret != null) {
+      try { next.setSelectionRange(caret, caret); } catch (err) {}
+    }
   };
   var rerender = () => {
     remember2();
@@ -1438,6 +1869,11 @@
       w.materialsTotal = round2(p.materialsTotal);
       w.roof = p.roof || w.roof || null;
       w.runs = p.runs || w.runs || {};
+      w.rate = p.rate;
+      w.packageTier = p.packageTier;
+      w.packageCustom = Boolean(normalizePackagePlan(B.packagePlan));
+      w.packagePlan = normalizePackagePlan(B.packagePlan);
+      w.quoteTyped = Boolean(p.priceOverridden);
       w.estimate = p.estimate;
       /* Unlock the counts so the takeoff rebuilds from the new roof, then lock again. */
       delete w.counts;
@@ -1452,7 +1888,7 @@
      the estimate: measured area, pitch, roof type and the outline the quote and work
      order drawings use. */
   var applyEstimateBlueprint = (bp, meta = {}) => {
-    /* tb870: this runs only when the person presses "Blueprint and 3D drawings are
+    /* tb870: this runs only when the person presses "Blueprint are
        good". The blueprint comes from the picture they took and used. */
     if (!bp || !Array.isArray(bp.ring) || bp.ring.length < 3) return false;
     if (!["roofing", "siding", "solar"].includes(B.trade)) return false;
@@ -1493,6 +1929,10 @@
     if (Number(bp.roofSqFt) > 0) B.areaSqft = Math.round(Number(bp.roofSqFt));
     if (Number(bp.pitch) >= 2 && Number(bp.pitch) <= 12) B.pitch = Math.round(Number(bp.pitch) * 10) / 10;
     if (bp.roofType === "hip" || bp.roofType === "gable") B.roofType = bp.roofType;
+    if (B.trade === "roofing") {
+      B.rateOverride = roofSatelliteStartRate(B.city, roofFinishOfJob(B).id);
+      B.quotePrice = "";
+    }
     /* The good mark travels with the top view photo onto the quote and work order. */
     if (B.sitePhotos && B.sitePhotos.top && typeof B.sitePhotos.top === "object") {
       const top = { ...B.sitePhotos.top, blueprint: bp, good: true, goodAt: (/* @__PURE__ */ new Date()).toISOString() };
@@ -1510,19 +1950,19 @@
       /* Rebuild the form, takeoff, materials and price from the approved blueprint. */
       rerender();
     } catch (err) {}
-    toast("Blueprint and 3D drawings are good", `Measurements and materials updated \xB7 ${numFmt(Math.round(p2.area || B.areaSqft))} sq ft \xB7 ${numFmt(p2.squares)} squares \xB7 ${numFmt(p2.units)} bundles${linkedWo.length ? ` \xB7 materials updated on ${linkedWo.map((w) => w.id).join(", ")}` : ""}`, "ok");
+    toast("Blueprint is good", `Measurements and materials updated \xB7 ${numFmt(Math.round(p2.area || B.areaSqft))} sq ft \xB7 ${numFmt(p2.squares)} squares \xB7 ${numFmt(p2.units)} bundles${linkedWo.length ? ` \xB7 materials updated on ${linkedWo.map((w) => w.id).join(", ")}` : ""}`, "ok");
     return true;
   };
   var acceptEstimateTopView = (data, meta = {}) => {
     /* tb870: Use this photo only saves the top view. Measurements and materials
-       change when Blueprint and 3D drawings are good is pressed. */
+       change when Blueprint is good is pressed. */
     const top = { ...(meta || {}), data, at: meta.at || (/* @__PURE__ */ new Date()).toISOString(), good: Boolean(meta && meta.good) };
     const out = syncSitePhotoChange("top", top);
     rerender();
     const where = out.linked.length
       ? `It is on ${out.linked.length} work order${out.linked.length === 1 ? "" : "s"}${out.auctionLive ? " and the live auction portal" : ""}.`
       : "It will travel with the quote and work order when you save or send this estimate.";
-    toast("Top view saved", `The roof camera picture is now the top view of the house on the estimate${out.saved ? " and quote" : ""}. ${where} Check the blueprint and 3D drawings, then press Blueprint and 3D drawings are good to update the measurements and materials.`, "ok");
+    toast("Top view saved", `The roof camera picture is now the top view of the house on the estimate${out.saved ? " and quote" : ""}. ${where} Check the blueprint, then press Blueprint is good to update the measurements and materials.`, "ok");
   };
   var estimateRecord = (b, p) => ({
     id: nextStampId("EST", (get().roofing?.estimates || []).map((e) => e && e.id)),
@@ -1536,6 +1976,8 @@
     title: b.title.trim() || `${TRADES[b.trade].label} \u2014 ${b.customer.trim() || "Customer"}`,
     product: b.product,
     packageTier: p.packageTier || "better",
+    packageCustom: Boolean(normalizePackagePlan(b.packagePlan)),
+    packagePlan: normalizePackagePlan(b.packagePlan),
     finish: b.trade === "roofing" ? roofFinishOfJob(b).id : "",
     finishName: b.trade === "roofing" ? roofFinishOfJob(b).label : "",
     colour: b.colour || defaultColour(b.trade, b.product),
@@ -1556,13 +1998,16 @@
     roofLookup: b.roofLookup || null,
     roofOutline: b.roofOutline || null,
     measure: b.measure || blankMeasure(),
+    satellite: b.satellite || null,
     rate: p.rate,
+    rateOverride: Number(b.rateOverride) > 0 ? round2(num2(b.rateOverride, 0)) : "",
     units: p.units,
     unitsLabel: p.unitsLabel,
     squares: p.squares,
     wastePct: p.wastePct,
     estimate: p.estimate,
     quotePrice: p.priceOverridden ? p.estimate : "",
+    labourOverride: b.labourOverride === "" || b.labourOverride == null ? "" : round2(num2(b.labourOverride, 0)),
     salesRep: currentPersona()?.name || "",
     createdBy: currentPersona()?.name || "Estimate portal",
     materialsTotal: round2(p.materialsTotal + customTotal(p.customLines)),
@@ -1633,6 +2078,12 @@
         draftJob.areaSqft = existing.areaSqft;
         draftJob.units = existing.units;
         draftJob.rate = existing.rate;
+        draftJob.product = existing.product;
+        draftJob.finish = existing.finish;
+        draftJob.finishName = existing.finishName;
+        draftJob.packageTier = existing.packageTier;
+        draftJob.packageCustom = existing.packageCustom;
+        draftJob.packagePlan = existing.packagePlan;
         draftJob.sitePhotos = { ...(draftJob.sitePhotos || {}), ...(existing.sitePhotos || {}) };
         draftJob.measurePhotos = (existing.photos || []).map((ph) => ph.name);
         draftJob.estimatePhotos = (existing.photos || []).slice();
@@ -2261,7 +2712,8 @@
     };
     const p = priceEstimate(b);
     const t = TRADES[rec2.trade];
-    const perUnit = labourPerUnit(p);
+    const typedLabour = b.labourOverride === "" || b.labourOverride == null ? NaN : Number(b.labourOverride);
+    const perUnit = Number.isFinite(typedLabour) && typedLabour >= 0 ? round2(typedLabour / Math.max(1, p.units)) : labourPerUnit(p);
     const id = nextWoId();
     const s2 = get();
     const custom = customTotal(rec2.customLines || []);
@@ -2282,6 +2734,9 @@
       customerEmail: rec2.customerEmail || "",
       customerId: rec2.customerId || "",
       product: rec2.product,
+      packageTier: rec2.packageTier || p.packageTier || "better",
+      packageCustom: Boolean(normalizePackagePlan(rec2.packagePlan)),
+      packagePlan: normalizePackagePlan(rec2.packagePlan),
       finish: rec2.trade === "roofing" ? roofFinishOfJob(rec2).id : "",
       finishName: rec2.trade === "roofing" ? roofFinishOfJob(rec2).label : "",
       colour: colourFor(rec2.trade, rec2.product, rec2.colour),
@@ -2307,6 +2762,8 @@
       equipment: rec2.equipment || [],
       roofPanels: rec2.roofPanels || [],
       roofOutline: outlineFromLookup(rec2.roofLookup) || rec2.roofOutline || null,
+      roofLookup: rec2.roofLookup || null,
+      satellite: rec2.satellite || null,
       measure: rec2.measure || blankMeasure(),
       roof: p.roof || null,
       runs: p.runs || {},
@@ -2379,7 +2836,7 @@
     reader.readAsDataURL(file);
   });
   var onPage = () => Boolean(document.querySelector("[data-est-portal]"));
-  var applySatelliteMeasure = (measurement, result, trade) => {
+  var applySatelliteMeasure = (measurement, result, trade, opts = {}) => {
     const id = trade || B.trade;
     /* A new house was measured, so a garage from the last one goes with it. */
     B.garage = null;
@@ -2402,6 +2859,10 @@
       B.pitch = measurement.pitch;
       B.roofRuns = autoRuns(B.roofPanels);
       B.areaSqft = Math.max(50, Math.round(panelsTotal(B.roofPanels)));
+      if (!opts.keepRate) {
+        B.rateOverride = roofSatelliteStartRate(B.city, roofFinishOfJob(B).id);
+        B.quotePrice = "";
+      }
       return;
     }
     B.pitch = measurement.pitch;
@@ -2480,6 +2941,111 @@
       if (w) window.location.hash = "#/job/" + w.id;
       return;
     }
+    /* The customer can choose Good, Better or Best on the quote page. The choice
+       updates the price and product on the quote, work order and unpaid invoice. */
+    const quotePkgBtn = e.target.closest("[data-quote-package]");
+    if (quotePkgBtn) {
+      const id = quotePkgBtn.getAttribute("data-quote-id") || "";
+      const tier = packageTierKey(quotePkgBtn.getAttribute("data-quote-package") || "");
+      const s2 = get();
+      const est2 = ["customer", "sales", "admin"].includes(s2.role)
+        ? (s2.roofing?.estimates || []).find((x) => x && (String(x.id) === id || String(x.quoteId || "") === id))
+        : null;
+      if (est2) {
+        if (est2.signedAt) return toast("Quote already accepted", "The package on an accepted quote cannot be changed. Contact the office for a change order.", "warn");
+        const wo = (s2.roofing?.workOrders || []).find((w) => w && ((est2.woId && w.id === est2.woId) || (w.estimateId && w.estimateId === est2.id) || (est2.quoteId && w.quoteId === est2.quoteId))) || null;
+        if (wo?.contract?.signedAt) return toast("Contract already signed", "The package on a signed contract cannot be changed. Contact the office for a change order.", "warn");
+        const sv2 = quoteSavingsFor(est2);
+        const fromLink2 = Number(est2.billPrice) > 0 && Number(est2.total) > 0;
+        const pair2 = quoteFeePair({ materialsTotal: Number(est2.materialsTotal) || 0 }, sv2);
+        const fees2 = fromLink2 ? round2(Number(est2.feesTotal) || 0) : round2(pair2.fees);
+        const billBase2 = fromLink2 ? round2(Number(est2.billPrice)) : round2(sv2.price + fees2);
+        const jobP2 = round2(Number(sv2.price) || Number(est2.estimate) || 0);
+        const procF2 = est2.procurement != null ? round2(Number(est2.procurement) || 0) : round2(pair2.procurement);
+        const offF2 = est2.officeFee != null ? round2(Number(est2.officeFee) || 0) : round2(Math.max(0, billBase2 - jobP2 - procF2));
+        const pkgs2 = quotePackagesForEstimate(est2, jobP2, procF2, offF2);
+        const chosen = pkgs2.find((pk) => pk.key === tier);
+        if (!chosen) return toast("No packages to pick", "The office must finish the quote before a package can be chosen.", "warn");
+        if (packageTierKey(est2.packageTier) === tier) return toast(`${chosen.label} package already picked`, `${chosen.productLabel} · ${money(chosen.total)} including GST.`, "info");
+        const prevEst = { packageTier: est2.packageTier, estimate: est2.estimate, product: est2.product, quotePrice: est2.quotePrice };
+        est2.packageTier = tier;
+        est2.estimate = round2(Number(chosen.price) || 0);
+        if (chosen.productLabel) est2.product = chosen.productLabel;
+        if (Number(est2.quotePrice) > 0) est2.quotePrice = est2.estimate;
+        const prevW = wo ? { packageTier: wo.packageTier, estimate: wo.estimate, product: wo.product } : null;
+        if (wo) {
+          wo.packageTier = tier;
+          wo.estimate = est2.estimate;
+          if (chosen.productLabel) wo.product = chosen.productLabel;
+        }
+        const inv = (s2.invoices || []).find((i) => i && wo && i.woId === wo.id && i.status !== "paid" && !i.paidAt) || null;
+        const prevInv = inv ? { amount: inv.amount, gst: inv.gst, total: inv.total, procurement: inv.procurement, officeFee: inv.officeFee } : null;
+        if (inv) {
+          inv.amount = chosen.subtotal;
+          inv.gst = chosen.gst;
+          inv.total = chosen.total;
+          inv.procurement = chosen.procurement;
+          inv.officeFee = chosen.officeFee;
+        }
+        const quoteRec = (s2.roofing?.quotes || []).find((q) => q && q.estimateId === est2.id);
+        const prevQ = quoteRec ? { estimate: quoteRec.estimate, packageTier: quoteRec.packageTier, product: quoteRec.product, subtotal: quoteRec.subtotal, gst: quoteRec.gst, total: quoteRec.total, procurement: quoteRec.procurement, officeFee: quoteRec.officeFee } : null;
+        if (quoteRec) {
+          quoteRec.estimate = est2.estimate;
+          quoteRec.packageTier = tier;
+          if (chosen.productLabel) quoteRec.product = chosen.productLabel;
+          quoteRec.subtotal = chosen.subtotal;
+          quoteRec.gst = chosen.gst;
+          quoteRec.total = chosen.total;
+          quoteRec.procurement = chosen.procurement;
+          quoteRec.officeFee = chosen.officeFee;
+        }
+        addAudit({ action: s2.role === "customer" ? "Customer picked package" : "Package picked for customer", subject: wo?.id || est2.id, outcome: `${chosen.label} package · ${chosen.productLabel} · ${money(chosen.total)} incl GST` });
+        if (!save()) {
+          Object.assign(est2, prevEst);
+          if (wo && prevW) Object.assign(wo, prevW);
+          if (inv && prevInv) Object.assign(inv, prevInv);
+          if (quoteRec && prevQ) Object.assign(quoteRec, prevQ);
+          return toast("Browser storage is full", "Remove a saved file and try again.", "warn");
+        }
+        toast(`${chosen.label} package picked`, `${chosen.productLabel} · ${money(chosen.total)} including GST.`, "ok");
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        return;
+      }
+      const snap = shareCode.unpack(new URLSearchParams(location.search).get("q"));
+      if (!snap || snap.v !== 1 || (String(snap.id || "") !== id && String(snap.quoteId || "") !== id)) {
+        return toast("Quote link out of date", "Ask the Tiger Striped office to send the current quote.", "warn");
+      }
+      if (snap.signedAt || ((s2.quoteLinkSignatures || {})[snap.id] || {}).at) {
+        return toast("Quote already accepted", "The package on an accepted quote cannot be changed. Contact the office for a change order.", "warn");
+      }
+      const jobP3 = round2(Number(snap.estimate) || 0);
+      const procF3 = round2(Number(snap.procurement) || 0);
+      const offF3 = round2(Number(snap.officeFee) || 0);
+      const pkgs3 = quotePackagesForEstimate(snap, jobP3, procF3, offF3);
+      const chosen3 = pkgs3.find((pk) => pk.key === tier);
+      if (!chosen3) return;
+      if (packageTierKey(snap.packageTier) === tier) return toast(`${chosen3.label} package already picked`, `${chosen3.productLabel} · ${money(chosen3.total)} including GST.`, "info");
+      const nextSnap = {
+        ...snap,
+        packageTier: tier,
+        product: chosen3.productLabel || chosen3.product || snap.product || "",
+        estimate: round2(Number(chosen3.price) || 0),
+        price: round2(Number(chosen3.price) || 0),
+        procurement: procF3,
+        officeFee: offF3,
+        feesTotal: round2(procF3 + offF3),
+        billPrice: chosen3.subtotal,
+        gst: chosen3.gst,
+        total: chosen3.total
+      };
+      const url = new URL(location.href);
+      url.searchParams.set("q", shareCode.pack(nextSnap));
+      history.replaceState(null, "", url.pathname + url.search + url.hash);
+      void recordLinkPackagePick(id, tier);
+      toast(`${chosen3.label} package picked`, `${chosen3.productLabel} · ${money(chosen3.total)} including GST.`, "ok");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      return;
+    }
     /* The customer can accept the quote from the link the QR opens. The signature is
        written to the same record the customer portal uses, so the office, the work
        order and the audit trail all agree. */
@@ -2536,17 +3102,6 @@
       window.dispatchEvent(new HashChangeEvent("hashchange"));
       return;
     }
-    const send3dBtn = e.target.closest("[data-quote-send-3d]");
-    if (send3dBtn) {
-      const ref = send3dBtn.getAttribute("data-quote-send-3d") || "";
-      const s2 = get();
-      const rec = (s2.roofing?.estimates || []).find((x) => x && (x.id === ref || x.quoteId === ref));
-      if (!rec) return toast("Quote not found", "That quote is no longer on file.", "warn");
-      const pkg = sendStudio3dForEstimate(rec);
-      if (pkg) toast("3D sent to customer", `${rec.customer || "The customer"} can open it now in their 3D Studio.`, "ok");
-      render();
-      return;
-    }
     const pdfBtn = e.target.closest("[data-quote-pdf],[data-quote-email],[data-quote-view]");
     if (pdfBtn) {
       const email = pdfBtn.hasAttribute("data-quote-email");
@@ -2578,12 +3133,25 @@
       return;
     }
     if (!onPage()) return;
-    const el = e.target.closest("[data-est-mode],[data-est-new],[data-est-duplicate],[data-est-print],[data-est-print-order],[data-est-waste],[data-est-save],[data-est-to-wo],[data-est-add-line],[data-est-del-line],[data-est-equip-remove],[data-est-del-photo],[data-est-load],[data-est-wo],[data-est-delete],[data-est-jobber],[data-est-send],[data-est-share],[data-est-send-3d],[data-rp-add],[data-rp-remove],[data-rp-apply],[data-est-mp-apply],[data-est-quote-reset],[data-est-package],[data-est-photo-remove]");
+    const refreshBtn = e.target.closest("[data-est-ai-refresh]");
+    if (refreshBtn) {
+      applyEstimateMathEdit("AI math refreshed", "recalculated from current figures");
+      return;
+    }
+    const editBtn = e.target.closest("[data-est-edit-figure],[data-est-edit-line],[data-est-edit-custom],[data-est-edit-package]");
+    if (editBtn) {
+      if (editBtn.hasAttribute("data-est-edit-line")) openFigureEditor("line", editBtn.getAttribute("data-est-edit-line"));
+      else if (editBtn.hasAttribute("data-est-edit-custom")) openFigureEditor("custom", editBtn.getAttribute("data-est-edit-custom"));
+      else if (editBtn.hasAttribute("data-est-edit-package")) openFigureEditor("quotePrice", editBtn.getAttribute("data-est-edit-package"));
+      else openFigureEditor(editBtn.getAttribute("data-est-edit-figure"));
+      return;
+    }
+    const el = e.target.closest("[data-est-mode],[data-est-new],[data-est-duplicate],[data-est-print],[data-est-print-order],[data-est-waste],[data-est-save],[data-est-to-wo],[data-est-add-line],[data-est-del-line],[data-est-equip-remove],[data-est-del-photo],[data-est-load],[data-est-wo],[data-est-delete],[data-est-jobber],[data-est-send],[data-est-share],[data-rp-add],[data-rp-remove],[data-rp-apply],[data-est-mp-apply],[data-est-quote-reset],[data-est-package],[data-est-package-toggle],[data-est-photo-remove],[data-sat-pick]");
     if (!el) return;
     if (el.hasAttribute("data-est-mp-apply")) {
       /* tb871: measurements and materials change only from the roof camera picture
-         and the Blueprint and 3D drawings are good button. */
-      toast("Use the roof camera", "Take the top view picture with the roof camera, press Use this photo, then press Blueprint and 3D drawings are good. Only that press updates the measurements and materials.", "warn");
+         and the Blueprint is good button. */
+      toast("Use the roof camera", "Take the top view picture with the roof camera, press Use this photo, then press Blueprint is good. Only that press updates the measurements and materials.", "warn");
       return;
     }
     if (el.hasAttribute("data-est-quote-reset")) {
@@ -2592,9 +3160,29 @@
       rerender();
       return;
     }
+    if (el.hasAttribute("data-est-package-toggle")) {
+      if (B.packageCustom) {
+        B.packageCustom = false;
+        B.packagePlan = null;
+      } else {
+        const defaultPlan = quotePackagePlan(B.trade, B.finish);
+        B.packageCustom = true;
+        B.packagePlan = Object.fromEntries(defaultPlan.map((pk) => [pk.key, pk.product]));
+        const current = defaultPlan.find((pk) => pk.key === B.packageTier) || defaultPlan[1];
+        if (current && current.product) {
+          B.product = current.product;
+          B.colour = defaultColour(B.trade, B.product);
+          B.lineEdits = {};
+          B.lineChoice = {};
+        }
+      }
+      remember2();
+      rerender();
+      return;
+    }
     if (el.hasAttribute("data-est-package")) {
       const key = el.getAttribute("data-est-package") || "better";
-      const chosen = quotePackagePlan(B.trade, B.finish).find((x) => x.key === key);
+      const chosen = quotePackagePlan(B.trade, B.finish, B.packagePlan).find((x) => x.key === key);
       if (!chosen) return;
       B.packageTier = key;
       if (chosen.product) {
@@ -2991,6 +3579,8 @@
       product: est.product || "",
       finish: est.finish || (est.trade === "roofing" && typeof roofFinishOfJob === "function" ? roofFinishOfJob(est).id : "charcoal"),
       packageTier: est.packageTier || "better",
+      packagePlan: normalizePackagePlan(est.packagePlan),
+      packageCustom: Boolean(normalizePackagePlan(est.packagePlan)),
       colour: est.colour || "",
       estimate: Number(est.estimate) || 0,
       price: round2(Number(sv.price) || 0),
@@ -3024,6 +3614,22 @@
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id, name, q })
+      });
+      if (!res.ok) return false;
+      const out = await res.json();
+      return Boolean(out && out.ok);
+    } catch (err) {
+      return false;
+    }
+  };
+  var recordLinkPackagePick = async (id, tier) => {
+    try {
+      const q = new URLSearchParams(location.search).get("q") || "";
+      if (!q) return false;
+      const res = await fetch("/api/quote-pick", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, tier, q })
       });
       if (!res.ok) return false;
       const out = await res.json();
@@ -3074,6 +3680,7 @@
        is kept against the quote id on that phone and sent to the office by email. */
     const linkSig = (s2.quoteLinkSignatures || {})[est.id] || null;
     const accepted = Boolean(est.signedAt || linkSig);
+    const canPickQuote = !accepted;
     const signedBy = est.signedBy || linkSig?.name || "";
     const signedWhen = est.signedAt || linkSig?.at || "";
     const officeMail = String(s2.roofing?.email || s2.profile?.email || "").trim();
@@ -3094,7 +3701,7 @@
           <h1>${esc(est.customer || "Your property")}</h1>
           <div class="lede">${esc(est.address || "Property address")}${est.city ? `, ${esc(est.city)}` : ""} \xB7 ${esc(trade.label)} \xB7 quote ${esc(est.quoteId || est.id)}</div>
         </div>
-        <div class="actions">${["sales", "admin"].includes(s2.role) && (s2.roofing?.estimates || []).some((x) => x && x.id === est.id) ? `<button class="btn primary" type="button" data-quote-send-3d="${esc(est.id)}">${icon("roof")}Send 3D to customer</button>` : ""}<a class="btn ghost" href="#/quote">${icon("send")}Ask a question</a></div>
+        <div class="actions"><a class="btn ghost" href="#/quote">${icon("send")}Ask a question</a></div>
       </div>
       ${(() => {
         const topView = sitePhotoData(est.sitePhotos || {}, "top");
@@ -3103,10 +3710,8 @@
         const rawBp = topMeta?.blueprint || est.roofOutline || null;
         const blueprint = rawBp && Array.isArray(rawBp.ring) && rawBp.ring.length >= 3 ? rawBp : null;
         const bpHtml = blueprint && typeof roofPlanPreviewHtml === "function" ? roofPlanPreviewHtml({ ...blueprint, scope: "quote" }) : "";
-        /* The customer sees the same three pictures as the PDF: the satellite view,
-           the dimensioned roof blueprint and the 3D roof drawing. */
+        /* The customer sees the satellite view and the dimensioned roof blueprint. */
         let drawBp = "";
-        let draw3d = "";
         if (blueprint && typeof roofDrawImages === "function") {
           try {
             const draw = roofDrawImages({
@@ -3118,37 +3723,35 @@
               addressLabel: rawBp.addressLabel || est.address || ""
             });
             drawBp = draw && draw.plan ? draw.plan.data || "" : "";
-            draw3d = draw && draw.roof3d ? draw.roof3d.data || "" : "";
           } catch (err) {
             drawBp = "";
-            draw3d = "";
           }
         }
-        if (!topView && !streetView && !bpHtml && !draw3d) return "";
+        if (!topView && !streetView && !bpHtml && !drawBp) return "";
         return `<div class="card mb18 quote-sheet-photos">
-          <div class="card-head"><h3>${topView || drawBp ? "The roof of the house" : bpHtml ? "Roof blueprint" : "Street front"}</h3><div class="right">${badge(topView ? "Roof camera" : drawBp ? "Blueprint and 3D" : bpHtml ? "Blueprint" : "Site photo", "muted")}</div></div>
+          <div class="card-head"><h3>${topView || drawBp ? "The roof of the house" : bpHtml ? "Roof blueprint" : "Street front"}</h3><div class="right">${badge(topView ? "Roof camera" : drawBp ? "Blueprint" : bpHtml ? "Blueprint" : "Site photo", "muted")}</div></div>
           <div class="quote-photo-grid">
             ${streetView ? `<figure><img src="${streetView}" alt="Street front of ${esc(est.address || "the property")}" loading="lazy" decoding="async"><figcaption>Street front</figcaption></figure>` : ""}
             ${topView ? `<figure><img src="${topView}" alt="Top view of the house at ${esc(est.address || "the property")}" loading="lazy" decoding="async"><figcaption>Overhead satellite view of the house</figcaption></figure>` : ""}
             ${drawBp ? `<figure><img src="${drawBp}" alt="Roof blueprint with dimensions for ${esc(est.address || "the property")}" loading="lazy" decoding="async"><figcaption>Roof blueprint \xB7 every side dimensioned in ft-in \xB7 ${esc(Number(est.pitch || rawBp.pitch || 6))}/12 pitch</figcaption></figure>` : ""}
-            ${draw3d ? `<figure><img src="${draw3d}" alt="3D roof drawing for ${esc(est.address || "the property")}" loading="lazy" decoding="async"><figcaption>3D roof drawing \xB7 ${esc(Number(est.pitch || rawBp.pitch || 6))}/12 pitch</figcaption></figure>` : ""}
           </div>
           ${bpHtml}
         </div>`;
       })()}
       <div class="card mb18" id="quote-packages" data-quote-packages>
         <div class="card-head"><h3>Good \xB7 Better \xB7 Best</h3><div class="right">${badge(`This quote: ${selectedPackage ? selectedPackage.label : "Better"}`, "viking")}</div></div>
-        <div class="small muted">Three packages for the same scope. Compare them below. This quote is for the ${esc(selectedPackage ? selectedPackage.label : "Better")} option; ask the office to switch it if you prefer another.</div>
+        <div class="small muted">Three packages for the same scope. Tap the shingle package you want; your choice sets the price and product on this quote.</div>
         <div class="grid g3 mt12">
-          ${quotePackages.map((pk) => `<div class="card pad-sm" style="border:1px solid ${pk.current ? "var(--tiger)" : "var(--line)"};background:${pk.current ? "rgba(255,138,31,.12)" : "transparent"}">
+          ${quotePackages.map((pk) => `<button type="button" class="card pad-sm" data-quote-package="${esc(pk.key)}" data-quote-id="${esc(est.id)}" aria-pressed="${pk.current ? "true" : "false"}" ${accepted ? "disabled" : ""} style="width:100%;text-align:left;cursor:${accepted ? "default" : "pointer"};color:inherit;font:inherit;border:1px solid ${pk.current ? "var(--tiger)" : "var(--line)"};background:${pk.current ? "rgba(255,138,31,.12)" : "transparent"}">
             <div class="flex between gap6" style="align-items:center"><b style="font-size:17px">${esc(pk.label)}</b>${pk.current ? badge("This quote", "ok") : badge(pk.tag, "muted")}</div>
             <div class="num mt6" style="font-weight:750;font-size:24px">${money(pk.total)}</div>
             <div class="tiny dim">Total including GST</div>
             <div class="tiny mt8" style="font-weight:600">${esc(pk.productLabel)}</div>
             <div class="tiny dim mt4">${esc(pk.blurb)}</div>
-          </div>`).join("")}
+            ${!accepted ? `<div class="tiny mt8" style="font-weight:650;color:${pk.current ? "var(--ok)" : "var(--tiger)"}">${pk.current ? `${icon("check")}Selected` : `Choose ${esc(pk.label)}`}</div>` : ""}
+          </button>`).join("")}
         </div>
-        <div class="tiny dim mt10">Every package uses the same fees and GST. The selected package is the price this quote is signed at.</div>
+        <div class="tiny dim mt10">Every package uses the same fees and GST. ${accepted ? `This quote is ${esc(selectedPackage ? selectedPackage.label : "Better")} at ${money(total)} including GST.` : "Tap Good, Better or Best to choose. You can change it until you accept and sign."}</div>
       </div>
       <div class="grid g-2-1">
         <div class="card">
@@ -3231,12 +3834,15 @@
       const raw2 = String(e.target.value || "").trim();
       B.quotePrice = raw2 === "" ? "" : Math.max(0, num2(raw2, 0));
       remember2();
-      const card = document.querySelector("[data-est-summary]");
-      if (card) {
-        const p = priceEstimate(B);
-        const big = card.querySelector(".card .num");
-        if (big) big.textContent = money0(p.estimate);
-      }
+      paintKeepSummaryInput("[data-est-quote-price]", String(e.target.value || ""), e.target.selectionStart);
+      return;
+    }
+    if (e.target.matches("[data-est-rate]")) {
+      const raw3 = String(e.target.value || "").trim();
+      B.rateOverride = raw3 === "" ? "" : Math.max(0, num2(raw3, 0));
+      B.quotePrice = "";
+      remember2();
+      paintKeepSummaryInput("[data-est-rate]", String(e.target.value || ""), e.target.selectionStart);
       return;
     }
     const line2 = e.target.closest("[data-est-line]");
@@ -3257,6 +3863,10 @@
     const field2 = el.getAttribute("data-est-field");
     if (!field2 || el.tagName === "SELECT") return;
     B[field2] = field2 === "areaSqft" || field2 === "pitch" ? num2(el.value, field2 === "areaSqft" ? 2e3 : 6) : field2 === "wastePct" ? (String(el.value).trim() === "" ? 5 : clamp(num2(el.value, 5), 0, 40)) : el.value;
+    if (field2 === "city" && B.trade === "roofing") {
+      B.rateOverride = B.satellite ? roofSatelliteStartRate(B.city, roofFinishOfJob(B).id) : "";
+      B.quotePrice = "";
+    }
     remember2();
     if (["address", "customer", "customerEmail"].includes(field2)) {
       let pulled = false;
@@ -3304,8 +3914,36 @@
       rerender();
       return;
     }
+    if (e.target.matches("[data-est-rate]")) {
+      remember2();
+      rerender();
+      return;
+    }
+    const estPkgBrand = e.target.closest("[data-est-pkg-brand]");
+    if (estPkgBrand && onPage()) {
+      const tierKey = packageTierKey(estPkgBrand.getAttribute("data-est-pkg-brand"));
+      const value = estPkgBrand.value;
+      const defaultPlan = quotePackagePlan(B.trade, B.finish);
+      const seeded = normalizePackagePlan(B.packagePlan) || Object.fromEntries(defaultPlan.map((pk) => [pk.key, pk.product]));
+      B.packageCustom = true;
+      B.packagePlan = { ...seeded, [tierKey]: value };
+      if (B.packageTier === tierKey) {
+        B.product = value;
+        B.colour = defaultColour(B.trade, value);
+        B.lineEdits = {};
+        B.lineChoice = {};
+      }
+      remember2();
+      rerender();
+      return;
+    }
     if (e.target.matches('[data-est-field="wastePct"]')) {
       B.wastePct = String(e.target.value || "").trim() === "" ? 5 : clamp(num2(e.target.value, 5), 0, 40);
+      remember2();
+      rerender();
+      return;
+    }
+    if (e.target.matches('input[data-est-field], textarea[data-est-field]')) {
       remember2();
       rerender();
       return;
@@ -3391,6 +4029,9 @@
         const fin = roofFinishInfo(value);
         B.finish = fin.id;
         B.packageTier = "better";
+        B.packageCustom = false;
+        B.packagePlan = null;
+        B.rateOverride = "";
         B.product = defaultPackageProduct("roofing", fin.id);
         B.lineEdits = {};
         B.lineChoice = {};
@@ -3408,6 +4049,9 @@
           if (roofFinishBrandList(fin.id).some((b) => b.value === value)) B.finish = fin.id;
         }
         B.packageTier = quotePackageTierForProduct(B.trade, B.finish, value);
+        if (B.packageCustom && B.packagePlan) {
+          B.packagePlan = { ...(normalizePackagePlan(B.packagePlan) || {}), [B.packageTier]: value };
+        }
         B.colour = defaultColour(B.trade, value);
         remember2();
         rerender();
@@ -3435,6 +4079,9 @@
     if (field2 === "trade") {
       B.product = TRADES[B.trade].products[0] || "";
       B.packageTier = "better";
+      B.packageCustom = false;
+      B.packagePlan = null;
+      B.rateOverride = "";
       if (B.trade === "roofing") {
         B.finish = "charcoal";
         B.product = defaultPackageProduct("roofing", B.finish);
@@ -3457,6 +4104,7 @@
     if (field2 === "product") {
       B.lineEdits = {};
       B.packageTier = quotePackageTierForProduct(B.trade, B.finish, B.product);
+      if (B.packageCustom && B.packagePlan) B.packagePlan = { ...(normalizePackagePlan(B.packagePlan) || {}), [B.packageTier]: B.product };
       B.colour = defaultColour(B.trade, B.product);
     }
     if (field2 === "colour") B.colour = el.value;
@@ -3473,7 +4121,7 @@
     if (!cur) return;
     const changed = optionFromRing(cur, ring);
     B.roofLookup = { ...(B.roofLookup || {}), options: [changed], chosenId: changed.id };
-    applySatelliteMeasure(changed, { place: B.roofLookup?.place, chosenId: changed.id, options: [changed] }, B.trade);
+    applySatelliteMeasure(changed, { place: B.roofLookup?.place, chosenId: changed.id, options: [changed] }, B.trade, { keepRate: true });
     remember2();
     rerender();
     toast("Outline reshaped", `${numFmt(changed.roofSqFt)} sq ft of roof \xB7 ${numFmt(changed.squares)} squares \xB7 the takeoff and price follow`, "ok");
@@ -3487,7 +4135,7 @@
     if (!cur || !nextPitch) return;
     const changed = pitchChangedOption(cur, nextPitch);
     B.roofLookup = { ...(B.roofLookup || {}), options: [changed], chosenId: changed.id };
-    applySatelliteMeasure(changed, { place: B.roofLookup?.place, chosenId: changed.id, options: [changed] }, B.trade);
+    applySatelliteMeasure(changed, { place: B.roofLookup?.place, chosenId: changed.id, options: [changed] }, B.trade, { keepRate: true });
     remember2();
     rerender();
     const said = satelliteToast(changed, B.trade);

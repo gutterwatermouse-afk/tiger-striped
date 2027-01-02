@@ -62,7 +62,7 @@ try {
   console.log('the page names the protections this build really has');
 
   /* 3. It says what is missing, and it does not claim a report it does not have. */
-  for (const gap of ['No SOC 2 report', 'No outside penetration test', 'No SAML single sign-on', 'No HIPAA', 'No vulnerability scan or signed policy', 'No group-based roles from the directory']) {
+  for (const gap of ['No SOC 2 report', 'No outside penetration test', 'No SAML single sign-on', 'No HIPAA', 'No vulnerability scan or outside policy audit', 'No group-based roles from the directory']) {
     assert.ok(lower.includes(gap.toLowerCase()), `the page does not admit "${gap}"`);
   }
   assert.ok(!/SOC 2 certified|HIPAA compliant|GDPR compliant|PCI DSS certified/i.test(text), 'the page claims a standard it has not been audited for');

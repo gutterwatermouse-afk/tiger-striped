@@ -127,9 +127,9 @@ try {
     try {
       const ids = await page.locator('[data-action="signin-role"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-id')));
       assert.deepEqual(ids, ['customer', 'sales', 'contractor', 'worker', 'admin'], `The office page shows the doors ${ids.join(', ')}.`);
-      const labels = (await page.locator('[data-action="signin-role"]').allInnerTexts()).join(' | ');
+      const labels = (await page.locator('[data-action="signin-role"]').allInnerTexts()).join(' | ').toLowerCase();
       for (const label of ['Customer', 'Sales associate', 'Partner', 'Worker', 'Administrator']) {
-        assert.ok(labels.includes(label), `The ${label} door is missing from the sign-in card.`);
+        assert.ok(labels.includes(label.toLowerCase()), `The ${label} door is missing from the sign-in card.`);
       }
       await page.locator('[data-action="signin-role"][data-id="admin"]').click();
       await page.waitForSelector('form[data-action="owner-setup"]', { state: 'attached', timeout: 10_000 });

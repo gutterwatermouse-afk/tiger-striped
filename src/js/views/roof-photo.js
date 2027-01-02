@@ -347,8 +347,8 @@
   };
   var mpApply = (woId) => {
     /* tb871: a job changes only from the roof camera in the work order builder and
-       its Blueprint and 3D drawings are good button. */
-    toast("Use the roof camera", "Measurements and materials change only from a roof picture you take by hand in the work order builder. Take the top view picture, press Use this photo, then press Blueprint and 3D drawings are good.", "warn");
+       its Blueprint is good button. */
+    toast("Use the roof camera", "Measurements and materials change only from a roof picture you take by hand in the work order builder. Take the top view picture, press Use this photo, then press Blueprint is good.", "warn");
     return;
   };
   var mpApplyOld = (woId) => {
@@ -529,7 +529,7 @@
     const w = workOrderById(String(param || "").split("/").pop());
     /* tb871: the photo measure page no longer changes a job. Measurements and
        materials change only from the roof camera picture in the work order
-       builder and the Blueprint and 3D drawings are good button. */
+       builder and the Blueprint is good button. */
     if (w) {
       return {
         title: "Roof camera",
@@ -539,7 +539,7 @@
       <div class="page-head">
         <div>
           <h1>Take the roof picture in the work order builder</h1>
-          <div class="lede">${esc(w.address)}, ${esc(w.city || "Calgary")}. Measurements and materials change only from a roof picture you take by hand: type the address, see the top view, center and zoom by hand, take the picture, press Use this photo, then press Blueprint and 3D drawings are good.</div>
+          <div class="lede">${esc(w.address)}, ${esc(w.city || "Calgary")}. Measurements and materials change only from a roof picture you take by hand: type the address, see the top view, center and zoom by hand, take the picture, press Use this photo, then press Blueprint is good.</div>
         </div>
         <div class="actions"><a class="btn ghost" href="#/job/${esc(w.id)}">${icon("x")}Back to the job</a><a class="btn primary" href="#/work-orders">${icon("camera")}Open the work order builder</a></div>
       </div>
@@ -548,7 +548,7 @@
         ${kv("Bundles on file", numFmt(w.bundles || 0))}
         ${kv("Squares on file", numFmt(w.squares || 0))}
         ${kv("Pitch on file", `${Number(w.pitch || 6)}/12`)}
-      </div><div class="tiny dim mt10">Nothing on this page changes these numbers. The roof camera in the work order builder does, after you press Blueprint and 3D drawings are good.</div></div>`
+      </div><div class="tiny dim mt10">Nothing on this page changes these numbers. The roof camera in the work order builder does, after you press Blueprint is good.</div></div>`
       };
     }
     if (!w) {

@@ -113,6 +113,9 @@ const FIELDS = {
   /* Stripe sessions already checked for the advertising tier, so one payment
      cannot turn on a second account. */
   adTierChecks: {},
+  /* Per-account page data: assistant memory, drafts, map view and bid costs.
+     Kept beside the workspace, keyed by the signed-in account's email. */
+  accountData: {},
 };
 
 const blank = () => JSON.parse(JSON.stringify(FIELDS));

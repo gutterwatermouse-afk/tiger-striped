@@ -156,8 +156,6 @@
     const sheetPhotos = pdfSheetPhotos(doc);
     const sheetStreet = sheetPhotos.find((p) => p.name === "Im1") || null;
     const sheetTop = sheetPhotos.find((p) => p.name === "Im2") || null;
-    const sheetPlan = sheetPhotos.find((p) => p.name === "Im3") || null;
-    const sheet3d = sheetPhotos.find((p) => p.name === "Im4") || null;
     /* The crew's own photographs come off the job as JPEGs and go on the sheet as
        they were sent. Four at most: a printed work order still has to be a work order
        and not a photo album. */
@@ -192,15 +190,15 @@
       }
       return { ops: out, bottom: foot };
     };
-    /* The satellite view, the dimensioned blueprint and the 3D drawing come off the job
-       and head this sheet, so the partner sees the same three roof pictures as the
-       customer. Under them sit the crew's own photos and the notes typed with them, so
-       the partner reading the paper gets the same words the office sees in the app. */
+    /* The front of the house and the overhead picture come off the job and head this
+       sheet, so the partner sees the same two pictures as the customer. The sheet does
+       not print the blueprint or the 3D blueprint. Under them sit the crew's own photos
+       and the notes typed with them, so the partner reading the paper gets the same
+       words the office sees in the app. */
     const photosBlock = () => {
-      const roofPictures = [sheetPlan, sheet3d].filter(Boolean);
-      if (!sheetStreet && !sheetTop && !roofPictures.length && !photoNotes.length && !crewImages.length) return;
+      if (!sheetStreet && !sheetTop && !photoNotes.length && !crewImages.length) return;
       const photoWidth = RIGHT3 - M3;
-      const heading = sheetStreet || sheetTop ? "The house and roof" : roofPictures.length ? "Roof drawings" : "Photos from the crew";
+      const heading = sheetStreet || sheetTop ? "The house and roof" : "Photos from the crew";
       section(heading);
       /* The satellite top view is the main picture on the sheet; the street front is
          printed at full width when it is there. */
@@ -220,33 +218,6 @@
         }
         y = block.bottom - 14;
       });
-      if (roofPictures.length) {
-        /* The blueprint and the 3D drawing sit side by side when both are there. The
-           blueprint carries every side dimension and the pitch; the 3D drawing shows
-           the roof shape the same way the studio does. */
-        if (roofPictures.length === 2 && photoWidth >= 400) {
-          const gap = 14;
-          const cellW = (photoWidth - gap) / 2;
-          const ratio = Math.min(...roofPictures.map((p) => (Number(p.height) > 0 ? Number(p.height) / Number(p.width || 1) : 0.6875)));
-          if (y - (Math.round(cellW * ratio) + 44) < BOTTOM2) newPage();
-          let rowBottom = y;
-          roofPictures.forEach((photo, i) => {
-            const block = pdfSheetPhotoBlock(photo, { x: M3 + i * (cellW + gap), top: y, width: cellW });
-            ops.push(...block.ops);
-            rowBottom = Math.min(rowBottom, block.bottom);
-          });
-          y = rowBottom - 12;
-        } else {
-          roofPictures.forEach((photo) => {
-            const width = Math.min(360, photoWidth);
-            const ratio = Number(photo.height) > 0 ? Number(photo.height) / Number(photo.width || 1) : 0.6875;
-            if (y - (Math.round(width * ratio) + 44) < BOTTOM2) newPage();
-            const block = pdfSheetPhotoBlock(photo, { x: M3, top: y, width });
-            ops.push(...block.ops);
-            y = block.bottom - 14;
-          });
-        }
-      }
       if (crewImages.length) {
         ensure3(40);
         line2(2);

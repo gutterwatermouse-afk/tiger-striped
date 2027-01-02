@@ -121,13 +121,44 @@ async function resetCustomer(page) {
 async function seedJobs(page) {
   await page.evaluate(async ({ key, jobs, estimates }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
-    state.roofing = state.roofing || {};
+    /* Jobs and customers live in the app's own records, so write the jobs record
+       the same way the app does; the small local copy does not carry them. */
+    const idb = (mode, fn) => new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('tsf-demo-store', 1);
+        req.onupgradeneeded = () => { try { req.result.createObjectStore('kv'); } catch {} };
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            if (!db.objectStoreNames.contains('kv')) return resolve(null);
+            const tx = db.transaction('kv', mode);
+            const store = tx.objectStore('kv');
+            const out = fn(store);
+            tx.oncomplete = () => resolve(out && 'result' in out ? out.result : null);
+            tx.onerror = () => resolve(null);
+            tx.onabort = () => resolve(null);
+          } catch { resolve(null); }
+        };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+        setTimeout(() => resolve(null), 2000);
+      } catch { resolve(null); }
+    });
+    const held = await new Promise((resolve) => {
+      const done = idb('readonly', (store) => { const get = store.get('part:workOrders'); let result = null; get.onsuccess = () => { result = Array.isArray(get.result) ? get.result : []; }; return { get result() { return result; } }; });
+      done.then(resolve);
+    });
     const ids = new Set(jobs.map((j) => j.id));
-    const rest = (state.roofing.workOrders || []).filter((w) => w && !ids.has(w.id));
-    state.roofing.workOrders = [...jobs, ...rest];
+    const rest = (Array.isArray(held) ? held : []).filter((w) => w && !ids.has(w.id));
+    const workOrders = [...jobs, ...rest];
+    state.roofing = state.roofing || {};
+    /* The small local copy carries no lists; leaving them empty makes the app
+       read its records on reload. */
+    state.roofing.workOrders = [];
     state.roofing.estimates = estimates;
     state.roofing.dailyProgress = [];
     localStorage.setItem(key, JSON.stringify(state));
+    await idb('readwrite', (store) => { store.put(workOrders, 'part:workOrders'); return {}; });
   }, { key: KEY, jobs: JOBS(CORA), estimates: ESTIMATES(CORA) });
 }
 
@@ -174,8 +205,9 @@ try {
     assert.equal(seat.testAccount, true, `${account.name}'s seat is not marked as a test account.`);
 
     const welcome = await view(page);
-    assert.ok(welcome.sidebar.includes('Estimator & work orders'), `${account.name} does not see the office work orders.`);
-    assert.ok(welcome.sidebar.includes('Sales associates den'), `${account.name} does not see the sales den.`);
+    const sideLinks = await page.locator('.sidebar a').evaluateAll((as) => as.map((a) => `${a.getAttribute('href') || ''} ${a.textContent || ''}`));
+    assert.ok(sideLinks.some((one) => one.includes('#/work-orders') && /Estimator & work orders/i.test(one)), `${account.name} does not see the office work orders.`);
+    assert.ok(sideLinks.some((one) => one.includes('#/sales-den') && /Sales associates den/i.test(one)), `${account.name} does not see the sales den.`);
     assert.ok(welcome.text.length > 40, `${account.name}'s welcome page is empty.`);
 
     await open(page, '#/quote-portal');
@@ -187,7 +219,7 @@ try {
     const den = await view(page);
     assert.ok(!/Restricted/.test(den.text), `${account.name} is locked out of the sales den.`);
     assert.ok(den.text.includes(account.name), `${account.name} is missing from the sales den.`);
-    assert.ok(den.text.includes(account.region), `${account.name}'s ${account.region} seat is missing from the sales den.`);
+    assert.ok(new RegExp(account.region, 'i').test(den.text), `${account.name}'s ${account.region} seat is missing from the sales den.`);
     console.log(`${account.name} signs in · ${account.refId} · ${account.region} seat · office pages open`);
   }
 
@@ -243,18 +275,45 @@ try {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     return String(state.customerSession || '').toLowerCase() === email;
   }, { key: KEY, email: CORA }, { timeout: 15_000 });
-  await customerPage.waitForTimeout(600);
+  /* Wait for the signup save to reach the customers record before seeding jobs. */
+  for (let i = 0; i < 50; i += 1) {
+    const stored = await customerPage.evaluate(async ({ key, email }) => {
+      const s = JSON.parse(localStorage.getItem(key) || '{}');
+      if ((s.customers || []).some((c) => c && String(c.email || '').toLowerCase() === email.toLowerCase())) return true;
+      return await new Promise((resolve) => {
+        try {
+          const req = indexedDB.open('tsf-demo-store', 1);
+          req.onsuccess = () => {
+            const db = req.result;
+            try {
+              const get = db.transaction('kv', 'readonly').objectStore('kv').get('part:customers');
+              get.onsuccess = () => resolve((Array.isArray(get.result) ? get.result : []).some((c) => c && String(c.email || '').toLowerCase() === email.toLowerCase()));
+              get.onerror = () => resolve(false);
+            } catch { resolve(false); }
+          };
+          req.onerror = () => resolve(false);
+          req.onblocked = () => resolve(false);
+          setTimeout(() => resolve(false), 1000);
+        } catch { resolve(false); }
+      });
+    }, { key: KEY, email: CORA });
+    if (stored) break;
+    await customerPage.waitForTimeout(100);
+  }
+  await customerPage.waitForTimeout(200);
 
   await seedJobs(customerPage);
   await customerPage.goto('about:blank');
-  await customerPage.goto(TARGET, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await customerPage.goto(`${TARGET}#/customer`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(customerPage);
-  await customerPage.waitForTimeout(800);
+  await customerPage.waitForFunction(() => /WELCOME,\s*CORA/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 15_000 }).catch(() => null);
+  await customerPage.waitForTimeout(300);
 
   const home = await view(customerPage);
-  assert.ok(home.sidebar.includes('YOUR HOME'), 'The customer portal has no home navigation.');
-  for (const office of ['Estimator & work orders', 'Company setup', 'Sales associates den', 'Escrow portal', 'Money']) {
-    assert.ok(!home.sidebar.includes(office), `The customer sidebar shows the office screen "${office}".`);
+  const customerSideLinks = await customerPage.locator('.sidebar a').evaluateAll((as) => as.map((a) => a.getAttribute('href') || ''));
+  assert.ok(customerSideLinks.some((href) => href.startsWith('#/customer')), 'The customer portal has no home navigation.');
+  for (const [office, href] of [['Estimator & work orders', '#/work-orders'], ['Company setup', '#/setup'], ['Sales associates den', '#/sales-den'], ['Escrow portal', '#/escrow'], ['Money', '#/money']]) {
+    assert.ok(!customerSideLinks.includes(href), `The customer sidebar shows the office screen "${office}".`);
   }
   assert.match(home.text, /WELCOME, CORA/i, `The customer home does not greet Cora: ${home.text.slice(0, 120)}`);
   assert.match(home.text, /12 Cora Court/i, 'The customer home does not show Cora\'s own job.');

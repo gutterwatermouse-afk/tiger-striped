@@ -1,6 +1,7 @@
 import { handleApi } from '../shared/api.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date());
 const baseWorkspace = () => ({
   version: 15, cleanSlate: true, resetEpoch: 'zero-epoch', ownerEmail: 'owner@test.local', ownerName: 'Owner',
   security: { requireTwoFactor: false },
@@ -38,7 +39,7 @@ const baseWorkspace = () => ({
     ],
     salesStaff: [{ id: 'S-1', name: 'Sales', email: 'sales@test.local', payroll: 999 }],
     workOrders: [
-      { id: 'WO-1', address: '1 Main St', city: 'Calgary', customer: 'Alice', customerEmail: 'alice@test.local', estimate: 10000, status: 'awarded', auction: { status: 'closed', winnerId: 'C-04', bids: [{ id: 'B1', contractorId: 'C-04', perBundle: 120, feePaid: 50 }, { id: 'B2', contractorId: 'C-05', perBundle: 115, feePaid: 50 }] }, contractorPaidAt: '2026-01-01', contractorHoldback: 100, contractorPaidAmount: 2000 },
+      { id: 'WO-1', address: '1 Main St', city: 'Calgary', customer: 'Alice', customerEmail: 'alice@test.local', estimate: 10000, status: 'awarded', contractorContract: { signedAt: '2026-01-01', contractorId: 'C-04' }, auction: { status: 'closed', winnerId: 'C-04', bids: [{ id: 'B1', contractorId: 'C-04', perBundle: 120, feePaid: 50 }, { id: 'B2', contractorId: 'C-05', perBundle: 115, feePaid: 50 }] }, contractorPaidAt: '2026-01-01', contractorHoldback: 100, contractorPaidAmount: 2000 },
       { id: 'WO-2', address: '2 Main St', city: 'Calgary', customer: 'Bob', customerEmail: 'bob@test.local', estimate: 12000, status: 'open', auction: { status: 'open', bids: [{ id: 'B3', contractorId: 'C-05', perBundle: 130, feePaid: 50 }, { id: 'B4', contractorId: 'C-04', perBundle: 125, feePaid: 50, note: 'mine' }], autoCutOptIn: { 'C-05': true, 'C-04': false } } },
       { id: 'WO-3', address: '3 Main St', city: 'Calgary', customer: 'Secret Customer', status: 'draft', estimate: 9999, auction: { status: 'open', bids: [] } },
     ],
@@ -149,7 +150,7 @@ wj2.auction.bids.find((b) => b.id === 'B4').perBundle = 110; // changed own bid
 wj2.auction.autoCutOptIn['C-04'] = true;
 // worker trying to add bid as other partner
 wj2.auction.bids = wj2.auction.bids.map((b) => b.id === 'B3' ? { ...b, perBundle: 1 } : b);
-workerWrite.roofing.safetySignoffs.push({ id: 'SF-NEW', woId: 'WO-1', name: 'W' }, { id: 'SF-BAD', woId: 'WO-2', name: 'W' });
+workerWrite.roofing.safetySignoffs.push({ id: 'SF-NEW', woId: 'WO-1', date: today, name: 'W', role: 'Foreman' }, { id: 'SF-BAD', woId: 'WO-2', date: today, name: 'W', role: 'Foreman' });
 workerWrite.roofing.dailyProgress.push({ id: 'P-NEW', woId: 'WO-1', pct: 60, contractorId: 'C-04' }, { id: 'P-BAD', woId: 'WO-2', pct: 99, contractorId: 'C-04' });
 workerWrite.roofing.crewLog.push({ id: 'CL-NEW', woId: 'WO-1' });
 workerWrite.messenger.threads[0].messages.push({ id: 'M-NEW', from: 'party', body: 'worker reply', author: 'W' });

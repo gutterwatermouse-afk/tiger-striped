@@ -103,9 +103,9 @@
         <div class="card">
           <div class="card-head"><h3>${icon("users")}Who has a role</h3></div>
           ${staff.length ? `<div class="col gap10 mt10">
-            ${staff.map((person) => `<div class="flex between gap10" style="align-items:center;border-top:1px solid rgba(255,255,255,.07);padding-top:8px">
-              <div><div class="small" style="font-weight:620">${esc(person.name)}</div><div class="tiny dim">${esc(person.email)}</div></div>
-              <div class="flex gap6" style="align-items:center">
+            ${staff.map((person) => `<div class="flex between gap10" style="align-items:center;border-top:1px solid rgba(255,255,255,.07);padding-top:8px;flex-wrap:wrap">
+              <div style="min-width:0;flex:1 1 140px"><div class="small" style="font-weight:620">${esc(person.name)}</div><div class="tiny dim">${esc(person.email)}</div></div>
+              <div class="flex gap6" style="align-items:center;flex-wrap:wrap">
                 <select data-role-person="${esc(person.email)}" style="max-width:150px">
                   <option value="">Whole ${esc((rolesBaseLabel[person.role] || person.role || "role").toLowerCase())} view</option>
                   ${named.map((role) => `<option value="${esc(role.name)}" ${people[person.email] === role.name ? "selected" : ""}>${esc(role.label)}</option>`).join("")}

@@ -138,6 +138,31 @@ export function d1Rows(db, { fallback = null, collections = MOVED } = {}) {
       .run();
   };
 
+  /* Many rows in one go: the database takes a batch of statements per call, so
+     a bulk import does not make one round trip for every row. */
+  const putMany = async (collection, items) => {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) return;
+    if (!moved.has(collection)) {
+      if (fallback && typeof fallback.putMany === 'function') return fallback.putMany(collection, list);
+      for (const item of list) await fallback.put(collection, item.key, item.text);
+      return;
+    }
+    await ready(collection);
+    const at = STAMP();
+    const sql = 'INSERT INTO office_rows (collection, key, body, at) VALUES (?, ?, ?, ?) ON CONFLICT(collection, key) DO UPDATE SET body = excluded.body, at = excluded.at';
+    if (typeof db.batch === 'function') {
+      for (let i = 0; i < list.length; i += 50) {
+        const chunk = list.slice(i, i + 50);
+        await db.batch(chunk.map((item) => db.prepare(sql).bind(collection, item.key, String(item.text), at)));
+      }
+      return;
+    }
+    for (const item of list) {
+      await db.prepare(sql).bind(collection, item.key, String(item.text), at).run();
+    }
+  };
+
   const del = async (collection, key) => {
     if (!moved.has(collection)) return fallback.del(collection, key);
     await ready(collection);
@@ -171,5 +196,5 @@ export function d1Rows(db, { fallback = null, collections = MOVED } = {}) {
     return { rows: taken, next: found.length > want ? taken[taken.length - 1].key : null, total: Number(counted && counted.n) || 0 };
   };
 
-  return { list, get, put, del, find };
+  return { list, get, put, putMany, del, find };
 }

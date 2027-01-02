@@ -146,7 +146,7 @@ try {
   let wonShown = '';
   for (let waited = 0; waited < 30_000; waited += 1_000) {
     wonShown = await page.evaluate(() => (document.querySelector('#app')?.innerText || ''));
-    if (/Jobs won/.test(wonShown)) break;
+    if (new RegExp(`Jobs won\\s*${trueWon}\\b`, 'i').test(wonShown)) break;
     await sleep(1_000);
   }
   assert.match(wonShown, new RegExp(`Jobs won\\s*${trueWon}\\b`, 'i'), `the jobs screen does not show ${trueWon} won jobs`);
@@ -159,7 +159,7 @@ try {
   let payShown = '';
   for (let waited = 0; waited < 30_000; waited += 1_000) {
     payShown = await page.evaluate(() => (document.querySelector('#app')?.innerText || ''));
-    if (/on payroll/.test(payShown)) break;
+    if (new RegExp(`${trueActive} on payroll`).test(payShown)) break;
     await sleep(1_000);
   }
   assert.match(payShown, new RegExp(`${trueActive} on payroll`), `the payroll screen does not show ${trueActive} on payroll`);

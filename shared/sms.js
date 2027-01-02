@@ -1,13 +1,16 @@
-// Text messages for sign-in codes. The site can use its own Twilio account, or
-// Textbelt's shared free key, which needs no signup and no key of its own. That
-// free key sends one text a day; `..._test` checks a send without sending. A
-// message goes out only when the text service accepts it, and every failure is
-// told to the office plainly, so nobody waits for a message that will not arrive.
-export function createSms({ accountSid = '', authToken = '', from = '', textbeltKey = 'textbelt' } = {}) {
+// Text messages for sign-in codes. The site must use its own Twilio account or a
+// paid Textbelt key set by the office. The free shared Textbelt key is no longer
+// used: it sends one text a day across all users and can expose the message and
+// number to a shared limit. Text messages stay off until a site key is set.
+// `..._test` checks a send without sending. A message goes out only when the
+// text service accepts it, and every failure is told to the office plainly, so
+// nobody waits for a message that will not arrive.
+export function createSms({ accountSid = '', authToken = '', from = '', textbeltKey = '' } = {}) {
   const twilio = Boolean(accountSid && authToken && from);
-  const key = String(textbeltKey || 'textbelt').trim() || 'textbelt';
-  const provider = twilio ? 'twilio' : 'textbelt';
-  const configured = true;
+  const supplied = String(textbeltKey || '').trim();
+  const key = supplied === 'textbelt' ? '' : supplied;
+  const provider = twilio ? 'twilio' : key ? 'textbelt' : 'none';
+  const configured = Boolean(twilio || key);
 
   const toE164 = (value) => {
     const digits = String(value || '').replace(/[^\d+]/g, '');
@@ -17,10 +20,12 @@ export function createSms({ accountSid = '', authToken = '', from = '', textbelt
     if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
     return digits;
   };
-  const keyLabel = () => (twilio ? 'site account' : key === 'textbelt' ? 'free shared key' : 'site key');
+  const keyLabel = () => (twilio ? 'site account' : key ? 'site key' : 'not set');
+  const offMessage = 'Text messages are off until the office sets a Twilio account or a paid Textbelt key.';
 
   const send = async ({ to, text }) => {
     const phone = toE164(to);
+    if (!configured) return { ok: false, channel: 'text', configured: false, mode: 'none', error: offMessage };
     if (!phone) return { ok: false, channel: 'text', configured: true, mode: provider, error: 'Add the mobile number the text should go to.' };
     try {
       if (twilio) {
@@ -56,6 +61,7 @@ export function createSms({ accountSid = '', authToken = '', from = '', textbelt
   // sends one, so the office can see the connection working without spending it.
   const status = async () => {
     if (twilio) return { ok: true, provider: 'twilio', configured: true, key: 'site account' };
+    if (!key) return { ok: true, provider: 'none', configured: false, key: 'not set', error: offMessage };
     try {
       const res = await fetch(`https://textbelt.com/quota/${encodeURIComponent(key)}`);
       const data = await res.json().catch(() => ({}));

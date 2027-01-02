@@ -263,7 +263,7 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
           <div class="tiny dim mt8">Premium and Signature are indicative allowances, not a final price. Your sales associate confirms the exact product, colour and total before anything changes.</div>
         </details>
         ${scopeFold(scopeStepsFor(e), { open: list2.indexOf(e) === 0, note: "Review the full process before you accept" })}
-        ${(e.photos || []).length ? `<div class="grid g4 mt10" style="gap:6px">${(e.photos || []).slice(0, 4).map((ph) => `<img src="${ph.data}" alt="${esc(ph.name || "Site photo")}" style="width:100%;height:72px;object-fit:cover;border-radius:8px" loading="lazy">`).join("")}</div>` : ""}
+        ${(e.photos || []).length ? `<div class="grid g4 mt10" style="gap:6px">${(e.photos || []).slice(0, 4).map((ph) => `<img src="${ph.data}" alt="${esc(ph.name || "Site photo")}" style="width:100%;height:72px;object-fit:cover;border-radius:8px" loading="lazy" decoding="async">`).join("")}</div>` : ""}
         <div class="btn-row mt14"><button class="btn ${e.signedAt ? "ghost" : "primary"} sm" data-action="cust-estimate-open" data-id="${esc(e.id)}">${icon(e.signedAt ? "eye" : "file")}${e.signedAt ? "Read accepted quote" : "Read &amp; accept"}</button>${e.studio3d?.sentAt ? `<a class="btn ghost sm" href="#/customer-3d/${esc(e.id)}">${icon("roof")}Open 3D Studio</a>` : ""}${e.woId ? `<a class="btn ghost sm" href="#/customer-progress/${esc(e.woId)}">${icon("hammer")}See the job progress</a>` : ""}<a class="btn ghost sm" href="#/customer-sales">${icon("chat")}Ask about an upgrade</a></div>
       </div>`).join("")}</div>` : `<div class="card"><div class="empty"><b>No quote has been sent yet</b>When your Tiger Striped estimator finishes your quote, it will appear here automatically. You can read it, see the site photos, review the full scope and accept it without leaving your portal.</div><a class="btn primary mt14" href="#/quote">${icon("send")}Request a quote</a></div>`}
 
@@ -1192,7 +1192,7 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
       ${mails.slice(0, 8).map((m) => `<details style="padding:10px 12px;border:1px solid var(--line);border-radius:10px" ${mails.indexOf(m) === 0 ? "open" : ""}>
         <summary style="cursor:pointer;list-style:none"><div class="between wrap" style="gap:6px"><span class="small" style="font-weight:620">${esc(m.subject)}</span><span class="tiny dim nowrap">${esc(fmtDateTime(m.at))}</span></div><div class="tiny dim mt4">${esc(m.stepLabel)} \xB7 to ${esc(m.to)}${m.auto ? " \xB7 sent automatically" : ""}</div></summary>
         <pre class="note mt10" style="white-space:pre-wrap;font:inherit;margin:0">${esc(m.body)}</pre>
-        ${(m.photos || []).length ? `<div class="grid g4 mt10" style="gap:6px">${m.photos.map((ph) => `<img src="${ph.data}" alt="${esc(ph.name)}" style="width:100%;height:82px;object-fit:cover;border-radius:8px" loading="lazy">`).join("")}</div>` : ""}
+        ${(m.photos || []).length ? `<div class="grid g4 mt10" style="gap:6px">${m.photos.map((ph) => `<img src="${ph.data}" alt="${esc(ph.name)}" style="width:100%;height:82px;object-fit:cover;border-radius:8px" loading="lazy" decoding="async">`).join("")}</div>` : ""}
       </details>`).join("")}
     </div>
     <div class="tiny dim mt10">A copy of this email is kept with the job and in your documents.</div>
@@ -1737,7 +1737,7 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
       const total = Number(wo.bundles) || 0;
       return total ? Math.max(0, Math.min(100, Math.round(done / total * 100))) : 0;
     };
-    const tilesOf = (r) => (r.photosData || []).map((src, i) => `<a href="${src}" target="_blank" rel="noopener" title="Open full size \xB7 ${esc((r.photos || [])[i] || "Progress photo")}"><img src="${src}" alt="Progress photo ${i + 1}" loading="lazy"></a>`).join("");
+    const tilesOf = (r) => (r.photosData || []).map((src, i) => `<a href="${src}" target="_blank" rel="noopener" title="Open full size \xB7 ${esc((r.photos || [])[i] || "Progress photo")}"><img src="${src}" alt="Progress photo ${i + 1}" loading="lazy" decoding="async"></a>`).join("");
     /* The homeowner's own copy of the picture email, kept on the same daily
        log the office reads. Only their own copy is here, never the office's. */
     const emailCopy = (r) => {
@@ -1800,7 +1800,7 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
       return `<div class="card mt18" id="customer-message">
         <div class="card-head"><h3>${icon("chat")}${readonly ? "The homeowner's replies" : "Message your crew"}</h3><div class="right">${badge(thread.length ? `${thread.length} message${thread.length === 1 ? "" : "s"}` : "Start the conversation", thread.length ? "ok" : "muted")}</div></div>
         <div class="small muted">${readonly ? "The replies the homeowner sends from their portal show here, word for word, as the crew sees them." : "Type below and send. Your crew sees it on the job and the same words go to them by email."}</div>
-        ${thread.length ? `<div class="chat mt12">${thread.slice(-4).map((m) => `<div class="msg ${m.from === "customer" ? "me" : ""}"><div><div class="who">${esc(m.author || (m.from === "customer" ? wo.customer : "Your crew"))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${esc(m.body)}${m.photoData ? `<div style="margin-top:8px"><a href="${m.photoData}" target="_blank" rel="noopener"><img src="${m.photoData}" alt="Picture in the message" style="max-width:240px;width:100%;border-radius:10px;border:1px solid var(--line)" loading="lazy"></a></div>` : ""}</div></div></div>`).join("")}</div>` : `<div class="note mt12">No messages yet. Ask the crew what you need to know.</div>`}
+        ${thread.length ? `<div class="chat mt12">${thread.slice(-4).map((m) => `<div class="msg ${m.from === "customer" ? "me" : ""}"><div><div class="who">${esc(m.author || (m.from === "customer" ? wo.customer : "Your crew"))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${esc(m.body)}${m.photoData ? `<div style="margin-top:8px"><a href="${m.photoData}" target="_blank" rel="noopener"><img src="${m.photoData}" alt="Picture in the message" style="max-width:240px;width:100%;border-radius:10px;border:1px solid var(--line)" loading="lazy" decoding="async"></a></div>` : ""}</div></div></div>`).join("")}</div>` : `<div class="note mt12">No messages yet. Ask the crew what you need to know.</div>`}
         ${readonly ? "" : `<form data-action="crew-chat-send" class="mt14">
           <input type="hidden" id="cc-wo" value="${esc(wo.id)}">
           <div class="field"><label for="cc-body">Your message</label><textarea id="cc-body" rows="3" placeholder="Type to your crew about the job\u2026"></textarea></div>
@@ -3033,6 +3033,7 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
         submitLabel: "Save details",
         action: "sales-customer-details-save",
         body: `${customerDetailsFields(c, myJobs(c)[0], { prefix: "scd", office: true })}
+        ${cfInputs(s2, "customer", c.customFields, "scd-cf")}
         <div class="note mt12">${icon("shield")} ${myJobs(c).length ? "An address change moves every job at it, its signed quote and its acceptance record, tells the assigned crew and flags the measurement for a re-check." : "No job is on file yet, so an address change is saved on the customer file only. The first job opened for them starts at this address."} The customer sees the same file in their portal.</div>
         <input type="hidden" id="scd-id" value="${esc(c.id)}">`
       });
@@ -3042,11 +3043,21 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
       if (!["sales", "admin"].includes(s2.role)) return closeModal();
       const c = (s2.customers || []).find((x) => x && x.id === val("scd-id"));
       if (!c) return closeModal();
+      const cfVals = cfReadValues(s2, "customer", "scd-cf");
       const result = await saveCustomerDetails(c, readCustomerDetails("scd"), { by: currentPersona().name || "The office" });
       if (!result.ok) return toast("Check the details", result.error, "warn");
+      const cfChanged = cfApplyValues(c, cfVals);
+      if (cfChanged) {
+        addAudit({ action: "Customer custom fields updated", subject: c.id, outcome: `${c.name} \xB7 custom fields saved` });
+        save();
+      }
       closeModal();
-      if (!result.changed) return toast("No change", "Those details already match the file.", "info");
-      toast("Customer details saved", detailsSavedToast(result), "ok");
+      if (!result.changed && !cfChanged) return toast("No change", "Those details already match the file.", "info");
+      if (result.changed) {
+        toast("Customer details saved", `${detailsSavedToast(result)}${cfChanged ? " \xB7 custom fields updated" : ""}`, "ok");
+      } else {
+        toast("Custom fields saved", `${c.name} \xB7 custom fields updated`, "ok");
+      }
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     },
     "cust-review-submit": () => {
@@ -3090,6 +3101,7 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
         submitLabel: "Work accepted",
         action: "cust-completion-submit",
         body: `<div class="note">${icon("shield")} <b>What your acceptance does.</b> It tells Tiger Striped the finished work is up to the contract and done in a good fashion. The completion money releases from escrow when Tiger Striped accepts too. After the release, a rating pop-up opens for the work and for Tiger Striped. If something is wrong, do not accept it \u2014 report it first and Tiger Striped must fix it.</div>
+        ${field({ label: "Signature \u2014 type your full legal name", id: "cca-name", value: lo.name || "", placeholder: "Type your full legal name", attrs: 'class="sig-input" autocomplete="off"', hint: "Typing your name here is your electronic signature, the same in-app signature you use for your contract." })}
         <label class="checkline mt12"><input type="checkbox" id="cca-inspect"> I have looked over the work and reviewed the daily photos and the closing note.</label>
         <label class="checkline mt10"><input type="checkbox" id="cca-standard"> The work is complete to the contract and a high standard, and I have no outstanding deficiency to report.</label>
         <label class="checkline mt10"><input type="checkbox" id="cca-warranty"> I understand that accepting the work does not waive the 30-year workmanship warranty or any other right I have.</label>
@@ -3102,10 +3114,13 @@ ${steps ? `<h3>Scope of work</h3><ul>${steps}</ul>` : ""}
       const w = myJobs(lo).find((x) => x.id === val("cca-wo"));
       if (!w) return closeModal();
       if (!checked("cca-inspect") || !checked("cca-standard") || !checked("cca-warranty")) return toast("Finish the acceptance checks", "Tick all three lines to accept the work.", "warn");
+      const sigName = String(val("cca-name") || "").trim();
+      if (sigName.length < 3) return toast("Enter your full legal name", "Type the name of the person accepting the work.", "warn");
       const at = (/* @__PURE__ */ new Date()).toISOString();
       w.completionAcceptance = w.completionAcceptance || {};
       w.completionAcceptance.customerAt = at;
       w.completionAcceptance.customerBy = lo.name;
+      w.completionAcceptance.customerSignature = signatureRecordFor({ name: sigName, at, role: "customer", email: lo.email || "", method: "In-app typed name \xB7 customer completion acceptance", agreed: "Inspection, standard and warranty checks ticked", text: `Completion acceptance ${w.id} \xB7 ${w.address || ""} \xB7 customer ${sigName} \xB7 ${at}` });
       addAudit({ action: "Customer accepted completed work", subject: w.id, outcome: `${lo.name} \xB7 Tiger Striped acceptance ${w.completionAcceptance.officeAt ? "recorded" : "still needed"} \xB7 material invoice ${materialInvoicePaidFor(w) ? "paid" : "unpaid"}` });
       save();
       const released = w.completionAcceptance.officeAt ? releaseEscrow(w, { by: lo.name }) : null;

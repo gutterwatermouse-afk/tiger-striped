@@ -465,10 +465,10 @@
       { h: "Sealed-bid auction, bidding rules and platform access", p: [
         `The Subcontractor bids on work orders through the Company's auction feed using a sealed bid at the posted price per unit for the trade. Bids remain sealed from other contractors until the auction closes. Bid fees are paid to the Company when a bid is placed, at the rate posted on the platform at the time of the bid, plus GST. A bid is an offer to perform the Work at that price and on these terms if awarded.`,
         `The Subcontractor must not rig, manipulate or share bids, must not collude with another contractor, must not bid on a job it is not licensed and insured to perform, and must not submit a bid below the posted floor or above the posted ceiling. The Company may reject an incomplete, non-compliant or suspicious bid, verify licences and insurance, and withdraw or re-award an auction in its reasonable discretion.`,
-        `The Company may suspend or remove a contractor from the roster and auction feed for a safety violation, a licence, insurance or WCB lapse, a rating at or below ${(typeof ROSTER_MIN_RATING === "number" ? ROSTER_MIN_RATING : 3.9).toFixed(1)} stars, repeated deficient work, non-payment of fees, dishonesty, collusion, or conduct that harms the Company, an Owner or another worker. The Subcontractor acknowledges that one partner subscription covers the contractor regardless of crew size and that the Company does not guarantee any volume of work.`
+        `The Company may suspend or remove a contractor from the roster and auction feed for a safety violation, a licence, insurance or WCB lapse, a rating at or below ${(typeof ROSTER_MIN_RATING === "number" ? ROSTER_MIN_RATING : 3.9).toFixed(1)} stars, repeated deficient work, non-payment of fees, dishonesty, collusion, or conduct that harms the Company, an Owner or another worker. The Subcontractor acknowledges that partner crew seats follow crew size \u2014 1 seat $400 a month for up to 4 workers, 2 seats $800 a month for up to 8 workers, and the 3+ seat package at $2,500 a month for 12+ workers (which also covers crews of 9 to 11) \u2014 and that the Company does not guarantee any volume of work.`
       ] },
       { h: "Partner subscription, fees and platform services", p: [
-        `The Subcontractor pays the partner subscription of ${money(typeof SUB_PER_SEAT === "number" ? SUB_PER_SEAT : 400)} per month plus 5% GST (${money(round2((typeof SUB_PER_SEAT === "number" ? SUB_PER_SEAT : 400) * 1.05))} per month) for access to the partner portal, auction feed, work orders, job chat, safety forms, payment records and document library. One subscription covers the contractor regardless of crew size. The first two weeks from the hire date are free, and billing starts after that on the Company's billing run.`,
+        `The Subcontractor pays the partner crew seat plan of 1 seat $400 a month for up to 4 workers, 2 seats $800 a month for up to 8 workers, or the 3+ seat package at $2,500 a month for 12+ workers (which also covers crews of 9 to 11), plus 5% GST, for access to the partner portal, auction feed, work orders, job chat, safety forms, payment records and document library. The first two weeks from the hire date are free, and billing starts after that on the Company's billing run.`,
         `The subscription may be paid from the Subcontractor's funds held by the Company or by the payment method on file. A failed payment may cause the subscription and bidding access to be suspended after written notice. The Company may change the subscription fee on thirty (30) days' written notice; the Subcontractor may cancel before the change takes effect. Fees are non-refundable except where required by law or stated in this Agreement.`,
         `The Subcontractor may be offered an optional main partner appointment at ${money(2500)} per month plus GST, subject to the Company's separate written approval, which carries the platform features described in the portal without changing the independent status or the job terms of this Agreement. The Company may suspend or terminate platform access under this Agreement without relieving either Party of obligations that accrued before suspension.`
       ] },
@@ -1265,7 +1265,9 @@
   };
   var salesTerms = (app, ref) => {
     const company = contractCompany();
-    const seat = typeof SALES_SEAT === "number" ? SALES_SEAT : 400;
+    const salesCount = Math.max(1, ((typeof get === "function" ? get()?.roofing?.salesStaff : null) || []).length || 1);
+    const salesPlan = typeof salesTeamPlanFor === "function" ? salesTeamPlanFor(salesCount) : { seats: salesCount <= 1 ? 1 : salesCount <= 2 ? 2 : 3, fee: salesCount <= 1 ? 400 : salesCount <= 2 ? 800 : 2500, tier: salesCount <= 1 ? "1 seat" : salesCount <= 2 ? "2 seats" : "3+ seats", range: salesCount <= 1 ? "1 salesman" : salesCount <= 2 ? "2 salesmen" : "3+ salesmen" };
+    const seat = salesPlan.fee;
     const seatGst = gstOn(seat);
     const pct = Math.round((typeof SALES_COMMISSION_PCT === "number" ? SALES_COMMISSION_PCT : 0.08) * 100);
     const region = String(app.city || "Calgary").trim() || "Calgary";
@@ -1298,7 +1300,7 @@
         `Commission is paid by direct deposit or the payment method on file with the Company's billing run, together with a statement showing the job, sold price, commission rate and amount. The Sales Associate must report any commission error within thirty (30) days after the statement.`
       ] },
       { h: "Sales seat subscription and billing", p: [
-        `The Sales Associate pays a sales seat subscription of ${money(seat)} per month plus 5% GST (${money(round2(seat + seatGst))} per month) for the sales seat, which covers the sales portal, quote inbox, sales desk, customer files, pricing tools and document library. The first two weeks from the hire date are free, and billing starts after that on the Company's billing run.`, 
+        `The Sales Associate pays the sales team seat plan for the current team of ${salesCount} salesman${salesCount === 1 ? "" : "men"}: ${salesPlan.tier} (${salesPlan.range}) at ${money(seat)} per month plus 5% GST (${money(round2(seat + seatGst))} per month). Sales seats follow the size of the sales team: 1 salesman is 1 seat at ${money(400)} a month, 2 salesmen are 2 seats at ${money(800)} a month, and 3+ salesmen are 3 seats at the ${money(2500)} package. The plan covers the sales portal, quote inbox, sales desk, customer files, pricing tools and document library. The first two weeks from the hire date are free, and billing starts after that on the Company's billing run.`, 
         `The seat fee is separate from commission and is not credited against commission. The Company may charge the seat fee to the payment method on file or deduct it from commission or other funds payable to the Sales Associate after written notice. The Company may suspend platform access for non-payment after written notice. The Company may change the seat fee on thirty (30) days' written notice, and the Sales Associate may end this Agreement before the change takes effect. Fees are non-refundable except where required by law.`
       ] },
       { h: "Sales tax (GST)", p: [
@@ -1358,7 +1360,9 @@
   var salesAgreementText = (app, ref, signature, signedAt, onBehalf2 = null) => {
     const company = contractCompany();
     const signed = Boolean(signedAt);
-    const seat = typeof SALES_SEAT === "number" ? SALES_SEAT : 400;
+    const salesCount = Math.max(1, ((typeof get === "function" ? get()?.roofing?.salesStaff : null) || []).length || 1);
+    const salesPlan = typeof salesTeamPlanFor === "function" ? salesTeamPlanFor(salesCount) : { seats: salesCount <= 1 ? 1 : salesCount <= 2 ? 2 : 3, fee: salesCount <= 1 ? 400 : salesCount <= 2 ? 800 : 2500, tier: salesCount <= 1 ? "1 seat" : salesCount <= 2 ? "2 seats" : "3+ seats" };
+    const seat = salesPlan.fee;
     const pct = Math.round((typeof SALES_COMMISSION_PCT === "number" ? SALES_COMMISSION_PCT : 0.08) * 100);
     const region = String(app.city || "Calgary").trim() || "Calgary";
     const clauses = [...salesTerms(app, ref), ...onBehalfClause(onBehalf2, "Sales Associate")];
@@ -1377,7 +1381,7 @@
         ["Region", `${region}, Alberta`],
         ["Trade coverage", "All trades offered on the Tiger Striped platform"],
         ["Commission", `${pct}% of the pre-GST sold price actually collected`],
-        ["Seat fee", `${money(seat)} per month plus 5% GST (${money(round2(seat + gstOn(seat)))} per month)`],
+        ["Sales team seat plan", `${salesPlan.tier} (${salesPlan.range}) \u00B7 ${money(seat)} per month plus 5% GST (${money(round2(seat + gstOn(seat)))} per month)`],
         ["Free trial", "First 2 weeks from hire date"],
         ["Term", "Month to month; 14 days' written notice"]
       ],
@@ -1397,20 +1401,21 @@
         ] },
         ...onBehalfBlock(onBehalf2, `Sales Associate - ${app.contact || app.company || ""}`)
       ],
-      note: `Sales associate agreement EMP-${app.id}. ${pct}% commission on the pre-GST sold price actually collected; seat fee ${money(seat)} per month plus GST; first two weeks free; month-to-month with 14 days' written notice. Signed ${signed ? `by ${signature} on ${fmtDateTime(signedAt)}` : "pending signature"}. Template version ${CONTRACT_TEMPLATE_VERSION}; prepared for review by legal counsel and not legal advice.`
+      note: `Sales associate agreement EMP-${app.id}. ${pct}% commission on the pre-GST sold price actually collected; sales team seat plan ${salesPlan.tier} (${salesPlan.range}) at ${money(seat)} per month plus GST; first two weeks free; month-to-month with 14 days' written notice. Signed ${signed ? `by ${signature} on ${fmtDateTime(signedAt)}` : "pending signature"}. Template version ${CONTRACT_TEMPLATE_VERSION}; prepared for review by legal counsel and not legal advice.`
     });
   };
   var foremanTerms = (app, ref) => {
     const company = contractCompany();
     const gstReg = company.gst ? ` The Company's GST registration number is ${company.gst}.` : "";
-    const subFee = typeof SUB_PER_SEAT === "number" ? SUB_PER_SEAT : 400;
-    const subGst = gstOn(subFee);
     const mainFee = 2500;
     const rating = (typeof ROSTER_MIN_RATING === "number" ? ROSTER_MIN_RATING : 3.9).toFixed(1);
     const partner = String(app.company || app.contact || "the Partner").trim();
     const contact = String(app.contact || "").trim();
     const city = String(app.city || "Calgary").trim() || "Calgary";
     const crew = Number(app.crew) || Number(ref?.crew) || 4;
+    const subPlan = typeof partnerSeatPlanFor === "function" ? partnerSeatPlanFor({ crew }) : { seats: crew <= 4 ? 1 : crew <= 8 ? 2 : 3, fee: crew <= 4 ? 400 : crew <= 8 ? 800 : 2500, tier: crew <= 4 ? "1 seat" : crew <= 8 ? "2 seats" : "3+ seats", range: crew <= 4 ? "up to 4 workers" : crew <= 8 ? "up to 8 workers" : "12+ workers" };
+    const subFee = subPlan.fee;
+    const subGst = gstOn(subFee);
     const trade = String(app.trade || "roofing");
     const tradeLabel = trade === "solar" ? "solar PV" : trade === "roofing" ? "roofing" : (typeof tradeOf === "function" ? tradeOf(trade).label.toLowerCase() : trade);
     const email = String(app.email || app.contactEmail || "").trim();
@@ -1438,7 +1443,7 @@
         `The Company does not guarantee any number of work orders, bid wins, revenue or profit. The Partner acknowledges that the Company's customer pricing, takeoffs, supplier rates and auction data are confidential and must not be shared with any other contractor or customer.`
       ] },
       { h: "Partner subscription, fees and main partner option", p: [
-        `The Partner pays the Partner Subscription of ${money(subFee)} per month plus 5% GST (${money(round2(subFee + subGst))} per month) for the partner subscription, regardless of crew size. The first two weeks from the hire date are free, and billing starts after that on the Company's billing run. The subscription covers the partner portal, auction feed, work orders, job chat, safety forms, payment records and document library for the Partner.`, 
+        `The Partner pays the Partner crew seat plan for ${crew} worker${crew === 1 ? "" : "s"}: ${subPlan.tier} (${subPlan.range}) at ${money(subFee)} per month plus 5% GST (${money(round2(subFee + subGst))} per month). Crew seats follow crew size: 1 seat ${money(400)} a month for up to 4 workers, 2 seats ${money(800)} a month for up to 8 workers, and the 3+ seat package at ${money(2500)} a month for 12+ workers (which also covers crews of 9 to 11). The first two weeks from the hire date are free, and billing starts after that on the Company's billing run. The plan covers the partner portal, auction feed, work orders, job chat, safety forms, payment records and document library for the Partner.`, 
         `The Partner Subscription may be paid from the Partner's funds held by the Company after a job or by the payment method on file. If a payment fails, the Company may suspend bidding access and platform access after written notice. The Company may change the Partner Subscription on thirty (30) days' written notice; the Partner may end this Agreement before the change takes effect. Fees are non-refundable except where required by law or stated in this Agreement.`, 
         `The Partner may be offered an optional main partner appointment at ${money(mainFee)} per month plus GST, subject to the Company's separate written approval, which carries the platform features and priority described in the portal. A main partner appointment does not change the Partner's independent status or any Job Agreement term and may be ended on thirty (30) days' written notice. Bid Fees, the Partner Subscription and any other fee are separate from the Job Agreement price and may be set off against funds payable to the Partner after written particulars.`,
         `Sales tax: GST is charged at 5% under the Excise Tax Act (Canada) on the Partner Subscription, on each Bid Fee and on any main partner appointment.${gstReg} The labour price in each Job Agreement is stated before GST. The Partner charges GST on its Proper Invoices only if it is registered for GST and gives the Company its GST registration number before any GST is paid. Each Party is responsible for its own income tax and remittances.`
@@ -1504,10 +1509,11 @@
   var foremanAgreementText = (app, ref, signature, signedAt, onBehalf2 = null) => {
     const company = contractCompany();
     const signed = Boolean(signedAt);
-    const subFee = typeof SUB_PER_SEAT === "number" ? SUB_PER_SEAT : 400;
     const mainFee = 2500;
     const rating = (typeof ROSTER_MIN_RATING === "number" ? ROSTER_MIN_RATING : 3.9).toFixed(1);
     const crew = Number(app.crew) || Number(ref?.crew) || 4;
+    const subPlan = typeof partnerSeatPlanFor === "function" ? partnerSeatPlanFor({ crew }) : { seats: crew <= 4 ? 1 : crew <= 8 ? 2 : 3, fee: crew <= 4 ? 400 : crew <= 8 ? 800 : 2500, tier: crew <= 4 ? "1 seat" : crew <= 8 ? "2 seats" : "3+ seats", range: crew <= 4 ? "up to 4 workers" : crew <= 8 ? "up to 8 workers" : "12+ workers" };
+    const subFee = subPlan.fee;
     const city = String(app.city || "Calgary").trim() || "Calgary";
     const trade = String(app.trade || "roofing");
     const tradeLabel = trade === "solar" ? "Solar PV" : trade === "roofing" ? "Roofing" : (typeof tradeOf === "function" ? tradeOf(trade).label : trade);
@@ -1528,7 +1534,7 @@
         ["Crew size", `${crew} worker${crew === 1 ? "" : "s"}`],
         ["Primary trade", tradeLabel],
         ["Trade coverage", "All trades posted on the auction feed where certified, qualified and insured"],
-        ["Partner subscription", `${money(subFee)} per month plus 5% GST (${money(round2(subFee + gstOn(subFee)))} per month), one subscription regardless of crew size`],
+        ["Partner crew seat plan", `${subPlan.tier} (${subPlan.range}) \u00B7 ${money(subFee)} per month plus 5% GST (${money(round2(subFee + gstOn(subFee)))} per month)`],
         ["Free trial", "First 2 weeks from hire date"],
         ["Optional main partner appointment", `${money(mainFee)} per month plus GST, subject to separate written approval`],
         ["Rating standard", `Removal from roster at ${rating} stars or below`],
@@ -1551,6 +1557,6 @@
         ] },
         ...onBehalfBlock(onBehalf2, `Partner - ${app.company || app.contact || ""}`)
       ],
-      note: `Partner subcontractor and subscription agreement AGR-${app.id}. ${money(subFee)} per month plus GST, one subscription regardless of crew size; first two weeks free; sealed-bid auction access; separate Job Agreement required for every work order; thirty (30) year workmanship warranty; ${rating}-star rating standard. Signed ${signed ? `by ${signature} on ${fmtDateTime(signedAt)}` : "pending signature"}. Template version ${CONTRACT_TEMPLATE_VERSION}; prepared for review by legal counsel and not legal advice.`
+      note: `Partner subcontractor and subscription agreement AGR-${app.id}. Partner crew seat plan ${subPlan.tier} (${subPlan.range}) at ${money(subFee)} per month plus GST; first two weeks free; sealed-bid auction access; separate Job Agreement required for every work order; thirty (30) year workmanship warranty; ${rating}-star rating standard. Signed ${signed ? `by ${signature} on ${fmtDateTime(signedAt)}` : "pending signature"}. Template version ${CONTRACT_TEMPLATE_VERSION}; prepared for review by legal counsel and not legal advice.`
     });
   };

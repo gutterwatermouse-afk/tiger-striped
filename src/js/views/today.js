@@ -4,6 +4,14 @@
   var estimateAccepted = (e) => Boolean(e.signedAt || e.quoteAcceptedAt);
   var myCustomer = (s2) => (s2.customers || []).find((c) => String(c.email || "").toLowerCase() === String(s2.customerSession || "").toLowerCase()) || null;
   var alertsFor = (s2) => (s2.alerts || []).filter((a) => {
+    /* Driver tracking and geofence alerts go only to office roles and the
+       assigned driver. Check this before the generic role filter, which would
+       hide them from the assigned contractor. */
+    if (a.driverId) {
+      const driver = typeof tdActiveDriverForView === "function" ? tdActiveDriverForView(s2) : null;
+      const driverVisible = typeof tdAlertDriverVisible === "function" ? tdAlertDriverVisible(a, s2, driver) : (["admin", "sales"].includes(s2.role) ? (!a.roles || a.roles.includes(s2.role)) : Boolean(driver && driver.id === a.driverId));
+      if (driverVisible !== null) return driverVisible;
+    }
     if (a.roles && !a.roles.includes(s2.role)) return false;
     if (s2.role === "contractor" && officeMoneyAlert(a)) return false;
     /* A crew login sees only notices written for crew. Office and partner

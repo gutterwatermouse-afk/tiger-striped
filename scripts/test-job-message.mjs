@@ -119,9 +119,28 @@ async function seed(page) {
 }
 
 async function readMessageState(page) {
-  return page.evaluate(({ key, id }) => {
+  return page.evaluate(async ({ key, id }) => {
+    const part = (name) => new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('tsf-demo-store', 1);
+        req.onupgradeneeded = () => { try { req.result.createObjectStore('kv'); } catch {} };
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            if (!db.objectStoreNames.contains('kv')) return resolve(null);
+            const get = db.transaction('kv', 'readonly').objectStore('kv').get(name);
+            get.onsuccess = () => resolve(get.result ?? null);
+            get.onerror = () => resolve(null);
+          } catch { resolve(null); }
+        };
+        req.onerror = () => resolve(null);
+        setTimeout(() => resolve(null), 1000);
+      } catch { resolve(null); }
+    });
     const state = JSON.parse(localStorage.getItem(key) || '{}');
-    const w = (state.roofing?.workOrders || []).find((x) => x && x.id === id);
+    const stored = await part('part:workOrders');
+    const rows = Array.isArray(stored) && stored.length ? stored : (state.roofing?.workOrders || []);
+    const w = rows.find((x) => x && x.id === id);
     return {
       chat: Array.isArray(w?.crewChat) ? w.crewChat : [],
       mails: (state.roofing?.emails || []).filter((m) => m && m.woId === id),
@@ -157,11 +176,12 @@ try {
   await page.fill('#jm-body', TEXT);
   await page.setInputFiles('#jm-photo', { name: 'problem.png', mimeType: 'image/png', buffer: Buffer.from(PHOTO, 'base64') });
   await page.locator('form[data-action="job-message-send"] button[type="submit"]').click();
-  await page.waitForFunction(({ key, id }) => {
-    const state = JSON.parse(localStorage.getItem(key) || '{}');
-    const w = (state.roofing?.workOrders || []).find((x) => x && x.id === id);
-    return Array.isArray(w?.crewChat) && w.crewChat.length === 1;
-  }, { key: KEY, id: WO }, { timeout: 15_000 });
+  let waitedChat = 0;
+  for (let waited = 0; waited < 30_000; waited += 500) {
+    waitedChat = (await readMessageState(page)).chat.length;
+    if (waitedChat === 1) break;
+    await page.waitForTimeout(500);
+  }
 
   let out = await readMessageState(page);
   assert.equal(out.chat.length, 1, `The message saved ${out.chat.length} times.`);
@@ -192,7 +212,7 @@ try {
   }, TEXT, { timeout: 15_000 });
   const shown = (await page.locator('#job-message').innerText()).replace(/\s+/g, ' ');
   assert.ok(shown.includes(TEXT), `The job card does not show the message: ${shown.slice(0, 240)}`);
-  assert.ok(/1 message\b/.test(shown), `The job card does not count the message: ${shown.slice(0, 240)}`);
+  assert.ok(/1 message\b/i.test(shown), `The job card does not count the message: ${shown.slice(0, 240)}`);
   assert.ok(await page.locator('#job-message img[alt="Picture in the message"]').count(), 'The job card does not show the picture on the message.');
 
   await page.goto('about:blank');
@@ -234,11 +254,11 @@ try {
   await page.fill('#customer-message #cc-body', REPLY);
   await page.setInputFiles('#customer-message #cc-photo', { name: 'problem-reply.png', mimeType: 'image/png', buffer: Buffer.from(PHOTO, 'base64') });
   await page.locator('#customer-message form[data-action="crew-chat-send"] button[type="submit"]').click();
-  await page.waitForFunction(({ key, id }) => {
-    const state = JSON.parse(localStorage.getItem(key) || '{}');
-    const w = (state.roofing?.workOrders || []).find((x) => x && x.id === id);
-    return Array.isArray(w?.crewChat) && w.crewChat.some((m) => m.from === 'customer');
-  }, { key: KEY, id: WO }, { timeout: 15_000 });
+  for (let waited = 0; waited < 30_000; waited += 500) {
+    const seen = await readMessageState(page);
+    if (seen.chat.some((m) => m.from === 'customer')) break;
+    await page.waitForTimeout(500);
+  }
 
   out = await readMessageState(page);
   assert.equal(out.chat.length, 2, `The conversation has ${out.chat.length} messages instead of the crew message and the reply.`);
@@ -279,7 +299,7 @@ try {
   const shownJob = (await page.locator('#job-message').innerText()).replace(/\s+/g, ' ');
   assert.ok(shownJob.includes(REPLY), `The job does not show the reply: ${shownJob.slice(0, 260)}`);
   assert.equal(await page.locator('#job-message img[alt="Picture in the message"]').count(), 2, 'The job does not show both pictures.');
-  assert.ok(/2 messages\b/.test(shownJob), `The job does not count the reply: ${shownJob.slice(0, 260)}`);
+  assert.ok(/2 messages\b/i.test(shownJob), `The job does not count the reply: ${shownJob.slice(0, 260)}`);
   console.log('the crew sees the reply on the job');
 
   /* ---- The office sees the homeowner's portal replies, read only. ---- */

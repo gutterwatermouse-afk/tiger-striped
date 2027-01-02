@@ -106,7 +106,7 @@
   };
   /* Puts the pitch and roof type the keyless AI sees on the overhead picture onto
      the roof preview only (tb870). The estimate, quote or work order is changed
-     only when the Blueprint and 3D drawings are good button is pressed. Returns
+     only when the Blueprint is good button is pressed. Returns
      the list of things it changed, for the on-screen AI note. */
   var satcamApplyAiRoof = (scope, data) => {
     const state = SATCAM[scope];
@@ -222,8 +222,8 @@
     if (!state) return "";
     if (!state.saved) {
       return `<div class="satcam-bp roof-plan-preview satcam-bp-empty" data-sat-bp-panel>
-        <b>Blueprint and 3D drawings</b>
-        <div class="tiny">Take a picture of the roof from the top view, then press Use this photo. The blueprint and 3D drawings are made from that picture and shown here. Measurements and materials change only after you press Blueprint and 3D drawings are good.</div>
+        <b>Blueprint</b>
+        <div class="tiny">Take a picture of the roof from the top view, then press Use this photo. The blueprint is made from that picture and shown here. Measurements and materials change only after you press Blueprint is good.</div>
       </div>`;
     }
     const savedBp = state.savedMeta && state.savedMeta.blueprint && Array.isArray(state.savedMeta.blueprint.ring) && state.savedMeta.blueprint.ring.length >= 3 ? state.savedMeta.blueprint : null;
@@ -232,7 +232,7 @@
     const b = ring.length >= 3 ? satcamGeometry(scope) : null;
     if (!b || !b.geo) {
       return `<div class="satcam-bp roof-plan-preview satcam-bp-empty" data-sat-bp-panel>
-        <b>Blueprint and 3D drawings</b>
+        <b>Blueprint</b>
         <div class="tiny">No roof outline was found for this address, so there is no blueprint to draw yet. Type the full street address with the city and press Find property, or press AI draw roof outline above, then take the picture again.</div>
       </div>`;
     }
@@ -295,43 +295,15 @@
     const runsText = [runs.ridgeLF ? `Ridge ${Math.round(runs.ridgeLF)} LF` : "", runs.hipLF ? `Hips ${Math.round(runs.hipLF)} LF` : "", runs.valleyLF ? `Valleys ${Math.round(runs.valleyLF)} LF` : "", runs.eavesLF ? `Eaves ${Math.round(runs.eavesLF)} LF` : "", runs.rakesLF ? `Rakes ${Math.round(runs.rakesLF)} LF` : ""].filter(Boolean).join(" \xB7 ");
     const overlayOn = state.showOverlay !== false;
     const note = state.estimated || state.foundOption?.estimated === true ? " \xB7 estimated outline" : "";
-    const modelNote = planSvg ? " \xB7 same 3D Roof Studio model" : "";
-    let img3d = "";
-    try {
-      if (typeof roofDrawImages === "function") {
-        const drawPlan = {
-          ring: ring.map((p) => ({ lat: Number(p.lat), lon: Number(p.lon) })),
-          pitch: b.pitch,
-          roofType: b.roofType,
-          overhangFt: b.overhang,
-          roofSqFt,
-          planSqFt,
-          footprintSqFt: Math.round(Number(s3 ? s3.footprintSqFt : g.planSqFt) || 0),
-          squares,
-          ridgeLF: runs.ridgeLF || 0,
-          hipLF: runs.hipLF || 0,
-          valleyLF: runs.valleyLF || 0,
-          eavesLF: runs.eavesLF || 0,
-          rakesLF: runs.rakesLF || 0,
-          estimated: state.estimated === true || state.foundOption?.estimated === true,
-          typeLabel: state.foundOption?.typeLabel || "Roof from the overhead picture",
-          addressLabel: state.foundOption?.addressLabel || state.foundAddress || state.address || ""
-        };
-        const imgs = roofDrawImages(drawPlan);
-        img3d = imgs && imgs.roof3d && imgs.roof3d.data ? imgs.roof3d.data : "";
-      }
-    } catch (err) {
-      img3d = "";
-    }
     const goodBlock = state.goodDone
-      ? `<div class="satcam-good"><span class="satcam-good-done">${icon("check")}Blueprint and 3D drawings are good</span><span class="tiny dim">Approved. The measurements and materials are updated.</span></div>`
-      : `<div class="satcam-good"><button class="btn sm primary" type="button" data-sat-good>Blueprint and 3D drawings are good</button><span class="tiny dim">Measurements and materials update only after you press this button.</span></div>`;
+      ? `<div class="satcam-good"><span class="satcam-good-done">${icon("check")}Blueprint is good</span><span class="tiny dim">Approved. The measurements and materials are updated.</span></div>`
+      : `<div class="satcam-good"><button class="btn sm primary" type="button" data-sat-good>Blueprint is good</button><span class="tiny dim">Measurements and materials update only after you press this button.</span></div>`;
     return `<div class="satcam-bp roof-plan-preview" data-sat-bp-panel>
       <div class="satcam-bp-head">
-        <div><b>Blueprint and 3D drawings from your photo</b><span class="satcam-bp-sub">${planSqFt.toLocaleString("en-CA")} sq ft top view \xB7 ${roofSqFt.toLocaleString("en-CA")} sq ft roof \xB7 ${b.pitch}/12${state.foundOption?.pitchSource === "calgary-3d" ? " (City 3D roof model)" : ""} \xB7 ${squares} squares${modelNote}${note}</span></div>
+        <div><b>Blueprint from your photo</b><span class="satcam-bp-sub">${planSqFt.toLocaleString("en-CA")} sq ft top view \xB7 ${roofSqFt.toLocaleString("en-CA")} sq ft roof \xB7 ${b.pitch}/12${state.foundOption?.pitchSource === "calgary-3d" ? " (City 3D roof model)" : ""} \xB7 ${squares} squares${note}</span></div>
         <button class="btn xs ghost" type="button" data-sat-overlay>${overlayOn ? "Hide on picture" : "Show on picture"}</button>
       </div>
-      ${planSvg ? `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Roof blueprint from the 3D roof model with the length of every side">
+      ${planSvg ? `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Roof blueprint from the roof model with the length of every side">
         <rect width="${W}" height="${H}" rx="10" fill="#06182a"/>
         ${typeof r3SvgDefs === "function" ? r3SvgDefs() : ""}
         ${planSvg.svg}
@@ -344,7 +316,6 @@
       </svg>`}
       <div class="rpp-runs">${runsText || "Roof runs come from the overhead outline."}</div>
       <div class="satcam-bp-legend"><span><i class="lg-eave"></i>Eave</span><span><i class="lg-ridge"></i>Ridge</span><span><i class="lg-hip"></i>Hip</span><span><i class="lg-valley"></i>Valley</span><span><i class="lg-rake"></i>Rake</span></div>
-      ${img3d ? `<figure class="satcam-bp-3d"><img src="${img3d}" alt="3D roof drawing made from the picture of the roof" loading="lazy" decoding="async"><figcaption>3D drawing from your picture</figcaption></figure>` : ""}
       ${goodBlock}
     </div>`;
   };
@@ -488,7 +459,7 @@
     if (review) {
       review.hidden = !pending;
       if (pending) {
-        review.innerHTML = `<img src="${pending.data}" alt="Top view of the roof ready to use">
+        review.innerHTML = `<img src="${pending.data}" alt="Top view of the roof ready to use" loading="lazy" decoding="async">
           <div class="satcam-review-bar">
             <div><b>Top view ready</b><span class="tiny dim">${pending.width} \u00D7 ${pending.height} px \u00B7 ${satcamCoordText(pending.lat, pending.lon)}</span></div>
             <div class="btn-row">
@@ -518,8 +489,8 @@
         const meta = state.savedMeta || {};
         const where = Number.isFinite(Number(meta.lat)) && Number.isFinite(Number(meta.lon)) ? ` \u00B7 ${satcamCoordText(Number(meta.lat), Number(meta.lon))}` : "";
         savedBox.innerHTML = `<div class="satcam-saved-box">
-          <img src="${state.saved}" alt="Saved top view of the house">
-          <div><b>Top view saved</b><div class="tiny dim">${Number(meta.width) || SATCAM_CAP_W} \u00D7 ${Number(meta.height) || SATCAM_CAP_H} px${where} \u00B7 ${state.goodDone ? "Blueprint and 3D drawings are good." : "Check the blueprint and 3D drawings below."}</div></div>
+          <img src="${state.saved}" alt="Saved top view of the house" loading="lazy" decoding="async">
+          <div><b>Top view saved</b><div class="tiny dim">${Number(meta.width) || SATCAM_CAP_W} \u00D7 ${Number(meta.height) || SATCAM_CAP_H} px${where} \u00B7 ${state.goodDone ? "Blueprint is good." : "Check the blueprint below."}</div></div>
         </div>`;
       } else {
         savedBox.innerHTML = "";
@@ -584,7 +555,7 @@
         <div style="font-weight:650;font-size:16px">Top view of the house from live satellite</div>
       </div>
     </div>
-    <div class="small muted mb10">Type the property address above, then press <b>Find property</b>. The top view of the house appears. Drag the picture or use the zoom buttons to center and zoom the roof, then press the circle to take a picture. Press <b>Use this photo</b>. The blueprint and 3D drawings are made from that picture and shown below. If they look right, press <b>Blueprint and 3D drawings are good</b> \u2014 only then do the measurements and materials update.</div>
+    <div class="small muted mb10">Type the property address above, then press <b>Find property</b>. The top view of the house appears. Drag the picture or use the zoom buttons to center and zoom the roof, then press the circle to take a picture. Press <b>Use this photo</b>. The blueprint is made from that picture and shown below. If it looks right, press <b>Blueprint is good</b> \u2014 only then do the measurements and materials update.</div>
     <div class="satcam-bar">
       <button class="btn sm primary" type="button" data-sat-find>Find property</button>
       <span class="satcam-coords" data-sat-coords>Coordinates: waiting for an address</span>
@@ -1218,12 +1189,12 @@
     if (before && after && before.roofSqFt !== after.roofSqFt) bits.push(`Roof area ${Number(before.roofSqFt).toLocaleString("en-CA")} \u2192 ${Number(after.roofSqFt).toLocaleString("en-CA")} sq ft.`);
     if (after) bits.push(`${after.planSqFt.toLocaleString("en-CA")} sq ft top view \xB7 ${after.squares} squares \xB7 ${after.pitch}/12 ${after.roofType}.`);
     ai.hint = bits.join(" ");
-    ai.note = data.note ? `AI outline: ${data.note}` : "The blueprint preview now uses the AI outline. Take the picture, press Use this photo, then press Blueprint and 3D drawings are good to update the job.";
+    ai.note = data.note ? `AI outline: ${data.note}` : "The blueprint preview now uses the AI outline. Take the picture, press Use this photo, then press Blueprint is good to update the job.";
     satcamStatus(scope, `AI drew the roof outline \xB7 ${after ? `${Number(after.roofSqFt).toLocaleString("en-CA")} sq ft roof` : "outline ready"}${satcamAdmin() && ai.label ? ` \xB7 ${ai.label}` : ""}`, "ok");
     satcamPaintHost(scope);
     satcamDrawNow(state);
     /* tb870: the outline only changes the blueprint preview. Measurements and
-       materials change when Blueprint and 3D drawings are good is pressed. */
+       materials change when Blueprint is good is pressed. */
     return data;
   };
   var satcamAiApply = (scope) => {
@@ -1382,7 +1353,7 @@
       state.pitchSource = foundOption?.pitchSource || "";
       state.roofType = foundOption?.roofType || state.roofType || "";
       /* tb870: the City 3D pitch stays on the blueprint preview. The estimate pitch
-         changes only when Blueprint and 3D drawings are good is pressed. */
+         changes only when Blueprint is good is pressed. */
       state.roofOverhang = Number.isFinite(Number(foundOption?.overhangFt))
         ? Number(foundOption.overhangFt)
         : (typeof RP_OVERHANG_FT === "number" ? RP_OVERHANG_FT : 1.5);
@@ -1483,8 +1454,8 @@
     satcamDrawNow(state);
   };
 
-  /* tb870: the blueprint and 3D drawings are only approved here, with the
-     Blueprint and 3D drawings are good button. This is the only place the
+  /* tb870: the blueprint is only approved here, with the
+     Blueprint is good button. This is the only place the
      estimate, quote or work order measurements and materials change. */
   var satcamConfirmGood = (scope) => {
     const state = SATCAM[scope];
@@ -1505,7 +1476,7 @@
     state.goodDone = true;
     state.bpSig = "";
     satcamPaintHost(scope);
-    satcamStatus(scope, "Blueprint and 3D drawings are good. Measurements and materials are updated.", "ok");
+    satcamStatus(scope, "Blueprint is good. Measurements and materials are updated.", "ok");
     if (typeof state.onBlueprint === "function") {
       try {
         state.onBlueprint(bp, goodMeta);
@@ -1648,7 +1619,7 @@
         state.goodDone = false;
         state.bpSig = "";
         satcamPaintHost(scope);
-        satcamStatus(scope, "Photo saved. Check the blueprint and 3D drawings below. If they are good, press Blueprint and 3D drawings are good to update the measurements and materials.", "ok");
+        satcamStatus(scope, "Photo saved. Check the blueprint below. If it looks good, press Blueprint is good to update the measurements and materials.", "ok");
         if (typeof state.onAccept === "function") state.onAccept(data, state.savedMeta);
         return;
       }

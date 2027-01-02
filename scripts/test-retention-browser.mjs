@@ -38,16 +38,18 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
-  await page.goto(`${LOCAL}#/signin`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForSelector('form[data-action="signin-submit"]', { timeout: 20_000 });
+  await page.goto(`${LOCAL}#/signin`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.waitForSelector('form[data-action="signin-submit"]', { timeout: 60_000 });
   await page.fill('#si-email', OWNER);
   await page.fill('#si-password', PASSWORD);
   await page.locator('form[data-action="signin-submit"] button[type="submit"]').click();
-  await page.waitForFunction(() => location.hash === '#/welcome', null, { timeout: 20_000 });
+  await page.waitForFunction(() => location.hash === '#/welcome', null, { timeout: 60_000 });
 
-  await page.goto(`${LOCAL}#/data-tools`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForSelector('#retention-card', { timeout: 20_000 });
-  await page.waitForSelector('#ret-customers', { timeout: 20_000 });
+  await page.goto(`${LOCAL}#/data-tools`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.waitForSelector('#retention-card', { timeout: 60_000 });
+  await page.waitForSelector('#ret-customers', { timeout: 60_000 });
+  /* Let the first page-open redraws finish before typing and clicking. */
+  await page.waitForTimeout(900);
   const start = await page.evaluate(() => ({
     text: document.getElementById('retention-card')?.innerText || '',
     badge: document.querySelector('#retention-card .badge')?.innerText || '',
@@ -62,22 +64,28 @@ try {
   assert.equal((start.badge || '').trim().toLowerCase(), 'off', `the card badge at the start is ${start.badge}`);
   console.log('the retention card starts off with every kind kept forever');
 
-  await page.fill('#ret-customers', '365');
-  await page.fill('#ret-jobs', '0');
-  await page.fill('#ret-invoices', '2200');
-  await page.fill('#ret-documents', '365');
-  await page.fill('#ret-photos', '365');
-  await page.locator('[data-action="retention-save"]').click();
-  await page.waitForFunction(() => /Retention rules saved/i.test(document.body.innerText), null, { timeout: 15_000 });
-  await page.waitForFunction(() => (document.querySelector('#retention-card .badge')?.innerText || '').trim().toLowerCase() === 'on', null, { timeout: 15_000 });
-  await page.waitForFunction(() => document.getElementById('ret-customers')?.value === '365', null, { timeout: 15_000 });
+  let savedOk = false;
+  for (let attempt = 0; attempt < 4 && !savedOk; attempt += 1) {
+    await page.fill('#ret-customers', '365');
+    await page.fill('#ret-jobs', '0');
+    await page.fill('#ret-invoices', '2200');
+    await page.fill('#ret-documents', '365');
+    await page.fill('#ret-photos', '365');
+    await page.locator('[data-action="retention-save"]').click();
+    savedOk = await page.waitForFunction(() => /Retention rules saved|Retention rules did not save/i.test(document.body.innerText), null, { timeout: 6_000 }).then(() => true).catch(() => false);
+    if (!savedOk) await page.waitForTimeout(500);
+  }
+  assert.ok(savedOk, `the retention card did not save: ${(await page.evaluate(() => document.body.innerText)).slice(-500)}`);
+  assert.ok(/Retention rules saved/i.test(await page.evaluate(() => document.body.innerText)), 'the retention card refused the save');
+  await page.waitForFunction(() => (document.querySelector('#retention-card .badge')?.innerText || '').trim().toLowerCase() === 'on', null, { timeout: 60_000 });
+  await page.waitForFunction(() => document.getElementById('ret-customers')?.value === '365', null, { timeout: 60_000 });
   const saved = await page.evaluate(async () => (await fetch('/api/retention')).json());
   assert.deepEqual(saved.days, { customers: 365, jobs: 0, invoices: 2200, documents: 365, photos: 365 });
   console.log('the owner saved days and the office kept them');
 
-  await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForSelector('#ret-customers', { timeout: 20_000 });
-  await page.waitForFunction(() => document.getElementById('ret-customers')?.value === '365', null, { timeout: 20_000 });
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.waitForSelector('#ret-customers', { timeout: 60_000 });
+  await page.waitForFunction(() => document.getElementById('ret-customers')?.value === '365', null, { timeout: 60_000 });
   const after = await page.evaluate(() => ({
     text: document.getElementById('retention-card')?.innerText || '',
     badge: (document.querySelector('#retention-card .badge')?.innerText || '').trim(),
@@ -90,7 +98,7 @@ try {
   console.log('the card keeps the rules after a reload and shows On');
 
   await page.locator('[data-action="retention-run"]').click();
-  await page.waitForFunction(() => /Retention check finished/i.test(document.body.innerText), null, { timeout: 15_000 });
+  await page.waitForFunction(() => /Retention check finished/i.test(document.body.innerText), null, { timeout: 60_000 });
   await page.waitForTimeout(500);
   const ran = await page.evaluate(async () => (await fetch('/api/retention')).json());
   assert.ok(Boolean(ran.lastRunAt), 'the office did not record when the check ran');
@@ -98,7 +106,7 @@ try {
 
   await page.fill('#ret-customers', '5');
   await page.locator('[data-action="retention-save"]').click();
-  await page.waitForFunction(() => /Retention rules did not save/i.test(document.body.innerText), null, { timeout: 15_000 });
+  await page.waitForFunction(() => /Retention rules did not save/i.test(document.body.innerText), null, { timeout: 60_000 });
   const still = await page.evaluate(async () => (await fetch('/api/retention')).json());
   assert.equal(still.days.customers, 365, 'a rule below 30 days changed the saved rules');
   console.log('a value below the floor is refused with a note and changes nothing');

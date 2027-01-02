@@ -71,6 +71,7 @@
     try {
       localStorage.setItem("tsf-reno-assist-web", renoAssistWebOn ? "1" : "0");
     } catch (err) {}
+    if (typeof accountDataPut === "function") accountDataPut("reno.assistWeb", Boolean(renoAssistWebOn));
   }
 
   function renoAssistHistoryPairs() {
@@ -1202,6 +1203,26 @@
         renoAssistRenderMessages();
       }
     }
+  }
+
+  /* The deep web switch follows the account to another device. */
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("reno.assistWeb", {
+      apply: (value) => {
+        if (typeof value !== "boolean") return;
+        renoAssistWebOn = value;
+        try { localStorage.setItem("tsf-reno-assist-web", value ? "1" : "0"); } catch (err) {}
+        try { renoAssistUpdateWebUI(); } catch (err) {}
+      },
+      read: () => {
+        try {
+          const raw = localStorage.getItem("tsf-reno-assist-web");
+          return raw === "1" ? true : raw === "0" ? false : null;
+        } catch (err) {
+          return null;
+        }
+      },
+    });
   }
 
   if (typeof window !== "undefined") {

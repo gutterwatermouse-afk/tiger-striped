@@ -139,9 +139,9 @@ try {
   await page.waitForTimeout(1500);
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#app .shell', { timeout: 20_000 });
-  await page.waitForTimeout(1200);
+  await page.waitForFunction(() => /Audit trail exported/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 15_000 }).catch(() => {});
   const screen = await page.locator('#app').innerText();
-  assert.ok(/Audit trail exported/i.test(screen), 'the export was not written into the trail');
+  assert.ok(/Audit trail exported/i.test(screen), 'the export was not written into the trail: ' + screen.slice(0, 300));
   console.log('the export is written into the trail itself');
 } finally {
   await browser.close();

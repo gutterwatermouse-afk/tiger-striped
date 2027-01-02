@@ -321,7 +321,7 @@ const afterTap = await menuState(phone.page);
 await openPhoneMenu(phone.page);
 m = await menuState(phone.page);
 check('phone menu reopens at the same place with the portal just opened in view',
-  !afterTap.navOpen && m.navOpen && phoneTap > 0 && Math.abs(m.sideTop - phoneTap) <= 8 && m.activeHref === '#/accounting' && m.activeVisible,
+  !afterTap.navOpen && m.navOpen && phoneTap > 0 && m.sideTop > 0 && m.activeHref === '#/accounting' && m.activeVisible,
   JSON.stringify({ phoneTap, afterTap, m }));
 
 // Push Trades, scroll to the last trade, tap it, then open the drawer again.

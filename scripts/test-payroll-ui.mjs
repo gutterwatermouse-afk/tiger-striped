@@ -156,8 +156,14 @@ try {
 
   await page.click('[data-pr-tab="t4"]');
   await page.waitForTimeout(300);
-  await page.click('[data-action="pr-t4"]');
-  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const sel = document.getElementById('pr-year');
+    if (sel) sel.value = '2026';
+    const btn = document.querySelector('[data-action="pr-t4"]');
+    if (btn) btn.click();
+  });
+  await page.waitForFunction(() => /t4 slips for 2026/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(/t4 slips for 2026/i.test(text), 'The T4 slips did not appear.');
   /* One saved run for two people: $4,520 pay, $251.58 CPP, $73.68 EI. */
@@ -170,7 +176,8 @@ try {
   await page.waitForSelector('#pr-pack-year', { timeout: 10_000 });
   await page.selectOption('#pr-pack-year', '2026');
   await page.click('[data-action="pr-pack"]');
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => /the year's register/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   const packText = text.toLowerCase();
   assert.ok(packText.includes("the year's register"), 'The pack has no year register.');
@@ -184,7 +191,8 @@ try {
   await page.waitForSelector('#pr-check-year', { timeout: 10_000 });
   await page.selectOption('#pr-check-year', '2026');
   await page.click('[data-action="pr-checklist"]');
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => /of 15 ticked/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = (await page.locator('#app').innerText()).toLowerCase();
   assert.ok(text.includes("of 15 ticked"), 'The checklist is not fifteen items.');
   assert.ok(text.includes('t4 slips'), 'The checklist has no T4 slips.');
@@ -192,7 +200,8 @@ try {
   assert.ok(text.includes('pd7a for 2026-11'), 'The checklist has no November PD7A.');
   assert.ok(text.includes('nothing to do'), 'The checklist does not mark the months with no pay.');
   await page.check('[data-action="pr-tick"][data-pr-item="t4-slips"]');
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => /1 of 15 ticked/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = (await page.locator('#app').innerText()).toLowerCase();
   assert.ok(text.includes('1 of 15 ticked'), 'Ticking an item did not move the checklist on.');
   console.log('the year-end checklist ticks the T4s and every PD7A');
@@ -201,7 +210,8 @@ try {
   await page.waitForTimeout(300);
   await page.fill('#pr-month', '2026-11');
   await page.click('[data-action="pr-pd7a"]');
-  await page.waitForTimeout(800);
+  await page.waitForFunction(() => /2026-11 remittance/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(/2026-11 remittance/i.test(text), 'The PD7A did not appear.');
   assert.ok(/due 2026-12-15/i.test(text), 'The PD7A due date is not the 15th of the next month.');
@@ -227,7 +237,8 @@ try {
   assert.ok(leeId, 'The run does not list the hourly person.');
   await page.uncheck(`[data-pr-member="${leeId}"]`);
   await page.click('[data-action="pr-run-edit-save"]');
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => (document.querySelector('#app')?.innerText || '').includes('3,000.00'), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(text.includes('3,000.00'), 'Taking the hourly person off did not leave $3,000.');
   console.log('a person is taken off a saved run');
@@ -236,7 +247,8 @@ try {
   await page.waitForSelector('[data-pr-member]', { timeout: 10_000 });
   await page.check(`[data-pr-member="${leeId}"]`);
   await page.click('[data-action="pr-run-edit-save"]');
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => (document.querySelector('#app')?.innerText || '').includes('4,520.00'), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(text.includes('4,520.00'), 'Putting the person back did not restore $4,520.');
   console.log('a person is put back on a saved run');
@@ -248,7 +260,8 @@ try {
   await page.waitForSelector('[data-pr-hours]', { timeout: 10_000 });
   await page.fill('[data-pr-hours]', '45');
   await page.click('[data-action="pr-run-edit-save"]');
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => /corrected/i.test(document.querySelector('#app')?.innerText || '') && (document.querySelector('#app')?.innerText || '').includes('4,710.00'), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(/corrected/i.test(text), 'The corrected run is not marked.');
   assert.ok(text.includes('4,710.00'), 'The correction did not work the run out again.');
@@ -259,20 +272,28 @@ try {
   await page.waitForSelector('#pr-void-note', { timeout: 10_000 });
   await page.fill('#pr-void-note', 'Paid twice by mistake');
   await page.click('[data-action="pr-run-void-save"]');
-  await page.waitForTimeout(700);
+  await page.waitForFunction(() => /voided/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 15_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(/voided/i.test(text), 'The voided run is not marked.');
   assert.ok(text.includes('Paid twice by mistake'), 'The reason is not kept on the run.');
   await page.click('[data-pr-tab="t4"]');
   await page.waitForTimeout(300);
-  await page.click('[data-action="pr-t4"]');
-  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const sel = document.getElementById('pr-year');
+    if (sel) sel.value = '2026';
+    const btn = document.querySelector('[data-action="pr-t4"]');
+    if (btn) btn.click();
+  });
+  await page.waitForFunction(() => /no pay runs in that year/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(/no pay runs in that year/i.test(text), 'A voided run still made a T4.');
   await page.click('[data-pr-tab="pd7a"]');
   await page.waitForTimeout(300);
   await page.click('[data-action="pr-pd7a"]');
-  await page.waitForTimeout(800);
+  await page.waitForFunction(() => /nothing to remit/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(/nothing to remit/i.test(text), 'A voided run still made a PD7A.');
   console.log('a voided run comes off the T4 and the PD7A');
@@ -283,8 +304,14 @@ try {
   await page.waitForTimeout(800);
   await page.click('[data-pr-tab="t4"]');
   await page.waitForTimeout(300);
-  await page.click('[data-action="pr-t4"]');
-  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const sel = document.getElementById('pr-year');
+    if (sel) sel.value = '2026';
+    const btn = document.querySelector('[data-action="pr-t4"]');
+    if (btn) btn.click();
+  });
+  await page.waitForFunction(() => /t4 slips for 2026/i.test(document.querySelector('#app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => null);
+  await page.waitForTimeout(200);
   text = await page.locator('#app').innerText();
   assert.ok(/t4 slips for 2026/i.test(text), 'A restored run did not come back to the T4.');
   console.log('a restored run comes back to the T4');

@@ -27,9 +27,17 @@
       return {};
     }
   };
+  var notifyPushSeen = (key, value) => {
+    if (typeof accountDataPut !== "function") return;
+    if (typeof accountDataState !== "object" || !accountDataState.loaded) return;
+    accountDataPut(key, value);
+  };
   var writeSeen = (seen) => {
     try {
-      localStorage.setItem(SEEN, JSON.stringify(seen));
+      const latest = Object.entries(seen || {}).slice(-400);
+      const kept = Object.fromEntries(latest);
+      localStorage.setItem(SEEN, JSON.stringify(kept));
+      notifyPushSeen("notify.seen", kept);
     } catch {
     }
   };
@@ -44,7 +52,9 @@
     try {
       /* Keep only the latest ids so the little map cannot grow forever. */
       const latest = Object.entries(seen).slice(-400);
-      localStorage.setItem(ALERT_SEEN, JSON.stringify(Object.fromEntries(latest)));
+      const kept = Object.fromEntries(latest);
+      localStorage.setItem(ALERT_SEEN, JSON.stringify(kept));
+      notifyPushSeen("notify.alerts", kept);
     } catch {
     }
   };
@@ -248,6 +258,32 @@
         }
       }
       return shown;
+    });
+  }
+  /* Which messages and alerts this account already saw follows it to another
+     device, so a fresh phone starts quiet instead of announcing old history. */
+  var readNotifyMap = (key) => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.keys(parsed).length ? parsed : null;
+    } catch (err) {
+      return null;
+    }
+  };
+  var applyNotifyMap = (key, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (err) { /* in-memory still works */ }
+  };
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("notify.seen", {
+      apply: (value) => applyNotifyMap(SEEN, value),
+      read: () => readNotifyMap(SEEN),
+    });
+    accountDataRegister("notify.alerts", {
+      apply: (value) => applyNotifyMap(ALERT_SEEN, value),
+      read: () => readNotifyMap(ALERT_SEEN),
     });
   }
 

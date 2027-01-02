@@ -244,7 +244,7 @@ try {
   let sheetText = '';
   for (let waited = 0; waited < 30_000; waited += 1_000) {
     sheetText = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
-    if (/Cash flow/i.test(sheetText) && /Customer receipts/i.test(sheetText)) break;
+    if (/Cash flow/i.test(sheetText) && /Customer receipts/i.test(sheetText) && /Statement feed\s*\$290/i.test(sheetText)) break;
     await paper.click().catch(() => null);
     await sleep(1_000);
   }

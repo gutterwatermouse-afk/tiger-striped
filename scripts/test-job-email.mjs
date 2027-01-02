@@ -111,10 +111,39 @@ try {
   console.log('the job shows the customer email from their file');
 
   /* The same job after the office takes the email off the customer's file. */
-  await page.evaluate((key) => {
+  await page.evaluate(async (key) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     state.customers = (state.customers || []).map((c) => ({ ...c, email: '' }));
     localStorage.setItem(key, JSON.stringify(state));
+    /* The customers list lives in its own record on the device, so the email
+       has to come off that copy too or the reload reads the old address back. */
+    await new Promise((resolve) => {
+      const request = indexedDB.open('tsf-demo-store', 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('kv')) request.result.createObjectStore('kv');
+      };
+      request.onerror = resolve;
+      request.onblocked = resolve;
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('kv')) return resolve();
+        const tx = db.transaction('kv', 'readwrite');
+        const store = tx.objectStore('kv');
+        const get = store.get('part:customers');
+        get.onsuccess = () => {
+          const held = Array.isArray(get.result) ? get.result : [];
+          const clean = held.map((c) => ({ ...c, email: '' }));
+          store.put(clean, 'part:customers');
+          if (Array.isArray(state.customers) && state.customers.length === 0) {
+            state.customers = clean;
+            localStorage.setItem(key, JSON.stringify(state));
+          }
+        };
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      };
+    });
   }, KEY);
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/job/${WO}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });

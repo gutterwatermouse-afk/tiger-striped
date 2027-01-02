@@ -32,6 +32,18 @@
     const account = typeof askAccountKey === "function" ? askAccountKey() : "guest";
     return `tsf-atlas-prefs-v1:${account}:${role}`;
   }
+  function atlasCleanPrefs(loaded) {
+    const ids = ATLAS_ASSISTANTS.map((a) => a.id);
+    const picked = loaded && Array.isArray(loaded.assistants) ? loaded.assistants.filter((id) => ids.includes(id)) : ids;
+    const notes = loaded && Array.isArray(loaded.notes)
+      ? loaded.notes
+        .map((note) => (typeof note === "string" ? { text: note, at: "" } : note))
+        .filter((note) => note && typeof note.text === "string" && note.text.trim())
+        .map((note) => ({ text: note.text.trim().slice(0, 240), at: String(note.at || "") }))
+        .slice(-20)
+      : [];
+    return { assistants: picked.length ? picked : ids, notes };
+  }
   function atlasLoadPrefs() {
     const key = atlasStorageKey();
     if (key === atlasPrefsKeyNow) return atlasPrefsState;
@@ -43,20 +55,33 @@
     } catch (err) {
       loaded = null;
     }
-    const ids = ATLAS_ASSISTANTS.map((a) => a.id);
-    const picked = loaded && Array.isArray(loaded.assistants) ? loaded.assistants.filter((id) => ids.includes(id)) : ids;
-    const notes = loaded && Array.isArray(loaded.notes)
-      ? loaded.notes
-        .map((note) => (typeof note === "string" ? { text: note, at: "" } : note))
-        .filter((note) => note && typeof note.text === "string" && note.text.trim())
-        .map((note) => ({ text: note.text.trim().slice(0, 240), at: String(note.at || "") }))
-        .slice(-20)
-      : [];
-    atlasPrefsState = { assistants: picked.length ? picked : ids, notes };
+    atlasPrefsState = atlasCleanPrefs(loaded);
     return atlasPrefsState;
   }
   function atlasSavePrefs() {
     try { localStorage.setItem(atlasStorageKey(), JSON.stringify(atlasPrefsState)); } catch (err) { /* in-memory still works */ }
+    if (typeof accountDataPut === "function") accountDataPut("atlas.prefs", atlasPrefsState);
+  }
+  function atlasApplyServerPrefs(value) {
+    const key = atlasStorageKey();
+    atlasPrefsState = atlasCleanPrefs(value);
+    atlasPrefsKeyNow = key;
+    try { localStorage.setItem(key, JSON.stringify(atlasPrefsState)); } catch (err) { /* in-memory still works */ }
+  }
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("atlas.prefs", {
+      apply: atlasApplyServerPrefs,
+      read: () => {
+        try {
+          const raw = localStorage.getItem(atlasStorageKey());
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === "object" ? parsed : null;
+        } catch (err) {
+          return null;
+        }
+      },
+    });
   }
   function atlasNotes() {
     return atlasLoadPrefs().notes.map((note) => note.text);

@@ -76,7 +76,7 @@ try {
   await page.goto(`${LOCAL}/#/access-review`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#sso-config', { timeout: 20_000 });
   await page.waitForFunction(() => /accounts on file/i.test(document.getElementById('app')?.innerText || ''), null, { timeout: 20_000 });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(1500);
   const before = await page.evaluate(() => ({
     enabled: document.getElementById('sso-enabled')?.checked,
     redirect: document.getElementById('sso-redirect-uri')?.value,
@@ -84,14 +84,18 @@ try {
   assert.equal(before.enabled, false, 'single sign-on started on');
   assert.equal(before.redirect, `${LOCAL}/api/sso/callback`, `callback address shows ${before.redirect}`);
 
-  await page.fill('#sso-label', 'Test Company');
-  await page.fill('#sso-issuer', idp.issuer);
-  await page.fill('#sso-client-id', CLIENT_ID);
-  await page.fill('#sso-client-secret', CLIENT_SECRET);
-  await page.fill('#sso-domains', 'test.local');
-  await page.check('#sso-enabled');
   const savedResponse = page.waitForResponse((res) => res.url().includes('/api/sso/config') && res.request().method() === 'POST', { timeout: 15_000 });
-  await page.locator('[data-action="sso-config-save"]').click();
+  await page.evaluate(({ issuer, clientId, clientSecret }) => {
+    const put = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
+    put('sso-label', 'Test Company');
+    put('sso-issuer', issuer);
+    put('sso-client-id', clientId);
+    put('sso-client-secret', clientSecret);
+    put('sso-domains', 'test.local');
+    const on = document.getElementById('sso-enabled');
+    if (on) on.checked = true;
+    document.querySelector('[data-action="sso-config-save"]').click();
+  }, { issuer: idp.issuer, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
   const saveAnswer = await savedResponse;
   const saveBody = await saveAnswer.text();
   assert.equal(saveAnswer.status(), 200, `saving single sign-on answered ${saveAnswer.status()}: ${saveBody}`);

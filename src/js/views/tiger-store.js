@@ -703,7 +703,7 @@
   var tsItemExtraPhotosPreviewHtml = (list) => {
     const rows = (Array.isArray(list) ? list : []).filter(Boolean);
     if (!rows.length) return `<span class="tiny dim">No extra photos yet.</span>`;
-    return `<div class="ts-item-photos-preview">${rows.map((src, i) => `<div class="ts-item-extra-photo"><img src="${esc(src)}" alt="Extra photo ${i + 1}"><button type="button" data-action="tiger-store-item-extra-photo-remove" data-id="${i}">Remove</button></div>`).join("")}</div>`;
+    return `<div class="ts-item-photos-preview">${rows.map((src, i) => `<div class="ts-item-extra-photo"><img src="${esc(src)}" alt="Extra photo ${i + 1}" loading="lazy" decoding="async"><button type="button" data-action="tiger-store-item-extra-photo-remove" data-id="${i}">Remove</button></div>`).join("")}</div>`;
   };
   var tsItemFormExtraPhotos = () => {
     const hid = document.getElementById("ts-item-photos-data");
@@ -1586,7 +1586,7 @@
     const imageSrc = useB && ab.imageB ? ab.imageB : (ad.image || "");
     const videoSrc = useB && ab.videoB ? ab.videoB : (ad.video || "");
     const posterSrc = useB ? (ab.videoPosterB || ab.imageB || ad.videoPoster || ad.image || "") : (ad.videoPoster || ad.image || "");
-    const img = imageSrc ? `<img class="ts-ad-img" src="${esc(imageSrc)}" alt="${esc(business)} advertisement picture" loading="lazy">` : "";
+    const img = imageSrc ? `<img class="ts-ad-img" src="${esc(imageSrc)}" alt="${esc(business)} advertisement picture" loading="lazy" decoding="async">` : "";
     const video = videoSrc ? `<video class="ts-ad-video" controls playsinline preload="metadata"${posterSrc ? ` poster="${esc(posterSrc)}"` : ""} src="${esc(videoSrc)}" aria-label="${esc(business)} advertisement video"></video>` : "";
     const audio = ad.audio ? `<audio class="ts-ad-audio" controls preload="metadata" src="${esc(ad.audio)}" aria-label="${esc(business)} advertisement audio"></audio>` : "";
     const brandStyle = `background:${accent};color:${contrast}`;
@@ -1599,7 +1599,7 @@
     if (plat === "tiktok") {
       const ttVideo = videoSrc ? `<video class="ts-ad-video ts-ad-tt-video" autoplay muted loop playsinline preload="metadata" src="${esc(videoSrc)}"${posterSrc ? ` poster="${esc(posterSrc)}"` : ""} aria-label="${esc(business)} advertisement video"></video>` : "";
       const frameMedia = videoSrc
-        ? `${ttVideo}${imageSrc ? `<img class="ts-ad-img ts-ad-tt-photo" src="${esc(imageSrc)}" alt="${esc(business)} advertisement picture" loading="lazy">` : ""}`
+        ? `${ttVideo}${imageSrc ? `<img class="ts-ad-img ts-ad-tt-photo" src="${esc(imageSrc)}" alt="${esc(business)} advertisement picture" loading="lazy" decoding="async">` : ""}`
         : imageSrc ? img : `<div class="ts-ad-placeholder">${TS_AD_SOCIAL_ICONS.play}<span>Video ad</span></div>`;
       return `<article ${common}>
         <div class="ts-ad-tt-frame">
@@ -1610,7 +1610,7 @@
             <span class="ts-ad-tt-action"><i>${TS_AD_SOCIAL_ICONS.comment}</i><b>318</b></span>
             <span class="ts-ad-tt-action"><i>${TS_AD_SOCIAL_ICONS.bookmark}</i><b>1,020</b></span>
             <span class="ts-ad-tt-action"><i>${TS_AD_SOCIAL_ICONS.share}</i><b>Share</b></span>
-            <span class="ts-ad-tt-disc">${posterSrc ? `<img src="${esc(posterSrc)}" alt="">` : TS_AD_SOCIAL_ICONS.music}</span>
+            <span class="ts-ad-tt-disc">${posterSrc ? `<img src="${esc(posterSrc)}" alt="" loading="lazy" decoding="async">` : TS_AD_SOCIAL_ICONS.music}</span>
           </div>
           <div class="ts-ad-tt-bottom">
             <div class="ts-ad-tt-user"><b>@${esc(business.toLowerCase().replace(/[^a-z0-9]+/g, ""))}</b><span class="ts-ad-sponsored">Sponsored</span></div>
@@ -2127,7 +2127,7 @@
       const off = item.active === false;
       const stock = tigerStoreStock(item.stock);
       return `<tr data-admin-item="${esc(item.id)}" data-active="${off ? "0" : "1"}" data-price="${tigerStoreCash(item.price) || ""}" data-xp="${tigerStoreXp(item.xp) || ""}" data-stock="${stock === null ? "" : stock}" data-photo="${item.photo ? "1" : "0"}">
-              <td class="small"><div class="flex gap8" style="align-items:center">${item.photo ? `<img class="ts-store-thumb" src="${esc(item.photo)}" alt="">` : ""}<div><b>${esc(item.name)}</b><div class="tiny dim">${esc(item.id)}</div></div></div></td>
+              <td class="small"><div class="flex gap8" style="align-items:center">${item.photo ? `<img class="ts-store-thumb" src="${esc(item.photo)}" alt="" loading="lazy" decoding="async">` : ""}<div><b>${esc(item.name)}</b><div class="tiny dim">${esc(item.id)}</div></div></div></td>
               <td class="small">${esc(item.category || "Other")}</td>
               <td class="r num">${tigerStoreCash(item.price) ? money(item.price) : `<span class="tiny dim">Not set</span>`}</td>
               <td class="r num">${tigerStoreXp(item.xp) ? `${numFmt(item.xp)} XP` : `<span class="tiny dim">Not set</span>`}</td>
@@ -2397,10 +2397,10 @@
       ? `<span class="ts-product-photo-count" id="ts-product-photo-count" aria-live="polite">${pick + 1} / ${gallery.length}</span>`
       : "";
     const photoHtml = photoSrc
-      ? `<button class="ts-product-photo-btn" type="button" data-action="tiger-store-photo-open" data-id="${esc(item.id)}" data-photo-index="${pick}" id="ts-product-zoom-btn" title="Zoom photo" aria-label="Zoom photo: ${esc(item.name || "Tiger Striped item")}"><img class="ts-product-photo" id="ts-product-main-photo" src="${esc(photoSrc)}" alt="${esc(item.name || "Tiger Striped item")}"><span class="ts-photo-zoom-pill">${icon("search")}Tap to zoom</span>${photoCountHtml}</button>`
+      ? `<button class="ts-product-photo-btn" type="button" data-action="tiger-store-photo-open" data-id="${esc(item.id)}" data-photo-index="${pick}" id="ts-product-zoom-btn" title="Zoom photo" aria-label="Zoom photo: ${esc(item.name || "Tiger Striped item")}"><img class="ts-product-photo" id="ts-product-main-photo" src="${esc(photoSrc)}" alt="${esc(item.name || "Tiger Striped item")}" loading="lazy" decoding="async"><span class="ts-photo-zoom-pill">${icon("search")}Tap to zoom</span>${photoCountHtml}</button>`
       : `<div class="ts-product-fallback">${icon(tigerStoreCatIcon(category))}</div>`;
     const galleryHtml = gallery.length > 1
-      ? `<div class="ts-product-gallery" id="ts-product-gallery" data-photo-count="${gallery.length}" role="group" aria-label="Product photos">${gallery.map((src, i) => `<button class="ts-product-thumb${i === pick ? " active" : ""}" type="button" data-photo-thumb="${i}" aria-label="Show photo ${i + 1} of ${gallery.length}" aria-pressed="${i === pick ? "true" : "false"}"><img src="${esc(src)}" alt="${esc(item.name || "Tiger Striped item")} photo ${i + 1}"></button>`).join("")}</div>`
+      ? `<div class="ts-product-gallery" id="ts-product-gallery" data-photo-count="${gallery.length}" role="group" aria-label="Product photos">${gallery.map((src, i) => `<button class="ts-product-thumb${i === pick ? " active" : ""}" type="button" data-photo-thumb="${i}" aria-label="Show photo ${i + 1} of ${gallery.length}" aria-pressed="${i === pick ? "true" : "false"}"><img src="${esc(src)}" alt="${esc(item.name || "Tiger Striped item")} photo ${i + 1}" loading="lazy" decoding="async"></button>`).join("")}</div>`
       : "";
     const specsHtml = specList.length
       ? `<div class="ts-product-specs" id="ts-product-specs"><h3>Specs</h3><ul>${specList.map((line) => {
@@ -2756,7 +2756,7 @@
       </div>
       <div class="card mt12 ts-store-photo-edit">
         <label class="field" for="ts-item-photo"><span>Cover photo</span><input type="file" id="ts-item-photo" accept="image/jpeg,image/png,image/webp,image/gif"></label>
-        <div id="ts-item-photo-preview" class="mt8">${photo ? `<img class="ts-store-photo-preview" src="${esc(photo)}" alt="Store item photo">` : `<span class="tiny dim">No photo yet.</span>`}</div>
+        <div id="ts-item-photo-preview" class="mt8">${photo ? `<img class="ts-store-photo-preview" src="${esc(photo)}" alt="Store item photo" loading="lazy" decoding="async">` : `<span class="tiny dim">No photo yet.</span>`}</div>
         ${photo ? `<button class="btn xs ghost mt8" type="button" data-action="tiger-store-item-photo-clear">${icon("x")}Remove cover photo</button>` : ""}
         <input type="hidden" id="ts-item-photo-data" value="${esc(photo)}">
         <div class="tiny dim mt6">Pick the cover photo. It shows on the store card and comes first on the product page. The picture is shrunk on this device and saved with the item.</div>
@@ -2898,7 +2898,7 @@
       const price = item ? (line.pay === "xp" ? tigerStoreXp(item.xp) : tigerStoreCash(item.price)) : null;
       const lineText = bad ? "No longer on the store shelf" : !price ? "Price not set" : line.pay === "xp" ? `${numFmt(price * qty)} XP` : money(price * qty);
       return `<div class="ts-cart-line" data-cart-line="${esc(key)}" data-line-qty="${qty}" data-line-pay="${esc(line.pay || "cash")}">
-        ${item?.photo ? `<img class="ts-store-thumb" src="${esc(item.photo)}" alt="">` : ""}
+        ${item?.photo ? `<img class="ts-store-thumb" src="${esc(item.photo)}" alt="" loading="lazy" decoding="async">` : ""}
         <div class="ts-cart-line-main"><b>${esc(item?.name || line.itemId || "Item")}</b><div class="tiny dim">${esc([line.gender, line.size].filter(Boolean).join(" \xB7 "))} \xB7 ${line.pay === "xp" ? "XP" : "Dollars"}</div>
           <div class="btn-row mt6"><button class="btn xs ghost" type="button" data-action="tiger-store-cart-dec" data-id="${esc(key)}" aria-label="One less">\u2212</button><span class="ts-cart-qty">${qty}</span><button class="btn xs ghost" type="button" data-action="tiger-store-cart-inc" data-id="${esc(key)}" aria-label="One more">+</button><button class="btn xs ghost" type="button" data-action="tiger-store-cart-remove" data-id="${esc(key)}">${icon("x")}Remove</button></div>
         </div>
@@ -2933,6 +2933,15 @@
         ${field({ label: "Province", id: "ts-ship-province", value: prefill?.province || "Alberta", placeholder: "Alberta" })}
       </div>
       ${field({ label: "Postal code", id: "ts-ship-postal", value: prefill?.postal || "", placeholder: "T2P 2M5" })}
+      <div class="mt12" id="ts-delivery-method-box">
+        <label class="field" for="ts-ship-method"><span>${icon("truck")}Delivery method</span>
+          <select id="ts-ship-method">
+            <option value="mail">Mail by Canada Post</option>
+            <option value="tool_delivery">Tool Delivery Driver · same city only · flat $100 + GST $5 = $105 · driver gets $80, Tiger Striped keeps $20</option>
+          </select>
+        </label>
+        <div class="tiny dim mt4">Tool Delivery Driver works only when the delivery city matches Tiger Striped's receiving city (Calgary). The flat $105 delivery is a separate Tool Delivery job and does not change the item total. Pick mail for any other city.</div>
+      </div>
       <div class="mt12" id="ts-save-address-box">
         <label class="ts-gift-tick" for="ts-save-address-tick"><input type="checkbox" id="ts-save-address-tick"> <b>Save this address for next time</b></label>
         <div class="tiny dim mt4">Saved addresses sit on this account only. Pick a saved address here the next time you order.</div>
@@ -2979,7 +2988,8 @@
     const s = o0.shipTo || {};
     out.push("", `Order: ${orders.map((o) => o.id).join(", ")}`);
     out.push(`Track this order: ${tigerStoreTrackUrl(o0)}`);
-    out.push(`Deliver by mail to: ${[s.name || o0.buyerName || "", s.street || "", s.city || "", s.province || "", s.postal || ""].filter(Boolean).join(", ")}`);
+    out.push(`${o0.delivery === "Tool Delivery Driver" ? "Deliver by Tool Delivery Driver to" : "Deliver by mail to"}: ${[s.name || o0.buyerName || "", s.street || "", s.city || "", s.province || "", s.postal || ""].filter(Boolean).join(", ")}`);
+    if (o0.tdRequestId) out.push(`Tool Delivery job: ${o0.tdRequestId} · flat $100 + GST $5 = $105 · Tiger Striped keeps $20, driver gets $80`);
     if (o0.trackingNumber) out.push(`Tracking number: ${o0.trackingNumber}`);
     if (o0.buyerEmail) out.push(`Account email: ${o0.buyerEmail}`);
     if (receipt) {
@@ -3526,7 +3536,13 @@
       const saveAddr = Boolean(document.getElementById("ts-save-address-tick")?.checked);
       const saveAddrLabel = saveAddr ? val("ts-save-address-name").slice(0, 40) : "";
       const pickedSavedId = val("ts-saved-address");
-      if (!shipName || !street || !city || !postal) return toast("Add your house address", "Full name, street address, city and postal code are needed for mail delivery.", "warn");
+      if (!shipName || !street || !city || !postal) return toast("Add your house address", "Full name, street address, city and postal code are needed for delivery.", "warn");
+      const shipMethod = val("ts-ship-method") === "tool_delivery" ? "tool_delivery" : "mail";
+      const receiverCity = typeof TD_FLAT_RECEIVING_CITY === "string" ? TD_FLAT_RECEIVING_CITY : "Calgary";
+      if (shipMethod === "tool_delivery") {
+        if (typeof tdFlatSameCity !== "function" || typeof tdFlatCreateRequest !== "function") return toast("Tool Delivery is not available", "Reload the page, or choose mail delivery.", "warn");
+        if (!tdFlatSameCity(city, receiverCity)) return toast("Same city only", `Tool Delivery Driver works only when the delivery city matches Tiger Striped's receiving city (${receiverCity}). Pick mail or enter ${receiverCity}.`, "warn");
+      }
       if (!tsPayStatus.checked) await tigerStoreFetchPayStatus();
       const me = tigerStoreMe(s2);
       const creditBalance = tigerStoreCreditBalance(s2, me.email);
@@ -3634,8 +3650,9 @@
           paymentMethod: q.unitXp ? "xp" : lineDue === 0 && lineCredit > 0 ? "credit" : method,
           paymentStatus: q.unitXp ? "Paid with XP" : lineDue === 0 && lineCredit > 0 ? "Paid with store credit" : lineCredit > 0 ? "Partially paid with store credit" : method === "delivery" ? "Due on delivery" : `Payment started with ${tigerStorePaymentLabel(method)}`,
           payment: methodLabel,
-          delivery: "Mail",
-          status: "To mail",
+          delivery: shipMethod === "tool_delivery" ? "Tool Delivery Driver" : "Mail",
+          status: shipMethod === "tool_delivery" ? "To deliver" : "To mail",
+          deliveryFee: shipMethod === "tool_delivery" ? 105 : 0,
           buyerKind: spender?.kind || s2.role,
           partnerId: spender?.partnerId || "",
           crew: spender?.crew || "",
@@ -3668,6 +3685,31 @@
       });
       data.orders = created.slice().reverse().concat(data.orders);
       data.carts[tigerStoreCartKey(s2)] = [];
+      let tdReq = null;
+      if (shipMethod === "tool_delivery") {
+        const pickupAddr = typeof TD_FLAT_RECEIVING_ADDRESS === "string" ? TD_FLAT_RECEIVING_ADDRESS : "Bay 4, 4720 14 Street NE, Calgary, AB";
+        const dropAddr = `${street}, ${city}, ${province} ${postal}`.trim();
+        tdReq = tdFlatCreateRequest({
+          source: "Tiger Store", sourceLabel: "Tiger Store", sourceRef: groupId,
+          party: shipName, requestedByName: shipName, email: me.email, phone,
+          sellerCity: receiverCity, buyerCity: city,
+          pickupAddress: pickupAddr, dropoffAddress: dropAddr,
+          tools: `Tiger Store order ${groupId}: ${created.map((o) => `${o.qty > 1 ? `${o.qty} x ` : ""}${o.itemName} (${o.gender}/${o.size})`).join(", ")}`.slice(0, 300),
+          toolCount: created.reduce((n5, o) => n5 + Math.max(1, Number(o.qty) || 1), 0),
+          notes: `Tiger Store order ${groupId}. Mail or pick up from the store; flat $105 delivery fee ($100 + $5 GST), Tiger Striped keeps $20, driver gets $80.`
+        });
+        if (!tdReq) {
+          data.orders = data.orders.filter((o) => !created.some((c) => c.id === o.id));
+          data.carts[tigerStoreCartKey(s2)] = lines.map((l) => ({ ...l }));
+          Object.entries(stockBefore).forEach(([itemId, stock]) => {
+            const item = tigerStoreItemById(itemId, s2);
+            if (item) item.stock = stock;
+          });
+          return toast("Tool Delivery job not created", "Check the address and city, or choose mail delivery and try again.", "warn");
+        }
+        const tdInfo = { id: tdReq.id, method: "tool_delivery", flatRate: tdReq.flatRate, pickupAddress: tdReq.pickupAddress, dropoffAddress: tdReq.dropoffAddress, customerTotal: 105, driverPay: 80, tigerFee: 20 };
+        created.forEach((o) => { o.tdRequestId = tdReq.id; o.tdRequest = tdInfo; });
+      }
       const prevCartCode = cartCodeApplied;
       if (codeSaving) {
         const codeRec = tigerStoreFindDiscount(codeRow.code, s2);
@@ -3683,8 +3725,12 @@
         const usedAddr = tigerStoreSavedAddressById(pickedSavedId, s2, me.email);
         if (usedAddr) usedAddr.at = now;
       }
-      addAudit({ action: "Tiger Striped Store order", subject: groupId, outcome: created.map((o) => `${o.qty > 1 ? `${o.qty} x ` : ""}${o.itemName} ${o.gender}/${o.size} ${o.pay === "xp" ? `${numFmt(o.xpSpent)} XP` : `${money(o.amountDue)} ${o.paymentMethod}`}`).join(" + ") + `${xpUpgrade ? ` \xB7 Super XP upgrade 1 super token (${numFmt(SUPER_TOKEN_XP)} Super XP) \xB7 ${numFmt(xpUpgrade.save)} XP off` : ""}${earnRow ? ` \xB7 +${numFmt(earnRow.xp)} XP earned` : ""}${codeSaving ? ` \xB7 code ${codeRow.code} \u2212${money(codeSaving)}` : ""} \xB7 mail to ${street}, ${city}, ${province} ${postal} \xB7 ${me.name}` });
+      addAudit({ action: "Tiger Striped Store order", subject: groupId, outcome: created.map((o) => `${o.qty > 1 ? `${o.qty} x ` : ""}${o.itemName} ${o.gender}/${o.size} ${o.pay === "xp" ? `${numFmt(o.xpSpent)} XP` : `${money(o.amountDue)} ${o.paymentMethod}`}`).join(" + ") + `${xpUpgrade ? ` \xB7 Super XP upgrade 1 super token (${numFmt(SUPER_TOKEN_XP)} Super XP) \xB7 ${numFmt(xpUpgrade.save)} XP off` : ""}${earnRow ? ` \xB7 +${numFmt(earnRow.xp)} XP earned` : ""}${codeSaving ? ` \xB7 code ${codeRow.code} \u2212${money(codeSaving)}` : ""} \xB7 ${shipMethod === "tool_delivery" ? `Tool Delivery Driver same city · flat $105 ($20 Tiger Striped, $80 driver) · job ${tdReq?.id || ""}` : "mail"} to ${street}, ${city}, ${province} ${postal} \xB7 ${me.name}` });
       if (save() === false) {
+        if (tdReq) {
+          const tlState = typeof tdState === "function" ? tdState() : null;
+          if (tlState) tlState.requests = (tlState.requests || []).filter((r) => r && r.id !== tdReq.id);
+        }
         const ids = new Set(created.map((o) => o.id));
         data.orders = data.orders.filter((o) => !ids.has(o.id));
         spendRows.forEach((r) => {
@@ -3730,7 +3776,7 @@
       if (typeof reconcile === "function") reconcile();
       closeModal();
       const first = created[0];
-      toast("Order placed for mail", created.length === 1
+      toast(shipMethod === "tool_delivery" ? "Order placed for Tool Delivery" : "Order placed for mail", created.length === 1
         ? `${first.qty > 1 ? `${first.qty} \xD7 ` : ""}${first.itemName} \xB7 ${first.gender} \xB7 ${first.size} \xB7 ${first.pay === "xp" ? `${numFmt(first.xpSpent)} XP spent` : first.amountDue > 0 ? `${money(first.amountDue)} due` : creditApplied > 0 ? "paid with store credit" : `${money(first.amountDue)} due`}.${creditApplied ? ` Store credit used: ${money(creditApplied)}.` : ""}${codeSaving ? ` Code ${codeRow.code} saved ${money(codeSaving)}.` : ""}${earnRow ? ` You earned ${numFmt(earnRow.xp)} XP.` : ""} ${payUrl ? `Taking you to ${tigerStorePaymentLabel(method)} to pay.` : "Mailed to " + street + ", " + city + "."}`
         : `${created.length} orders placed and mailed to ${street}, ${city}. ${xpTotal ? `${numFmt(xpTotal)} XP spent. ` : ""}${cashDueFinal ? `${money(cashDueFinal)} due. ` : creditApplied ? "Paid with store credit. " : ""}${creditApplied ? `Store credit used: ${money(creditApplied)}. ` : ""}${codeSaving ? `Code ${codeRow.code} saved ${money(codeSaving)}. ` : ""}${earnRow ? `You earned ${numFmt(earnRow.xp)} XP. ` : ""}${payUrl ? `Taking you to ${tigerStorePaymentLabel(method)} to pay.` : ""}`, "ok");
       const sent = await tigerStoreEmailOrders(created, "confirmation");
@@ -4006,7 +4052,7 @@
         hideCancel: true,
         body: `<div class="ts-zoom">
           <div class="ts-zoom-stage" id="ts-zoom-stage" tabindex="0" role="group" aria-label="Zoom and drag the product photo">
-            <img class="ts-store-photo-full" id="ts-photo-zoom-img" src="${esc(photoSrc)}" alt="${esc(item.name || "Tiger Striped item")}" draggable="false">
+            <img class="ts-store-photo-full" id="ts-photo-zoom-img" src="${esc(photoSrc)}" alt="${esc(item.name || "Tiger Striped item")}" draggable="false" loading="lazy" decoding="async">
           </div>
           <div class="ts-zoom-bar">
             <button type="button" class="btn sm ts-zoom-btn" data-action="tiger-store-zoom-out" id="ts-zoom-out" aria-label="Zoom out">\u2212</button>
@@ -4532,12 +4578,12 @@
     if (e.target && e.target.id === "ts-item-photo") {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      shrinkPhotoFile(file, { maxEdge: 1800, maxBytes: 52e4 }).then((data) => {
+      shrinkPhotoFile(file, { maxEdge: 1400, maxBytes: 36e4 }).then((data) => {
         if (!data) return toast("Photo not used", "Pick a JPG, PNG, WebP or GIF picture.", "warn");
         const hid = document.getElementById("ts-item-photo-data");
         if (hid) hid.value = data;
         const prev = document.getElementById("ts-item-photo-preview");
-        if (prev) prev.innerHTML = `<img class="ts-store-photo-preview" src="${esc(data)}" alt="Store item photo">`;
+        if (prev) prev.innerHTML = `<img class="ts-store-photo-preview" src="${esc(data)}" alt="Store item photo" loading="lazy" decoding="async">`;
       }).catch(() => null);
       return;
     }
@@ -4553,7 +4599,7 @@
       }
       const picked = files.slice(0, room);
       const input = e.target;
-      Promise.all(picked.map((file) => shrinkPhotoFile(file, { maxEdge: 1800, maxBytes: 52e4 }).catch(() => ""))).then((rows) => {
+      Promise.all(picked.map((file) => shrinkPhotoFile(file, { maxEdge: 1400, maxBytes: 36e4 }).catch(() => ""))).then((rows) => {
         const next = tsItemFormExtraPhotos();
         rows.forEach((data) => {
           if (data && next.length < 4) next.push(data);
@@ -4627,7 +4673,7 @@
       const off = item.active === false;
       const stock = tigerStoreStock(item.stock);
       return `<tr data-admin-item="${esc(item.id)}" data-office-item="${esc(item.id)}" data-active="${off ? "0" : "1"}" data-stock="${stock === null ? "" : stock}">
-        <td class="small"><div class="flex gap8" style="align-items:center">${item.photo ? `<img class="ts-store-thumb" src="${esc(item.photo)}" alt="">` : ""}<div><b>${esc(item.name)}</b><div class="tiny dim">${esc(item.id)}</div></div></div></td>
+        <td class="small"><div class="flex gap8" style="align-items:center">${item.photo ? `<img class="ts-store-thumb" src="${esc(item.photo)}" alt="" loading="lazy" decoding="async">` : ""}<div><b>${esc(item.name)}</b><div class="tiny dim">${esc(item.id)}</div></div></div></td>
         <td class="small">${esc(item.category || "Other")}</td>
         <td class="r num">${tigerStoreCash(item.price) ? money(item.price) : `<span class="tiny dim">Not set</span>`}</td>
         <td class="r num">${tigerStoreXp(item.xp) ? `${numFmt(item.xp)} XP` : `<span class="tiny dim">Not set</span>`}</td>

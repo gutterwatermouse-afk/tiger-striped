@@ -586,7 +586,8 @@ try {
     await page.goto('about:blank');
     await page.goto(`${TARGET}#/today`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await waitForApp(page);
-    await page.waitForTimeout(600);
+    await page.waitForFunction(() => (document.querySelector('#app')?.innerText || '').includes('Job address changed'), null, { timeout: 8000 }).catch(() => null);
+    await page.waitForTimeout(300);
     return page.evaluate(() => document.querySelector('#app')?.innerText || '');
   };
   const crewText = await crewView(CREW);

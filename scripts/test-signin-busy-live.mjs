@@ -19,7 +19,7 @@ const arg = (name, fallback) => {
 
 const BASE = arg('target', 'https://site-c8ee1cee2a2f44579b47351950e181d9.freebuff.page').replace(/\/$/, '');
 const EMAIL = arg('email', 'test.sales1@tigerstriped.ca');
-const PASSWORD = arg('password', 'TestAccess2026');
+const PASSWORD = arg('password', 'TrialAccess2026');
 const CROWD = Math.max(0, Number(arg('crowd', 8)));
 
 let pass = 0;

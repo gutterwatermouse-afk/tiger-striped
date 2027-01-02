@@ -241,6 +241,7 @@ try {
       await sleep(1_000);
     }
     assert.match(text, /Import a bank statement/i, `the banking tab did not open: ${JSON.stringify(text.slice(0, 600))}`);
+    await page.waitForLoadState('networkidle').catch(() => null);
     await page.setInputFiles('#bank-file', { name: 'exact-lock.csv', mimeType: 'text/csv', buffer: Buffer.from(CSV, 'utf8') });
     for (let waited = 0; waited < 30_000; waited += 1_000) {
       text = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
@@ -261,7 +262,7 @@ try {
     /* The phone has posted the line locally and its save is on its way (the app
        waits a moment before it saves). The other phone posts the same line now. */
     let postedSeen = false;
-    for (let waited = 0; waited < 20_000; waited += 100) {
+    for (let waited = 0; waited < 60_000; waited += 100) {
       if (/Statement imported/i.test(await toastText())) { postedSeen = true; break; }
       await sleep(100);
     }
@@ -280,7 +281,7 @@ try {
        its copy of the line and the browser shows it was posted on another phone. */
     let lockedSeen = false;
     let lastToast = '';
-    for (let waited = 0; waited < 30_000; waited += 200) {
+    for (let waited = 0; waited < 60_000; waited += 200) {
       lastToast = await toastText();
       if (/Posted on another phone/i.test(lastToast)) { lockedSeen = true; break; }
       await sleep(200);

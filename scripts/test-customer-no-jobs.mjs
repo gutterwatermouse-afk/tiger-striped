@@ -17,8 +17,32 @@ const NEW_CITY = 'Airdrie';
 const ID = 'CUS-NOJOB';
 
 async function state(page) {
-  return page.evaluate(({ key, email }) => {
+  return page.evaluate(async ({ key, email }) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
+    /* The app keeps customers, jobs and invoices in its own records, not in the
+       small local copy, so read the customers record the same way the app does. */
+    const part = (name) => new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('tsf-demo-store', 1);
+        req.onupgradeneeded = () => { try { req.result.createObjectStore('kv'); } catch {} };
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            if (!db.objectStoreNames.contains('kv')) return resolve(null);
+            const get = db.transaction('kv', 'readonly').objectStore('kv').get(name);
+            get.onsuccess = () => resolve(get.result || null);
+            get.onerror = () => resolve(null);
+          } catch { resolve(null); }
+        };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+        setTimeout(() => resolve(null), 1200);
+      } catch { resolve(null); }
+    });
+    const customers = await part('part:customers');
+    const workOrders = await part('part:workOrders');
+    if ((!Array.isArray(s.customers) || !s.customers.length) && Array.isArray(customers)) s.customers = customers;
+    if (Array.isArray(workOrders)) s.roofing = { ...(s.roofing || {}), workOrders };
     const c = (s.customers || []).find((x) => x && String(x.email || '').toLowerCase() === email.toLowerCase()) || null;
     const alerts = s.alerts || [];
     const moved = alerts.find((a) => a && (a.title === 'Office changed a customer address' || a.title === 'Customer changed their address')) || null;
@@ -89,11 +113,35 @@ try {
   await openFile(page);
   const file = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
   assert.ok(file.includes('No quote or job yet'), `The empty customer file does not say there is no quote or job: ${file.slice(0, 240)}`);
-  assert.ok(file.includes('0 jobs'), `The customer file does not show zero jobs: ${file.slice(0, 240)}`);
-  assert.ok(file.includes('No activity has been filed yet.'), 'The latest update card does not show the empty state.');
+  assert.ok(/0 jobs/i.test(file), `The customer file does not show zero jobs: ${file.slice(0, 240)}`);
+  assert.ok(/No activity has been filed yet\./i.test(file), 'The latest update card does not show the empty state.');
   console.log('a customer with no jobs opens cleanly and says so');
 
-  const savedAddress = ({ key, email, address }) => (JSON.parse(localStorage.getItem(key) || '{}').customers || []).some((c) => c && String(c.email || '').toLowerCase() === email.toLowerCase() && c.address === address);
+  const savedAddress = async () => page.evaluate(async ({ key, email, address }) => {
+    const s = JSON.parse(localStorage.getItem(key) || '{}');
+    let list = Array.isArray(s.customers) ? s.customers : [];
+    if (!list.length) {
+      list = await new Promise((resolve) => {
+        try {
+          const req = indexedDB.open('tsf-demo-store', 1);
+          req.onupgradeneeded = () => { try { req.result.createObjectStore('kv'); } catch {} };
+          req.onsuccess = () => {
+            const db = req.result;
+            try {
+              if (!db.objectStoreNames.contains('kv')) return resolve([]);
+              const get = db.transaction('kv', 'readonly').objectStore('kv').get('part:customers');
+              get.onsuccess = () => resolve(Array.isArray(get.result) ? get.result : []);
+              get.onerror = () => resolve([]);
+            } catch { resolve([]); }
+          };
+          req.onerror = () => resolve([]);
+          req.onblocked = () => resolve([]);
+          setTimeout(() => resolve([]), 1200);
+        } catch { resolve([]); }
+      });
+    }
+    return list.some((c) => c && String(c.email || '').toLowerCase() === email.toLowerCase() && c.address === address);
+  }, { key: KEY, email: EMAIL, address: NEW });
   const moveOnce = async () => {
     await page.locator('#app [data-action="sales-customer-details-open"]').click();
     await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
@@ -101,7 +149,11 @@ try {
     await page.locator('#scd-address').fill(NEW);
     await page.locator('#scd-city').fill(NEW_CITY);
     await page.locator('form[data-action="sales-customer-details-save"] button[type="submit"]').click();
-    return page.waitForFunction(savedAddress, { key: KEY, email: EMAIL, address: NEW }, { timeout: 15_000 }).then(() => true).catch(() => false);
+    for (let i = 0; i < 60; i += 1) {
+      if (await savedAddress()) return true;
+      await page.waitForTimeout(250);
+    }
+    return false;
   };
   let moved = await moveOnce();
   if (!moved) {

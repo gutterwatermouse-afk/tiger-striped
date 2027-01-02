@@ -157,6 +157,15 @@ var applyEmployeeLock = (locked) => {
 
 async function payAsk(payload) {
   try {
+    /* The office works the T4s, the PD7As and the other papers out from the pay
+       runs it holds. A change made a moment ago — a voided run, a corrected
+       figure — reaches it on the next save, so wait for that save before asking
+       for a paper that would otherwise read the copy from before the change. */
+    if (typeof cloudDirty === "function" && typeof cloudIsOn === "function" && cloudIsOn() && cloudDirty()) {
+      for (let waited = 0; waited < 4_000 && cloudDirty(); waited += 100) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
     const res = await fetch("/api/payroll", {
       method: "POST",
       credentials: "same-origin",

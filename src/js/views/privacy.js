@@ -28,7 +28,7 @@
     const deletionNote = myDeletion ? myDeletion.deletion.status === "declined" ? myDeletion.deletion.reason || "" : (myDeletion.messages || []).filter((m) => m.from === "agent").slice(-1)[0]?.body || "" : "";
     const deletionState = !myDeletion ? "" : `<div class="note ${deletionStatus === "approved" ? "bad" : ""} mt12">${icon("shield")} <b>${deletionStatus === "requested" ? "With the office" : deletionStatus === "approved" ? "Account closed" : "Account kept"}</b> \xB7 case ${esc(myDeletion.id)}${myDeletion.deletion.at || myDeletion.openedAt ? ` \xB7 opened ${esc(fmtDate(String(myDeletion.deletion.at || myDeletion.openedAt).slice(0, 10)))}` : ""}. ${esc(deletionStatus === "requested" ? "Nothing is deleted until the office decides. Anything you add to the case is read with the request." : deletionNote)}</div>`;
     const deviceCard = `<div class="card mt18">
-        <div class="card-head"><h3>${icon("shield")}Signed-in devices</h3><div class="right flex gap8 wrap">${badge(`${sessionRows.length} device${sessionRows.length === 1 ? "" : "s"}`, "muted")}<button class="btn xs ghost" type="button" data-action="privacy-devices-print" id="privacy-devices-print">${icon("bill")}Print</button></div></div>
+        <div class="card-head"><h3>${icon("shield")}Signed-in devices</h3><div class="right flex gap8 wrap">${badge(`${sessionRows.length} device${sessionRows.length === 1 ? "" : "s"}`, "muted")}<a class="btn xs ghost" href="#/devices" id="privacy-open-devices">${icon("phone")}Open devices screen</a><button class="btn xs ghost" type="button" data-action="privacy-devices-print" id="privacy-devices-print">${icon("bill")}Print</button></div></div>
         <div class="small muted">Sign-ins recorded on this device are listed here, most recently used first. Signing one out removes it from this device's list the next time the app opens here. An administrator can close a sign-in on every device from Access review. Nothing on the account is deleted.</div>
         ${sessionRows.length ? `<div class="setup-list mt12">${sessionRows.map((x) => `<div class="setup-row">
           <div>
@@ -86,7 +86,7 @@
       <div class="card mt18">
         <div class="card-head"><h3>${icon("file")}Data agreement and outside services</h3></div>
         <div class="small muted">The data processing agreement draft and the subprocessor list name every outside service that can touch company data in this build, and when each is used. The draft is marked for the customer's lawyer to review. The draft data location note says where the data sits on the hosting platform and marks the storage country and the governing law to decide.</div>
-        <div class="btn-row mt12"><a class="btn ghost" href="#/dpa">${icon("file")}Open the data agreement</a><a class="btn ghost" href="#/location">${icon("cloud")}Data location note</a><a class="btn ghost" href="#/security">${icon("shield")}Security page</a></div>
+        <div class="btn-row mt12"><a class="btn ghost" href="#/trust">${icon("shield")}Trust page</a><a class="btn ghost" href="#/dpa">${icon("file")}Open the data agreement</a><a class="btn ghost" href="#/location">${icon("cloud")}Data location note</a><a class="btn ghost" href="#/security">${icon("shield")}Security page</a><a class="btn ghost" href="#/gdpr">${icon("file")}GDPR and PIPEDA pack</a><a class="btn ghost" href="#/policies">${icon("file")}Written policies and HIPAA decision</a><a class="btn ghost" href="/api/gdpr.txt" download>${icon("download")}Privacy notice and breach plan (text)</a></div>
       </div>
 
       ${deviceCard}

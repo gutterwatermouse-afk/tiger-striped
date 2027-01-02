@@ -5,7 +5,7 @@
     const preview = document.getElementById("msg-photo-preview");
     const remove = document.getElementById("msg-photo-remove");
     if (label) label.textContent = msgPhoto ? "Use a different picture" : "Add a picture";
-    if (preview) preview.innerHTML = msgPhoto ? `<img class="msg-shot-preview" src="${esc(msgPhoto)}" alt="Picture ready to send">` : "";
+    if (preview) preview.innerHTML = msgPhoto ? `<img class="msg-shot-preview" src="${esc(msgPhoto)}" alt="Picture ready to send" loading="lazy" decoding="async">` : "";
     if (remove) remove.hidden = !msgPhoto;
   };
   var readMsgPhoto = (file) => typeof readFeedbackPhoto === "function" ? readFeedbackPhoto(file) : Promise.resolve("");
@@ -113,7 +113,7 @@
     <div class="chat msg-chat" aria-label="Conversation with ${esc(t.partyName)}">
       ${t.messages.map((m) => `<div class="msg ${mine(m) ? "me" : ""}">
         <div class="avatar ${m.from === "admin" ? "tiger" : "viking"}" style="width:30px;height:30px;border-radius:9px;font-size:12.4px">${esc(initials(m.author || (m.from === "admin" ? "Office" : t.partyName)))}</div>
-        <div><div class="who">${esc(m.author || (m.from === "admin" ? "Tiger Striped office" : t.partyName))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${m.body ? esc(m.body) : ""}${m.photo ? `<a class="msg-shot-link" href="${esc(m.photo)}" target="_blank" rel="noopener"><img class="msg-shot" src="${esc(m.photo)}" alt="Picture reply from ${esc(m.author || t.partyName)}" loading="lazy"></a>` : ""}</div></div>
+        <div><div class="who">${esc(m.author || (m.from === "admin" ? "Tiger Striped office" : t.partyName))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${m.body ? esc(m.body) : ""}${m.photo ? `<a class="msg-shot-link" href="${esc(m.photo)}" target="_blank" rel="noopener"><img class="msg-shot" src="${esc(m.photo)}" alt="Picture reply from ${esc(m.author || t.partyName)}" loading="lazy" decoding="async"></a>` : ""}</div></div>
       </div>`).join("")}
     </div>
 
@@ -122,7 +122,7 @@
       <button class="btn subtle sm" type="button" id="msg-photo-remove" data-action="msg-photo-clear" ${msgPhoto ? "" : "hidden"}>Remove picture</button>
       <span class="tiny dim">A photo of the damage, the papers or the site. It is resized before it is sent.</span>
     </div>
-    <div id="msg-photo-preview">${msgPhoto ? `<img class="msg-shot-preview" src="${esc(msgPhoto)}" alt="Picture ready to send">` : ""}</div>
+    <div id="msg-photo-preview">${msgPhoto ? `<img class="msg-shot-preview" src="${esc(msgPhoto)}" alt="Picture ready to send" loading="lazy" decoding="async">` : ""}</div>
     <form class="chat-input" data-action="msg-send">
       <input type="hidden" id="msg-thread" value="${esc(t.id)}">
       <input id="msg-body" placeholder="${msgPhoto ? "Add a few words (optional)\u2026" : "Write a reply\u2026"}" aria-label="Reply to ${esc(t.partyName)}" autocomplete="off">

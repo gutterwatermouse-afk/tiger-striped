@@ -33,6 +33,7 @@
   function accessReview() {
     const s2 = get();
     const people = (accessReviewCache || []).slice();
+    const totals = remote && remote.accessReviewTotals && typeof remote.accessReviewTotals === "object" ? remote.accessReviewTotals : null;
     const sessions = Array.isArray(s2.sessions) ? s2.sessions : [];
     const trail = Array.isArray(s2.audit) ? s2.audit : [];
     const emailOf2 = (value) => String(value || "").toLowerCase();
@@ -40,7 +41,10 @@
       const line = trail.find((a) => emailOf2(a.actorEmail) === email);
       return line ? line.at : "";
     };
-    const devicesOf = (email) => sessions.filter((d) => emailOf2(d.email) === email).length;
+    const devicesOf = (p) => {
+      if (p && Object.prototype.hasOwnProperty.call(p, "devices")) return Number(p.devices) || 0;
+      return sessions.filter((d) => emailOf2(d.email) === emailOf2(p && p.email)).length;
+    };
     const canSignIn = people.filter((p) => p.canSignIn);
     const admins = canSignIn.filter((p) => p.role === "admin");
     const noTwoFactor = canSignIn.filter((p) => !p.twoFactor);
@@ -50,7 +54,7 @@
     });
     const row = (p) => {
       const last = lastActionOf(p.email);
-      const devices = devicesOf(p.email);
+      const devices = devicesOf(p);
       return `<tr>
         <td data-label="Person"><b>${esc(p.name || p.email)}</b><div class="tiny dim">${esc(p.email)}</div></td>
         <td data-label="Role">${esc(accessReviewRole[p.role] || p.role || "\u2014")}${p.roleName ? `<div class="tiny dim">${esc(p.roleName)}</div>` : ""}</td>
@@ -75,6 +79,15 @@
         ${stat({ k: "Administrators", v: String(admins.length), s: "Full access to every record" })}
         ${stat({ k: "No two-factor", v: String(noTwoFactor.length), s: noTwoFactor.length ? "Ask them to turn it on" : "Everyone uses it", tone: noTwoFactor.length ? "warn" : "ok" })}
         ${stat({ k: "Quiet 90 days", v: String(stale.length), s: "No action in three months" })}
+      </div>
+
+      <div class="card mt18" id="owner-account-counter">
+        <div class="card-head"><h3>${icon("users")}Owner counter</h3>${badge("Read only", "muted")}</div>
+        <div class="grid g2 mt10">
+          <div><div class="tiny dim">Accounts on file</div><div id="owner-account-count" style="font-size:1.5em;font-weight:700">${totals ? Number(totals.accounts) || 0 : people.length}</div><div class="tiny dim">${totals ? `${Number(totals.canSignIn) || 0} can sign in` : "Counted from the office list"}</div></div>
+          <div><div class="tiny dim">Devices signed in right now</div><div id="owner-device-count" style="font-size:1.5em;font-weight:700">${totals && Number.isFinite(Number(totals.devicesSignedIn)) ? Number(totals.devicesSignedIn) : "\u2014"}</div><div class="tiny dim">${totals ? `On ${Number(totals.accountsSignedIn) || 0} account${Number(totals.accountsSignedIn) === 1 ? "" : "s"}` : "Read when the office answers"}</div></div>
+        </div>
+        <div class="tiny dim mt8">This counter is read only. Opening this screen does not add, remove or change a sign-in.</div>
       </div>
 
       ${(() => {

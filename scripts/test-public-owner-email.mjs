@@ -27,21 +27,23 @@ try {
 
   const note = page.locator('#app .sim-note').filter({ hasText: 'Owner sign-in' }).first();
   const words = ((await note.innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
-  assert.ok(words.includes(DEMO), `The owner note does not show ${DEMO}: ${words}`);
+  assert.ok(/type the full owner email/i.test(words), `The owner note does not tell the owner to type their email: ${words}`);
   assert.ok(!/gmail/i.test(words), `The owner note still names a Gmail address: ${words}`);
+  assert.ok(!words.includes('@'), `The owner note names an email address: ${words}`);
   const html = await pageHtml(page);
   assert.ok(!html.includes(real), 'The sign-in page carries the real owner address.');
-  console.log('the owner note shows the demo address, not the real one');
+  assert.ok(!html.includes(DEMO), 'The sign-in page fills an example owner address.');
+  console.log('the owner note names no address, and the page carries no real owner address');
 
-  /* Choosing Admins on the same page prefills the demo address, not the real one. */
+  /* Choosing Admins on the same page leaves the email box empty and safe. */
   await page.locator('#app [data-action="signin-role"][data-id="admin"]').first().click();
   await page.waitForTimeout(500);
   await page.waitForSelector('#app form[data-action="signin-submit"]', { timeout: 20_000 });
   const adminHtml = await pageHtml(page);
   assert.ok(!adminHtml.includes(real), 'The admin sign-in page still carries the real owner address.');
   const emailValue = await page.locator('#si-email').inputValue().catch(() => '');
-  assert.equal(emailValue, DEMO, `The admin email box is prefilled with ${emailValue || 'nothing'}.`);
-  console.log('the admin sign-in page prefills the demo address');
+  assert.equal(emailValue, '', `The admin email box is prefilled with ${emailValue || 'nothing'}.`);
+  console.log('the admin sign-in page leaves the email box empty');
 
   console.log(`Public owner email check passed on ${TARGET}`);
 } finally {

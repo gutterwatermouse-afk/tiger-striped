@@ -136,42 +136,113 @@ export const auditLineText = (line) => JSON.stringify(AUDIT_FIELDS.map((field) =
 export const auditLineHash = async (prev, line, occ = 0) =>
   trailHex(await crypto.subtle.digest('SHA-256', trailEncoder.encode(`${String(prev || '')}\n${auditLineText(line)}#${Number(occ) || 0}`)));
 
-/* The chain follows the time of the line, then what the line says, so the office
-   and the check walk the trail in the same order however the rows are stored. A
-   reference is not used for the order: two lines can share one, and the office
-   makes them unique when it reads them. Lines that say exactly the same thing at
-   the same moment are numbered, so the order they are stored in cannot change the
-   chain. */
+/* The chain follows the line's place in the chain (chainAt when it had to be
+   placed after a sealed line), then the time of the line, then what the line
+   says, so the office and the check walk the trail in the same order however
+   the rows are stored. A reference is not used for the order: two lines can
+   share one, and the office makes them unique when it reads them. Lines that
+   say exactly the same thing at the same moment are numbered, so the order they
+   are stored in cannot change the chain. */
 const auditKey = (line) => `${String(line?.at || '')}\u0000${auditLineText(line)}`;
+const auditWhen = (line) => String(line?.chainAt || line?.at || '');
 export const auditOrder = (list) =>
   [...(Array.isArray(list) ? list : [])]
     .filter((line) => line && typeof line === 'object')
     .sort((a, b) =>
+      auditWhen(a).localeCompare(auditWhen(b)) ||
       String(a.at || '').localeCompare(String(b.at || '')) ||
       auditLineText(a).localeCompare(auditLineText(b)) ||
       (Number(a.occ) || 0) - (Number(b.occ) || 0));
 
 /* The list is kept newest first, so the chain is walked from the oldest line. A
    line that already carries a fingerprint is left as it is: the office does not
-   rewrite history, it only seals what is new. */
+   rewrite history, it only seals what is new. New lines always go after the
+   sealed ones: a line that arrives with an old or backdated time keeps its real
+   time and gets a chainAt place just after the newest sealed line, so it cannot
+   slip into the middle of the chain and make every line after it look out of
+   place. */
 export async function sealAuditLines(list) {
+  const ordered = auditOrder(list);
+  const sealedLines = ordered.filter((line) => line && line.hash);
+  const freshLines = ordered.filter((line) => line && !line.hash);
+  const counts = new Map();
+  let prev = '';
+  let maxAt = -Infinity;
+  for (const line of sealedLines) {
+    const key = auditKey(line);
+    counts.set(key, (counts.get(key) || 0) + 1);
+    prev = String(line.hash);
+    const at = Date.parse(auditWhen(line));
+    if (Number.isFinite(at) && at > maxAt) maxAt = at;
+  }
+  const stamped = new Map();
+  /* One office clock reading for the batch: the time the office received these
+     lines. It is kept beside the event time and is not part of the fingerprint,
+     so a line sealed before this build checks exactly as it always did. */
+  const officeAt = new Date().toISOString();
+  for (const line of freshLines) {
+    const base = { ...line, officeAt: line.officeAt || officeAt };
+    delete base.chainAt;
+    const original = Date.parse(String(line.at || ''));
+    const at = Number.isFinite(original) ? original : Date.now();
+    if (!Number.isFinite(original)) base.at = new Date(at).toISOString();
+    let when = at;
+    if (Number.isFinite(maxAt) && when <= maxAt) when = maxAt + 1;
+    if (when > maxAt) maxAt = when;
+    const next = when === at ? base : { ...base, chainAt: new Date(when).toISOString() };
+    const key = auditKey(next);
+    const occ = counts.get(key) || 0;
+    counts.set(key, occ + 1);
+    const hash = await auditLineHash(prev, next, occ);
+    stamped.set(String(next.id || next.ref || ''), { ...next, prev, hash, occ });
+    prev = hash;
+  }
+  return { stamped, sealed: stamped.size };
+}
+
+/* True only when every line still stands on its own fingerprint and previous
+   link, and every break in the order points at a line that is still present
+   earlier in the trail. A deleted line leaves a previous link that names no
+   stored line; a changed line fails its own fingerprint. Repair must refuse
+   both, because re-sealing either one would hide a real change or a gap. */
+export async function auditRepairSafe(list) {
+  const ordered = auditOrder(list);
+  const counts = new Map();
+  const seen = new Set();
+  let prev = '';
+  for (const line of ordered) {
+    if (!line.hash) return false;
+    const key = auditKey(line);
+    const occ = counts.get(key) || 0;
+    counts.set(key, occ + 1);
+    const storedPrev = String(line.prev || '');
+    if (storedPrev !== prev && !seen.has(storedPrev)) return false;
+    const want = await auditLineHash(storedPrev, line, Number.isFinite(Number(line.occ)) ? Number(line.occ) : occ);
+    if (want !== String(line.hash)) return false;
+    seen.add(String(line.hash));
+    prev = String(line.hash);
+  }
+  return true;
+}
+
+/* Put a broken chain back in time order without changing what any line says:
+   every line keeps its fields and time, and its previous fingerprint, own
+   fingerprint and repeat number are worked out again in auditOrder. Used only
+   by the administrator repair action when the check says out of place. */
+export async function resealAuditLines(list) {
   const ordered = auditOrder(list);
   const counts = new Map();
   let prev = '';
-  const stamped = new Map();
+  const out = [];
   for (const line of ordered) {
     const key = auditKey(line);
     const occ = counts.get(key) || 0;
     counts.set(key, occ + 1);
-    if (line.hash) {
-      prev = String(line.hash);
-      continue;
-    }
     const hash = await auditLineHash(prev, line, occ);
-    stamped.set(String(line.id || line.ref || ''), { ...line, prev, hash, occ });
+    out.push({ ...line, prev, hash, occ });
     prev = hash;
   }
-  return { stamped, sealed: stamped.size };
+  return out;
 }
 
 /* The check: walk the whole trail from the oldest line and compare each
@@ -360,6 +431,34 @@ export function createRows(io) {
     indexAdd(collection, id);
   };
 
+  /* Many rows at once: a bulk import writes a whole list in one call when the
+     storage can take a batch, and one row at a time otherwise. */
+  const writeMany = async (collection, entries) => {
+    const prepared = [];
+    for (const entry of entries || []) {
+      if (!entry || !entry.id || !entry.data) continue;
+      const id = String(entry.id);
+      const key = encode(id);
+      if (!SAFE_KEY.test(key)) throw new Error('That row has no usable id.');
+      const text = JSON.stringify({
+        id,
+        v: entry.v,
+        data: entry.data,
+        at: new Date().toISOString(),
+        ...(Number.isFinite(Number(entry.o)) ? { o: Number(entry.o) } : {}),
+      });
+      prepared.push({ id, key, text });
+    }
+    if (!prepared.length) return 0;
+    if (typeof io.putMany === 'function') {
+      await io.putMany(collection, prepared.map((one) => ({ key: one.key, text: one.text })));
+    } else {
+      for (const one of prepared) await io.put(collection, one.key, one.text);
+    }
+    for (const one of prepared) indexAdd(collection, one.id);
+    return prepared.length;
+  };
+
   const dropRow = async (collection, id) => {
     const key = encode(id);
     if (!SAFE_KEY.test(key)) return;
@@ -448,7 +547,7 @@ export function createRows(io) {
   };
 
   return {
-    readAll, readSome, readCollection, readRow, keys, search, writeRow, dropRow, replaceAll, versions, useIndex, COLLECTIONS, TITLES,
+    readAll, readSome, readCollection, readRow, keys, search, writeRow, writeMany, dropRow, replaceAll, versions, useIndex, COLLECTIONS, TITLES,
     writeExport, listExports, readExport, dropExport,
   };
 }

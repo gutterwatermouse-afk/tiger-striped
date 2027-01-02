@@ -1,4 +1,20 @@
   // files/js/accounting.js
+  var acctExportPick = { system: "quickbooks", from: "", to: "" };
+  var acctExportPickSet = (id, value) => {
+    if (id === "acct-export-system") {
+      acctExportPick.system = String(value || "quickbooks").toLowerCase() === "xero" ? "xero" : "quickbooks";
+      return true;
+    }
+    if (id === "acct-export-from") {
+      acctExportPick.from = String(value || "");
+      return true;
+    }
+    if (id === "acct-export-to") {
+      acctExportPick.to = String(value || "");
+      return true;
+    }
+    return false;
+  };
   var GST_RATE2 = 0.05;
   var HOLDBACK_RATE = 0.1;
   var LIEN_DAYS = 60;
@@ -20,6 +36,7 @@
     { code: "2050", name: "Accounts payable \u2014 materials", type: "liability" },
     { code: "2150", name: "Partner funds held", type: "liability" },
     { code: "2300", name: "Commission payable", type: "liability" },
+    { code: "2350", name: "Tool delivery charges clearing", type: "liability" },
     { code: "2100", name: "GST/HST payable", type: "liability" },
     { code: "2200", name: "Holdback payable", type: "liability" },
     { code: "2210", name: "Income tax withheld \u2014 CRA", type: "liability" },
@@ -56,9 +73,11 @@
     { code: "4200", name: "Bid fee revenue", type: "revenue" },
     { code: "4250", name: "Procurement fee revenue", type: "revenue" },
     { code: "4270", name: "Office fee revenue", type: "revenue" },
+    { code: "4280", name: "Tool delivery revenue", type: "revenue" },
     { code: "4300", name: "Other revenue", type: "revenue" },
     { code: "5000", name: "Materials & waste", type: "cogs" },
     { code: "5100", name: "Subcontractor labour", type: "cogs" },
+    { code: "5110", name: "Tool delivery driver pay", type: "cogs" },
     { code: "5200", name: "Customer credits & disputes", type: "cogs" },
     { code: "6000", name: "Sales commission", type: "expense" },
     { code: "6010", name: "Owner salary", type: "expense" },
@@ -1007,7 +1026,11 @@
     const s2 = get();
     const b = books();
     if (b.version !== 16) {
-      b.journal = [];
+      /* A newer book rebuilds the entries this device posts, but the entries
+         the office holds are not its to drop: the statement feed, the typed
+         bank lines and the manual entries stay so an upgrade never removes
+         money the office has already booked. */
+      b.journal = b.journal.filter((e) => closingLedgerEntry(e));
       b.seq = 0;
       b.version = 16;
       b.openingCash = null;
@@ -1174,16 +1197,44 @@
       if (!paid) return;
       const retained = round2(Number(w.contractorHoldback) || 0);
       const cash = w.contractorPaidCash != null ? round2(Number(w.contractorPaidCash) || 0) : round2(paid - retained);
-      post(`job:${w.id}:payout`, String(w.contractorPaidAt).slice(0, 10), `Subcontractor paid \u2014 ${w.id} \xB7 ${w.address || ""}`, w.id, [
+      const toolDeducted = round2(Number(w.contractorToolDeliveryDeducted) || 0);
+      post(`job:${w.id}:payout`, String(w.contractorPaidAt).slice(0, 10), `Subcontractor paid \u2014 ${w.id} \xB7 ${w.address || ""}${toolDeducted ? ` \xB7 less ${money(toolDeducted)} tool delivery deducted` : ""}`, w.id, [
         { code: "2000", dr: paid },
         { code: "1000", cr: cash },
-        ...retained ? [{ code: "2200", cr: retained }] : []
+        ...retained ? [{ code: "2200", cr: retained }] : [],
+        ...toolDeducted ? [{ code: "2350", cr: toolDeducted }] : []
       ], "payout");
       if (retained && w.contractorHoldbackReleasedAt) {
         post(`job:${w.id}:holdback-release`, String(w.contractorHoldbackReleasedAt).slice(0, 10), `Contractor holdback released \u2014 ${w.id} \xB7 ${w.address || ""}`, w.id, [
           { code: "2200", dr: retained },
           { code: "1000", cr: retained }
         ], "payout");
+      }
+    });
+    /* Tool Delivery: a partner's completed rides are added together and taken off
+       their payout. The deduction clears the clearing account into Tool Delivery
+       revenue. The driver payout leaves cash and is a Tool Delivery cost. */
+    b.journal = b.journal.filter((e) => !String(e.key || "").startsWith("tool-delivery:"));
+    (s2.toolDelivery?.requests || []).forEach((r) => {
+      if (!r || !r.id) return;
+      const q = r.rate || {};
+      if (r.partnerDeductedAt) {
+        const charged = round2(Number(r.partnerDeductedAmount != null ? r.partnerDeductedAmount : q.customerTotal) || 0);
+        if (charged > 0) {
+          post(`tool-delivery:${r.id}:charge`, String(r.partnerDeductedAt).slice(0, 10), `Tool delivery charge deducted from partner payout \u2014 ${r.id} \xB7 ${r.party || r.requestedByName || "Partner"}${r.partnerDeductedPayoutId ? ` \xB7 ${r.partnerDeductedPayoutId}` : ""}`, r.id, [
+            { code: "2350", dr: charged },
+            { code: "4280", cr: charged }
+          ], "payout");
+        }
+      }
+      if (r.payoutStatus === "Paid" && r.paidAt) {
+        const driverPay = round2(Number(q.driverPay) || 0);
+        if (driverPay > 0) {
+          post(`tool-delivery:${r.id}:payout`, String(r.paidAt).slice(0, 10), `Tool delivery driver paid \u2014 ${r.id} \xB7 ${r.driverName || r.driverId || "driver"}${r.autoPaidAtCompletion ? " \xB7 released on job completion" : ""}`, r.id, [
+            { code: "5110", dr: driverPay },
+            { code: "1000", cr: driverPay }
+          ], "payout");
+        }
       }
     });
     /* Paying a materials supplier settles the bill the invoice raised: the payable
@@ -1723,7 +1774,7 @@
       `Revenue ${money(pl.rev || 0)} · net ${money(pl.net || 0)} · cash ${money(data.cash || 0)}`,
       `Receivables ${money(data.ar ? data.ar.total : 0)} · GST owing ${money(data.gst ? data.gst.net : 0)} · ${data.tb && data.tb.balanced ? "the trial balance agrees" : "the trial balance is out"}`,
       "",
-      "The PDF carries the profit and loss, balance sheet, trial balance, GST, job margins and the holdback register. The workbook and a backup file can be downloaded from the accounting screen.",
+      "The PDF carries the profit and loss, balance sheet, trial balance, GST, job margins and the holdback register, plus Tool Delivery driver payouts. The workbook and a backup file can be downloaded from the accounting screen.",
       "",
       "Tiger Striped"
     ].join("\n");
@@ -2118,7 +2169,8 @@
       jobs: jobCosting(),
       holdbacks: holdbackRegister(),
       expenses: expensesSummary(),
-      cash: round2(snapshot().cash || 0)
+      cash: round2(snapshot().cash || 0),
+      toolDelivery: toolDeliveryReport()
     };
   };
   var exportLog = (entry) => {
@@ -2155,7 +2207,7 @@
       `Revenue ${money(pl.rev || 0)} \xB7 net ${money(pl.net || 0)} \xB7 cash ${money(data.cash || 0)}`,
       `Receivables ${money(data.ar ? data.ar.total : 0)} \xB7 GST owing ${money(data.gst ? data.gst.net : 0)} \xB7 ${data.tb && data.tb.balanced ? "the trial balance agrees" : "the trial balance is out"}`,
       "",
-      "The PDF carries the profit and loss, balance sheet, trial balance, job margins and the holdback register. The workbook and a backup file can be downloaded from the accounting screen.",
+      "The PDF carries the profit and loss, balance sheet, trial balance, job margins and the holdback register, plus Tool Delivery driver payouts. The workbook and a backup file can be downloaded from the accounting screen.",
       "",
       "Tiger Striped"
     ].join("\n");
@@ -3268,6 +3320,131 @@
   };
   var lastAcctParam = "";
   var sheetPick = "trade-summary";
+  var acctTdFrom = "";
+  var acctTdTo = "";
+  var acctTdDriver = "";
+  var acctTdDriverKey = (r) => String(r && (r.driverId || r.driver) || "");
+  var acctTdDay = (d) => d ? fmtDate(new Date(`${d}T12:00:00`).toISOString(), true) : "";
+  var acctTdRange = () => {
+    let from = String(acctTdFrom || "");
+    let to = String(acctTdTo || "");
+    if (from && to && from > to) {
+      const swap = from;
+      from = to;
+      to = swap;
+    }
+    return {
+      from,
+      to,
+      active: Boolean(from || to),
+      label: from && to ? `${acctTdDay(from)} to ${acctTdDay(to)}` : from ? `From ${acctTdDay(from)}` : to ? `Up to ${acctTdDay(to)}` : "All payout dates"
+    };
+  };
+  var acctTdInRange = (paidAt, range) => {
+    if (!range || !range.active) return true;
+    const day = String(paidAt || "").slice(0, 10);
+    if (!day) return false;
+    if (range.from && day < range.from) return false;
+    if (range.to && day > range.to) return false;
+    return true;
+  };
+  /* Tool Delivery driver payouts. manual=false gives the payouts the system
+     released at job completion; manual=true gives the ones the office marked
+     paid by hand. Jobs are matched to a work order by stored id or, when there
+     is none, by the drop-off / job address. */
+  var toolDeliveryPayouts = (manual) => {
+    const s2 = get();
+    const tl = s2.toolDelivery || {};
+    const drivers = Array.isArray(tl.applications) ? tl.applications : [];
+    const workOrders = Array.isArray(s2.roofing?.workOrders) ? s2.roofing.workOrders : [];
+    const normAddr = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const matchWorkOrder = (r) => {
+      const direct = r.woId || r.workOrderId || r.jobId || "";
+      if (direct) {
+        const w = workOrders.find((x) => x && String(x.id) === String(direct));
+        if (w) return w;
+      }
+      const key = normAddr(r.dropoffAddress || r.jobAddress);
+      if (key.length < 5) return null;
+      return workOrders.find((w) => {
+        if (!w) return false;
+        const a = normAddr(w.address);
+        if (!a) return false;
+        return a === key || a.startsWith(`${key} `) || key.startsWith(`${a} `);
+      }) || null;
+    };
+    return (Array.isArray(tl.requests) ? tl.requests : [])
+      .filter((r) => r && r.payoutStatus === "Paid" && (manual ? r.autoPaidAtCompletion !== true : (r.autoPaidAtCompletion === true && r.paidAt)))
+      .map((r) => {
+        const q = r.rate || {};
+        const driver = drivers.find((a) => a && a.id === r.driverId) || null;
+        const wo = matchWorkOrder(r);
+        return {
+          id: r.id,
+          manual: manual,
+          paidAt: r.paidAt || "",
+          completedAt: r.completedAt || r.paidAt,
+          pickup: r.pickupAddress || "",
+          job: r.dropoffAddress || r.jobAddress || "",
+          customer: r.party || r.requestedByName || "",
+          driverId: r.driverId || "",
+          driver: driver?.name || r.driverName || r.pickup?.driverSignedName || "Driver",
+          driverCompany: driver?.company || "",
+          woId: wo ? String(wo.id || "") : "",
+          woStatus: wo ? String(wo.status || "") : "",
+          woCustomer: wo ? String(wo.customer || "") : "",
+          amount: round2(Number(q.driverPay) || 0),
+          customerTotal: round2(Number(q.customerTotal) || 0),
+          tigerFee: round2(Number(q.tigerFee) || 0)
+        };
+      })
+      .sort((a, b) => String(b.paidAt || "").localeCompare(String(a.paidAt || "")));
+  };
+  var toolDeliveryReport = () => {
+    const range = acctTdRange();
+    const driverKey = String(acctTdDriver || "");
+    const allCompletion = toolDeliveryPayouts(false);
+    const allManual = toolDeliveryPayouts(true);
+    const driverMap = new Map();
+    [...allCompletion, ...allManual].forEach((r) => {
+      const key = acctTdDriverKey(r);
+      if (key && !driverMap.has(key)) driverMap.set(key, { key, driver: r.driver, driverId: r.driverId, company: r.driverCompany });
+    });
+    const driverOptions = [...driverMap.values()].sort((a, b) => String(a.driver).localeCompare(String(b.driver)));
+    const chosenDriver = driverKey ? driverOptions.find((d) => d.key === driverKey) : null;
+    const driverActive = Boolean(driverKey);
+    const matchesDriver = (r) => !driverActive || acctTdDriverKey(r) === driverKey;
+    const completion = allCompletion.filter((r) => acctTdInRange(r.paidAt, range) && matchesDriver(r));
+    const manual = allManual.filter((r) => acctTdInRange(r.paidAt, range) && matchesDriver(r));
+    const all = [...completion, ...manual].sort((a, b) => String(b.paidAt || "").localeCompare(String(a.paidAt || "")));
+    const total = round2(completion.reduce((n4, r) => n4 + r.amount, 0));
+    const manualTotal = round2(manual.reduce((n4, r) => n4 + r.amount, 0));
+    const grandTotal = round2(total + manualTotal);
+    const byDriver = {};
+    all.forEach((r) => {
+      const key = r.driverId || r.driver;
+      if (!byDriver[key]) byDriver[key] = { key, driver: r.driver, driverId: r.driverId, company: r.driverCompany, count: 0, completionCount: 0, manualCount: 0, completion: 0, manual: 0, total: 0, lastPaid: "", woIds: [] };
+      const d = byDriver[key];
+      d.count += 1;
+      if (r.manual) {
+        d.manualCount += 1;
+        d.manual = round2(d.manual + r.amount);
+      } else {
+        d.completionCount += 1;
+        d.completion = round2(d.completion + r.amount);
+      }
+      d.total = round2(d.total + r.amount);
+      if (String(r.paidAt || "") > String(d.lastPaid || "")) d.lastPaid = r.paidAt || "";
+      if (r.woId && !d.woIds.includes(r.woId)) d.woIds.push(r.woId);
+      if (!d.company && r.driverCompany) d.company = r.driverCompany;
+    });
+    const drivers = Object.values(byDriver).sort((a, b) => b.total - a.total || String(a.driver).localeCompare(String(b.driver)));
+    const driverLabel = driverActive ? (chosenDriver ? chosenDriver.driver : driverKey) : "All drivers";
+    const filtered = Boolean(range.active || driverActive);
+    const filterLabel = driverActive ? `${driverLabel} · ${range.active ? range.label : "All payout dates"}` : range.label;
+    const filterState = range.active && driverActive ? "Date and driver filters on" : range.active ? "Date filter on" : driverActive ? "Driver filter on" : "All dates";
+    return { range, driver: driverKey, driverActive, driverLabel, driverOptions, filtered, filterLabel, filterState, completion, manual, all, total, manualTotal, grandTotal, drivers, driversPaid: drivers.length, latest: all[0] || null };
+  };
   var tabs = () => [
     ["overview", "Overview"],
     ["store", "Store & ads"],
@@ -3285,6 +3462,7 @@
     ["close", "Month-end"],
     ["tax", "GST & compliance"],
     ["t5018", "T5018 slips"],
+    ["tool-delivery", "Tool delivery payouts"],
     ["statements", "Customer statements"],
     ["exports", "Export & email"],
     ["loans", "Loans & debt"],
@@ -3983,6 +4161,102 @@
         </div>
       </div>`;
       },
+      "tool-delivery": () => {
+        const rep = toolDeliveryReport();
+        const rows = rep.completion;
+        const manualRows = rep.manual;
+        const rangeNote = rep.range.active ? rep.range.label : "All payout dates";
+        const filteredOn = rep.filtered;
+        const scopeNote = rep.driverActive ? (rep.range.active ? `${rep.driverLabel} \xB7 ${rangeNote}` : `${rep.driverLabel} (all payout dates)`) : rangeNote;
+        const driverOptionsForSelect = [{ value: "", label: "All drivers" }, ...rep.driverOptions.map((d) => ({ value: d.key, label: d.company ? `${d.driver} \xB7 ${d.company}` : d.driver }))];
+        if (rep.driverActive && !rep.driverOptions.some((d) => d.key === rep.driver)) driverOptionsForSelect.push({ value: rep.driver, label: rep.driverLabel });
+        const filterEmpty = (what) => rep.range.active && rep.driverActive
+          ? { title: `No ${what} for this driver in this date range`, help: `Clear the filters or pick wider dates and another driver to see ${what}.` }
+          : rep.range.active
+          ? { title: `No ${what} in this date range`, help: `Clear the date filter or pick wider dates to see ${what}.` }
+          : rep.driverActive
+          ? { title: `No ${what} for this driver`, help: `Clear the driver filter or pick another driver to see ${what}.` }
+          : null;
+        const emptyDrivers = filterEmpty("driver payouts");
+        const emptyCompletion = filterEmpty("completion payouts");
+        const emptyManual = filterEmpty("manual payouts");
+        const footFilter = `${rep.driverActive ? ` \xB7 ${esc(rep.driverLabel)}` : ""}${rep.range.active ? ` \xB7 ${esc(rangeNote)}` : ""}`;
+        const jobCell = (r) => `<td><b><a href="#/tool-delivery">${esc(r.id)}</a></b><div class="tiny dim">${esc(r.pickup)} \u2192 ${esc(r.job)}</div>${r.customer ? `<div class="tiny dim">Booked by ${esc(r.customer)}</div>` : ""}${r.woId ? `<div class="tiny mt4"><a href="#/job/${esc(r.woId)}"><b>Work order ${esc(r.woId)}</b></a>${r.woStatus ? ` <span class="dim">\xB7 ${esc(r.woStatus)}</span>` : ""}</div>` : `<div class="tiny dim mt4">No linked work order</div>`}</td>`;
+        const driverCell = (r) => `<td><b>${esc(r.driver)}</b>${r.driverCompany ? `<div class="tiny dim">${esc(r.driverCompany)}</div>` : ""}${r.driverId ? `<div class="tiny dim">${esc(r.driverId)}</div>` : ""}</td>`;
+        const rowHtml = (r) => `<tr>
+            <td class="small nowrap">${r.paidAt ? fmtDate(r.paidAt, true) : "\u2014"}</td>
+            ${jobCell(r)}
+            ${driverCell(r)}
+            <td class="r num"><b>${money(r.amount)}</b><div class="tiny dim">${r.manual ? "manual payout" : "driver payout"}</div></td>
+            <td class="r">${r.manual ? `<span class="pill warn">Manual</span> ` : ""}<a class="btn xs ghost" href="#/tool-delivery">Open Tool Delivery</a></td>
+          </tr>`;
+        return `
+      <div class="card mb18 td-summary" id="acct-tool-delivery-summary">
+        <div class="card-head"><h3>Payout summary</h3><div class="right">${badge(rep.filterState, filteredOn ? "tiger" : "muted")}</div></div>
+        ${kv("Total payouts", `<b class="num">${money(rep.grandTotal)}</b>`)}
+        ${kv("Completion payouts", `<b class="num">${rows.length}</b> payout${rows.length === 1 ? "" : "s"}`)}
+        ${kv("Manual payouts", `<b class="num">${manualRows.length}</b> payout${manualRows.length === 1 ? "" : "s"}`)}
+        ${rep.driverActive ? kv("Driver", `<b>${esc(rep.driverLabel)}</b>`) : ""}
+        ${kv("Date range", `<b>${esc(rangeNote)}</b>`)}
+      </div>
+      <div class="card mb18" id="acct-tool-delivery-filter">
+        <div class="card-head"><h3>Payout filters</h3><div class="right">${badge(rep.filtered ? rep.filterLabel : "All payout dates", filteredOn ? "tiger" : "muted")}</div></div>
+        <div class="grid g3">
+          ${field({ label: "From date", id: "td-payout-from", type: "date", value: rep.range.from })}
+          ${field({ label: "To date", id: "td-payout-to", type: "date", value: rep.range.to })}
+          ${field({ label: "Driver", id: "td-payout-driver", type: "select", value: rep.driver, options: driverOptionsForSelect })}
+        </div>
+        <div class="btn-row mt12">
+          <button class="btn sm primary" type="button" data-action="acct-tool-delivery-filter">${icon("check")}Apply filters</button>
+          <button class="btn sm ghost" type="button" data-action="acct-tool-delivery-clear">Clear filters</button>
+          <button class="btn sm ghost" type="button" data-action="acct-tool-delivery-csv" ${rep.all.length ? "" : "disabled"}>${icon("download")}Export CSV</button>
+          <button class="btn sm ghost" type="button" data-action="acct-tool-delivery-pdf">${icon("download")}Download PDF</button>
+        </div>
+        <div class="tiny dim mt8">Both dates count. Leave both dates empty and Driver on All drivers to show every payout. The filters apply to the totals, the driver summary, the CSV and the PDF.</div>
+      </div>
+      <div class="grid g4 mb18">
+        ${stat({ k: "Total payouts", v: money(rep.grandTotal), s: `${rep.all.length} payout${rep.all.length === 1 ? "" : "s"} \xB7 ${esc(scopeNote)}` })}
+        ${stat({ k: "Paid on completion", v: money(rep.total), s: `${rows.length} delivery job${rows.length === 1 ? "" : "s"} released at completion` })}
+        ${stat({ k: "Paid manually", v: money(rep.manualTotal), s: `${manualRows.length} manual payout${manualRows.length === 1 ? "" : "s"} marked paid by the office` })}
+        ${stat({ k: "Drivers paid", v: String(rep.driversPaid), s: "across both payout lists" })}
+      </div>
+      <div class="card mb18" id="acct-tool-delivery-driver-totals">
+        <div class="card-head"><h3>Driver payout totals</h3><div class="right">${badge(`${rep.drivers.length} driver${rep.drivers.length === 1 ? "" : "s"}`, "tiger")}</div></div>
+        <div class="small muted mb12">Total paid to each driver for ${esc(scopeNote.toLowerCase())}, split into completion payouts and manual payouts.</div>
+        <div class="tbl-wrap"><table class="tbl compact"><thead><tr><th>Driver</th><th class="r">Payouts</th><th class="r">Paid on completion</th><th class="r">Paid manually</th><th class="r">Total paid</th><th>Last paid</th></tr></thead><tbody>
+          ${rep.drivers.map((d) => `<tr>
+            <td><b>${esc(d.driver)}</b>${d.company ? `<div class="tiny dim">${esc(d.company)}</div>` : ""}${d.driverId ? `<div class="tiny dim">${esc(d.driverId)}</div>` : ""}</td>
+            <td class="r num">${d.count}<div class="tiny dim">${d.completionCount} completion \xB7 ${d.manualCount} manual</div></td>
+            <td class="r num">${money(d.completion)}</td>
+            <td class="r num">${money(d.manual)}</td>
+            <td class="r num"><b>${money(d.total)}</b></td>
+            <td class="small nowrap">${d.lastPaid ? fmtDate(d.lastPaid) : "\u2014"}</td>
+          </tr>`).join("") || `<tr><td colspan="6">${emptyState(emptyDrivers ? emptyDrivers.title : "No driver payouts yet", emptyDrivers ? emptyDrivers.help.replace("driver payouts", "drivers and their totals") : "A completion payout or a manual payout will start the driver totals.")}</td></tr>`}
+        </tbody>
+        ${rep.drivers.length ? `<tfoot><tr><td data-label="Driver"><b>All drivers</b></td><td data-label="Payouts" class="r num"><b>${rep.all.length}</b></td><td data-label="Paid on completion" class="r num"><b>${money(rep.total)}</b></td><td data-label="Paid manually" class="r num"><b>${money(rep.manualTotal)}</b></td><td data-label="Total paid" class="r num"><b>${money(rep.grandTotal)}</b></td><td data-label=""></td></tr></tfoot>` : ""}
+        </table></div>
+      </div>
+      <div class="card" id="acct-tool-delivery-payouts">
+        <div class="card-head"><h3>Tool Delivery driver payouts released on completion</h3><div class="right">${badge(`${rows.length} payout${rows.length === 1 ? "" : "s"}`, "tiger")}</div></div>
+        <div class="small muted mb12">Every Tool Delivery driver payout released automatically when a job was completed for a move to a new job site, for ${esc(scopeNote.toLowerCase())}. Each row shows the Tool Delivery job, its linked work order when one matches the job address, the driver and the amount paid. Payouts the office marked paid by hand are listed in the separate <b>Manual payouts</b> section below.</div>
+        <div class="tbl-wrap"><table class="tbl compact"><thead><tr><th>Date paid</th><th>Tool Delivery job</th><th>Driver</th><th class="r">Amount paid</th><th></th></tr></thead><tbody>
+          ${rows.map(rowHtml).join("") || `<tr><td colspan="5">${emptyState(emptyCompletion ? emptyCompletion.title : "No completion payouts yet", emptyCompletion ? emptyCompletion.help : "A clean Tool Delivery move to a new job site releases the driver payout when the job is completed.")}</td></tr>`}
+        </tbody>
+        ${rows.length ? `<tfoot><tr><td colspan="3" data-label=""><b>Total paid on completion${footFilter}</b></td><td data-label="Amount paid" class="r num"><b>${money(rep.total)}</b></td><td data-label=""></td></tr></tfoot>` : ""}
+        </table></div>
+        <div class="tiny dim mt10">Built from Tool Delivery jobs with a payout released on completion. The same amounts post to 5110 Tool delivery driver pay and 1000 Cash in the journal.</div>
+      </div>
+      <div class="card mt18" id="acct-tool-delivery-manual-payouts">
+        <div class="card-head"><h3>Manual payouts marked paid by the office</h3><div class="right">${badge(`Manual \xB7 ${manualRows.length} payout${manualRows.length === 1 ? "" : "s"}`, "warn")}</div></div>
+        <div class="small muted mb12"><b>Manual payouts</b> are Tool Delivery driver payouts the office marked paid by hand, for ${esc(scopeNote.toLowerCase())}. They were not released automatically on completion. They are shown here separately from the completion payouts above. Each row shows the Tool Delivery job, its linked work order when one matches the job address, the driver and the amount paid.</div>
+        <div class="tbl-wrap"><table class="tbl compact"><thead><tr><th>Date paid</th><th>Tool Delivery job</th><th>Driver</th><th class="r">Amount paid</th><th></th></tr></thead><tbody>
+          ${manualRows.map(rowHtml).join("") || `<tr><td colspan="5">${emptyState(emptyManual ? emptyManual.title : "No manual payouts yet", emptyManual ? emptyManual.help : "Payouts the office marks paid by hand appear here, separate from completion payouts.")}</td></tr>`}
+        </tbody>
+        ${manualRows.length ? `<tfoot><tr><td colspan="3" data-label=""><b>Total paid manually${footFilter}</b></td><td data-label="Amount paid" class="r num"><b>${money(rep.manualTotal)}</b></td><td data-label=""></td></tr></tfoot>` : ""}
+        </table></div>
+        <div class="tiny dim mt10">These are marked paid by hand in Tool Delivery, not released on completion. They are kept separate so they do not mix with completion payouts.</div>
+      </div>`;
+      },
       tax: () => `
       <div class="grid g3 mb18">
         ${stat({ k: "GST collected", v: money(gst.collected), s: "Every invoice, bill, trip and expense the office holds" })}
@@ -4258,7 +4532,7 @@
         <div class="grid g3">
           <div class="note" style="padding:14px">
             <div style="font-weight:650">Accounting PDF</div>
-            <div class="small muted" style="margin:6px 0 10px">The full statement: profit and loss, balance sheet, trial balance, GST, job margins and the holdback register. One file for the accountant.</div>
+            <div class="small muted" style="margin:6px 0 10px">The full statement: profit and loss, balance sheet, trial balance, GST, job margins, the holdback register and Tool Delivery driver payouts. One file for the accountant.</div>
             <button class="btn sm primary" data-action="acct-export-pdf">${icon("download")}Download PDF</button>
           </div>
           <div class="note" style="padding:14px">
@@ -4272,6 +4546,17 @@
             <button class="btn sm primary" data-action="acct-export-json">${icon("download")}Download backup</button>
           </div>
         </div>
+      </div>
+      <div class="card mb18" id="acct-accounting-export">
+        <div class="card-head"><h3>QuickBooks or Xero</h3><div class="right">${badge("One zip", "tiger")}</div></div>
+        <div class="small muted mb12">One zip built from the same invoices, payments and pay runs the books hold. Choose the accounting program and download invoices.csv, payments.csv and payroll.csv together. Leave the dates empty for all records.</div>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end">
+          <div class="field"><span>Accounting program</span><select id="acct-export-system"><option value="quickbooks"${acctExportPick.system === "quickbooks" ? " selected" : ""}>QuickBooks Online</option><option value="xero"${acctExportPick.system === "xero" ? " selected" : ""}>Xero</option></select></div>
+          <div class="field"><span>From (optional)</span><input id="acct-export-from" type="date" value="${esc(acctExportPick.from)}"></div>
+          <div class="field"><span>To (optional)</span><input id="acct-export-to" type="date" value="${esc(acctExportPick.to)}"></div>
+          <div class="field"><span>&nbsp;</span><button class="btn sm primary" data-action="acct-export-accounting">${icon("download")}Download export</button></div>
+        </div>
+        <div class="tiny dim mt10">Invoices use the importer columns for the chosen program; payments use payment columns for QuickBooks or a bank statement layout for Xero. Payroll is a register by pay run and employee. GST is 5% and amounts are in Canadian dollars. Check the account, item and tax names against your own company file before you import.</div>
       </div>
       <div class="grid g2">
         <div class="card">
@@ -5127,6 +5412,85 @@
       download(`tiger-striped-workpapers-${todayISO()}.csv`, workbookCsv(set), "text/csv");
       toast("Workbook downloaded", `${set.length} sheets in one file`, "ok");
     },
+    "acct-tool-delivery-filter": () => {
+      let from = val("td-payout-from");
+      let to = val("td-payout-to");
+      if (from && to && from > to) {
+        const swap = from;
+        from = to;
+        to = swap;
+      }
+      acctTdFrom = from;
+      acctTdTo = to;
+      acctTdDriver = val("td-payout-driver");
+      acctTab = "tool-delivery";
+      const rep = toolDeliveryReport();
+      render();
+      toast("Payout filters applied", `${rep.filterLabel} \xB7 ${rep.all.length} payout${rep.all.length === 1 ? "" : "s"} \xB7 ${money(rep.grandTotal)}`, "ok");
+    },
+    "acct-tool-delivery-clear": () => {
+      acctTdFrom = "";
+      acctTdTo = "";
+      acctTdDriver = "";
+      acctTab = "tool-delivery";
+      render();
+      toast("Payout filters cleared", "Showing every payout date and every driver.", "ok");
+    },
+    "acct-tool-delivery-csv": () => {
+      if (get().role !== "admin") return toast("Administrator only", "The books are closed to this role.", "warn");
+      const rep = toolDeliveryReport();
+      const cell = (v) => {
+        let text = v === undefined || v === null ? "" : String(v);
+        if (/^[=+@]/.test(text) || /^-(?![\d.,])/.test(text)) text = `'${text}`;
+        return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      };
+      const amount = (v) => (Number(v) || 0).toFixed(2);
+      const lines = [
+        ["Tiger Striped", "Tool Delivery driver payouts"],
+        ["Payout dates", rep.range.label],
+        ["Driver filter", rep.driverLabel],
+        ["From", rep.range.from || "Start of book"],
+        ["To", rep.range.to || todayISO()],
+        ["Printed", todayISO()],
+        [],
+        ["Type", "Date paid", "Tool Delivery job", "Pickup", "Drop-off job", "Work order", "Work order status", "Customer", "Driver", "Driver company", "Driver ID", "Amount paid", "Customer total", "Tiger fee"]
+      ];
+      rep.all.forEach((r) => lines.push([
+        r.manual ? "Manual" : "Completion",
+        r.paidAt ? String(r.paidAt).slice(0, 10) : "",
+        r.id,
+        r.pickup,
+        r.job,
+        r.woId || "",
+        r.woStatus || "",
+        r.customer,
+        r.driver,
+        r.driverCompany,
+        r.driverId,
+        amount(r.amount),
+        amount(r.customerTotal),
+        amount(r.tigerFee)
+      ]));
+      lines.push([], ["Driver totals"], ["Driver", "Payouts", "Paid on completion", "Paid manually", "Total paid"]);
+      rep.drivers.forEach((d) => lines.push([d.driver, d.count, amount(d.completion), amount(d.manual), amount(d.total)]));
+      lines.push([], ["Totals"], ["Paid on completion", amount(rep.total)], ["Paid manually", amount(rep.manualTotal)], ["Total payouts", amount(rep.grandTotal)]);
+      const driverSlug = rep.driverActive ? String(rep.driverLabel || "driver").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "driver" : "";
+      const slug = rep.range.active ? `${rep.range.from || "start"}-to-${rep.range.to || todayISO()}` : todayISO();
+      download(`Tiger-Striped-tool-delivery-payouts-${driverSlug ? `${driverSlug}-` : ""}${slug}.csv`, `\uFEFF${lines.map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`, "text/csv");
+      toast("Tool delivery payouts saved", `${rep.filterLabel} \xB7 ${rep.all.length} payout${rep.all.length === 1 ? "" : "s"} \xB7 ${money(rep.grandTotal)}`, "ok");
+    },
+    "acct-tool-delivery-pdf": () => {
+      if (get().role !== "admin") return toast("Administrator only", "The books are closed to this role.", "warn");
+      try {
+        const rep = toolDeliveryReport();
+        const name = saveAccountingPdf(booksPdfData(), accountingPdfName(new Date(), rep));
+        exportLog({ what: "Accounting PDF \xB7 Tool Delivery payouts", to: "this device", ok: true, mode: "download" });
+        save();
+        toast("Accounting PDF saved", `Tool Delivery payouts \xB7 ${rep.filterLabel} \xB7 ${name}`, "ok");
+      } catch (err) {
+        toast("The statement could not be built", String(err && err.message ? err.message : err), "bad");
+      }
+    },
     "acct-export-pdf": () => {
       if (get().role !== "admin") return toast("Administrator only", "The books are closed to this role.", "warn");
       try {
@@ -5158,6 +5522,47 @@
       exportLog({ what: "Backup file", to: "this device", ok: true, mode: "download" });
       save();
       toast("Backup saved", `${b.journal.length} journal entries \xB7 ${payload.invoices.length} invoices`, "ok");
+    },
+    "acct-export-accounting": async () => {
+      if (get().role !== "admin") return toast("Administrator only", "The books are closed to this role.", "warn");
+      const system = String(val("acct-export-system") || acctExportPick.system || "quickbooks").toLowerCase() === "xero" ? "xero" : "quickbooks";
+      acctExportPick.system = system;
+      const from = String(val("acct-export-from") || acctExportPick.from || "");
+      const to = String(val("acct-export-to") || acctExportPick.to || "");
+      acctExportPick.from = from;
+      acctExportPick.to = to;
+      if (from && to && from > to) return toast("Check the dates", "The start date must be on or before the end date.", "warn");
+      const query = new URLSearchParams({ system });
+      if (from) query.set("from", from);
+      if (to) query.set("to", to);
+      const label = system === "xero" ? "Xero" : "QuickBooks Online";
+      let named = `tiger-striped-${system}-${todayISO()}.zip`;
+      let counts = null;
+      try {
+        const res = await fetch(`/api/export/accounting?${query.toString()}`, { credentials: "same-origin", cache: "no-store" });
+        if (res.status !== 200) {
+          const why = await res.json().catch(() => ({}));
+          return toast("The export did not come down", why.error || `The office answered ${res.status}.`, "warn");
+        }
+        const drop = res.headers.get("content-disposition") || "";
+        named = (drop.match(/filename="([^"]+)"/) || [])[1] || named;
+        try { counts = JSON.parse(res.headers.get("x-tiger-counts") || "null"); } catch { counts = null; }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = named;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch (err) {
+        return toast("The export did not come down", "The office could not be reached. Try again when you are online.", "warn");
+      }
+      exportLog({ what: `Accounting export (${label})`, to: named, ok: true, mode: "download" });
+      save();
+      const bits = counts ? `${counts.invoices} invoices \xB7 ${counts.payments} payments \xB7 ${counts.payroll} payroll lines` : "invoices, payments and payroll in one zip";
+      toast(`${label} export downloaded`, bits, "ok");
     },
     "acct-export-email": () => {
       const b = books();

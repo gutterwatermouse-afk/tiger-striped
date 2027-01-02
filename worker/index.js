@@ -23,6 +23,7 @@ import { handleReceiptAi } from '../shared/receipt-ai.js';
 import { createStorePayments } from '../shared/store-payments.js';
 import { handleMeasureAi } from '../shared/measure-ai.js';
 import { handleJobber } from '../shared/jobber.js';
+import { handleTdRoute } from '../shared/td-route.js';
 import { createRealtimeTicket, publishRealtime } from '../freebuff-realtime/server.js';
 import sharePage from '../share.html';
 
@@ -319,7 +320,7 @@ async function runScheduledSweeps(env, appOrigin = '') {
     accountSid: env.TWILIO_ACCOUNT_SID || '',
     authToken: env.TWILIO_AUTH_TOKEN || '',
     from: env.TWILIO_FROM || '',
-    textbeltKey: env.TEXTBELT_KEY || 'textbelt',
+    textbeltKey: env.TEXTBELT_KEY || '',
   });
   const origin = env.APP_ORIGIN || appOrigin || DEFAULT_APP_ORIGIN;
   const errors = [];
@@ -626,28 +627,105 @@ export default {
       /* One sign-in, one small row in the bucket: hundreds of people signing in
          now write hundreds of small objects, never the whole office record. */
       const SESSION_PREFIX = 'office/sessions/';
+      const SESSION_INDEX_PREFIX = 'office/session-index/';
+      const sessionKey = (sid) => `${SESSION_PREFIX}${sid}.json`;
+      const sessionIndexKey = (email) => `${SESSION_INDEX_PREFIX}${encodeURIComponent(String(email || '').toLowerCase())}.json`;
+      const parseSession = (sid, text) => {
+        try {
+          const row = JSON.parse(text);
+          if (!row || typeof row.email !== 'string') return null;
+          return { sid, email: row.email.toLowerCase(), at: row.at || null, exp: row.exp || null, via: row.via || '' };
+        } catch (err) {
+          return null;
+        }
+      };
+      const readSessionIndex = async (email) => {
+        const object = await FILES.get(sessionIndexKey(email));
+        if (!object) return null;
+        try {
+          const rows = JSON.parse(await object.text());
+          if (!Array.isArray(rows)) return null;
+          return rows
+            .filter((row) => row && row.sid && String(row.email || '').toLowerCase() === String(email).toLowerCase())
+            .map((row) => ({ sid: row.sid, email: String(row.email).toLowerCase(), at: row.at || null, exp: row.exp || null, via: row.via || '' }));
+        } catch (err) {
+          return null;
+        }
+      };
+      const writeSessionIndex = async (email, rows) => {
+        await FILES.put(sessionIndexKey(email), JSON.stringify(rows || []), {
+          httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        });
+      };
+      const listSessionKeys = async () => {
+        const rows = [];
+        let cursor;
+        do {
+          const page = await FILES.list({ prefix: SESSION_PREFIX, cursor, limit: 1000 });
+          for (const object of page.objects || []) rows.push(object.key.slice(SESSION_PREFIX.length));
+          cursor = page.truncated ? page.cursor : undefined;
+        } while (cursor);
+        return rows;
+      };
+      /* Older sessions live only under office/sessions/. The first sign-in for
+         an account lists them once and writes that account's small list; later
+         sign-ins read only that list. */
+      const legacySessionsFor = async (want) => {
+        const out = [];
+        for (const key of await listSessionKeys()) {
+          const sid = String(key).replace(/\.json$/, '');
+          if (!/^[a-f0-9]{16,64}$/.test(sid)) continue;
+          const object = await FILES.get(`${SESSION_PREFIX}${key}`);
+          if (!object) continue;
+          const row = parseSession(sid, await object.text());
+          if (row && row.email === want) out.push(row);
+        }
+        return out;
+      };
       const sessions = createSessions({
-        list: async () => {
-          const rows = [];
-          let cursor;
-          do {
-            const page = await FILES.list({ prefix: SESSION_PREFIX, cursor, limit: 1000 });
-            for (const object of page.objects || []) rows.push(object.key.slice(SESSION_PREFIX.length));
-            cursor = page.truncated ? page.cursor : undefined;
-          } while (cursor);
-          return rows;
-        },
+        list: listSessionKeys,
         get: async (sid) => {
-          const object = await FILES.get(`${SESSION_PREFIX}${sid}.json`);
+          const object = await FILES.get(sessionKey(sid));
           return object ? object.text() : null;
         },
         put: async (sid, text) => {
-          await FILES.put(`${SESSION_PREFIX}${sid}.json`, text, {
+          await FILES.put(sessionKey(sid), text, {
             httpMetadata: { contentType: 'application/json; charset=utf-8' },
           });
+          const row = parseSession(sid, text);
+          if (row) {
+            const rows = (await readSessionIndex(row.email)) || [];
+            const next = rows.filter((one) => one.sid !== sid);
+            next.push(row);
+            next.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+            await writeSessionIndex(row.email, next);
+          }
         },
         del: async (sid) => {
-          await FILES.delete(`${SESSION_PREFIX}${sid}.json`);
+          const object = await FILES.get(sessionKey(sid));
+          const row = object ? parseSession(sid, await object.text()) : null;
+          await FILES.delete(sessionKey(sid));
+          if (row) {
+            const rows = await readSessionIndex(row.email);
+            if (rows) await writeSessionIndex(row.email, rows.filter((one) => one.sid !== sid));
+          }
+        },
+        listByEmail: async (email) => {
+          const want = String(email || '').trim().toLowerCase();
+          if (!want) return [];
+          const held = await readSessionIndex(want);
+          if (held) return held.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+          const rows = await legacySessionsFor(want);
+          await writeSessionIndex(want, rows);
+          return rows.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+        },
+        delByEmail: async (email) => {
+          const want = String(email || '').trim().toLowerCase();
+          if (!want) return 0;
+          const rows = (await readSessionIndex(want)) || (await legacySessionsFor(want));
+          for (const row of rows) await FILES.delete(sessionKey(row.sid));
+          await FILES.delete(sessionIndexKey(want));
+          return rows.length;
         },
       });
       const auth = createAuth(indexedStore, { ownerEmail: OWNER_EMAIL, ownerName: 'Owner', sessions, secretKey: env.SECRET_KEY || '' });
@@ -671,6 +749,7 @@ export default {
       if (url.pathname === '/api/reno-video') return handleRenoVideo({ request, env, auth });
       if (url.pathname === '/api/receipt') return handleReceiptAi({ request, env, auth });
       if (url.pathname === '/api/measure-roof') return handleMeasureAi({ request, env, auth });
+      if (url.pathname === '/api/td-route') return handleTdRoute({ request, env, auth });
       const shares = createShares(indexedStore);
       // Real mail with no API key: the office's own mailbox over SMTP on 465
       // (TLS) or 587 (STARTTLS). GMAIL_USER + GMAIL_APP_PASSWORD uses Gmail
@@ -718,7 +797,7 @@ export default {
         accountSid: env.TWILIO_ACCOUNT_SID || '',
         authToken: env.TWILIO_AUTH_TOKEN || '',
         from: env.TWILIO_FROM || '',
-        textbeltKey: env.TEXTBELT_KEY || 'textbelt',
+        textbeltKey: env.TEXTBELT_KEY || '',
       });
       const realtime = {
         storageName: 'r2',
@@ -763,6 +842,7 @@ export default {
         environmentOverride: env.TSF_ENVIRONMENT || '',
         store: indexedStore,
         auth,
+        sessions,
         shares,
         email,
         realtime: env.REALTIME ? realtime : null,
@@ -776,6 +856,7 @@ export default {
         usageDays,
         storePayments: createStorePayments(env),
         offsiteEnv: env,
+        waitUntil: ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null,
       });
     }
 

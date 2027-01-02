@@ -50,12 +50,13 @@ if (r.status !== 200) { console.log('PASS owner login failed? skipped'); stop();
 
 const entry = (key, date, memo, lines) => ({ id: key, key: `manual:${key}`, date, at: `${date}T12:00:00.000Z`, memo, ref: key, source: 'manual', lines, total: lines.reduce((n, l) => n + (Number(l.dr) || 0), 0) });
 const ws = {
-  version: 15, cleanSlate: true, resetEpoch: 'income-range-test', ownerEmail: OWNER, ownerName: 'Owner', adminEpoch: '2026-11-16-owner-1',
+  version: 15, cleanSlate: true, resetEpoch: '2026-11-21-zero-4', ownerEmail: OWNER, ownerName: 'Owner', adminEpoch: '2026-11-16-owner-1',
   security: { requireTwoFactor: false },
   customers: [], invoices: [], escrows: [], purchaseOrders: [], documents: [], applications: [], contractorApplications: [],
   staffAccounts: [{ email: OWNER, role: 'admin', refId: '', name: 'Owner' }],
   payroll: { employees: [], runs: [] },
   accounting: {
+    version: 16,
     seq: 3,
     journal: [
       entry('jan', '2026-01-15', 'January sale', [{ code: '1000', dr: 1000, cr: 0 }, { code: '4000', dr: 0, cr: 1000 }]),

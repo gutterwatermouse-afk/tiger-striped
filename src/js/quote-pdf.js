@@ -65,28 +65,12 @@
     if (street) list.push(street);
     const top = pdfPhotoObject(sitePhotoData(site, "top"), "Im2", "Overhead satellite view of the house");
     if (top) list.push(top);
-    /* The roof blueprint with dimensions and the 3D roof drawing come from the same
-       measured outline the takeoff used, so every quote and work order carries the
-       same three pictures of the roof: satellite view, blueprint and 3D drawing. */
-    const planDoc = doc.roofPlan && Array.isArray(doc.roofPlan.ring) && doc.roofPlan.ring.length >= 3
-      ? doc.roofPlan
-      : (typeof roofDrawPlanFromSite === "function" ? roofDrawPlanFromSite(site) : null);
-    if (planDoc && typeof roofDrawImages === "function") {
-      try {
-        const draw = roofDrawImages(planDoc);
-        const pitch = Number(planDoc.pitch) || 6;
-        const bp = draw && draw.plan ? pdfPhotoObject(draw.plan.data, "Im3", `Roof blueprint \u00B7 ${pitch}/12 pitch \u00B7 every side dimensioned in feet and inches`) : null;
-        if (bp) list.push(bp);
-        const three = draw && draw.roof3d ? pdfPhotoObject(draw.roof3d.data, "Im4", `3D roof drawing \u00B7 ${pitch}/12 pitch \u00B7 drawn from the measured outline`) : null;
-        if (three) list.push(three);
-      } catch (err) {
-        console.warn("The roof drawings could not be painted for this sheet", err);
-      }
-    }
+    /* Quotes and work orders show the front of the house and the overhead picture.
+       They do not print the blueprint or the 3D blueprint. */
     return list;
   };
-  /* One picture at a chosen width with its caption under it, used for the satellite
-     view, the blueprint and the 3D drawing alike. */
+  /* One picture at a chosen width with its caption under it, used for the front of
+     the house and the overhead picture. */
   var pdfSheetPhotoBlock = (photo, { x = 54, top = 700, width = 250 } = {}) => {
     if (!photo || !photo.bytes || !photo.bytes.length) return { ops: [], bottom: top };
     const ratio = Number(photo.height) > 0 ? Number(photo.height) / Number(photo.width || 1) : 0.75;
@@ -469,8 +453,8 @@
       line2(11.5);
     });
     const sheetPhotos = pdfSheetPhotos(doc);
-    /* All roof pictures print at the full width of the page, one after another: the
-       satellite view first, then the dimensioned blueprint and the 3D drawing. */
+    /* The front of the house and the overhead picture print at the full width of the
+       page, one after another. */
     if (sheetPhotos.length) {
       const houseFirst = sheetPhotos.some((p) => p.name === "Im1" || p.name === "Im2");
       section(houseFirst ? "THE HOUSE AND ROOF" : "ROOF DRAWINGS");

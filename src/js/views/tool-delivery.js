@@ -4,11 +4,11 @@
      Rates use the highest per-km taxi meter ceiling in each city. Red Deer and
      Lethbridge set no municipal maximum, so Tiger Striped uses the Calgary
      ceiling as its own platform cap. No people or animals are ever carried. */
-  var TD_VERSION = "TD-2026-12-23";
-  var TD_PICKUP_FEE = 50;
-  var TD_DROPOFF_FEE = 50;
+  var TD_VERSION = "TD-2026-12-31-A";
+  var TD_PICKUP_FEE = 35;
+  var TD_DROPOFF_FEE = 35;
   var TD_FEE_PER_KM_PCT = 0.25;
-  var TD_FEE_LABOUR_PCT = 0.40;
+  var TD_FEE_LABOUR_PCT = 0.15;
   var TD_CITIES = {
     calgary: {
       key: "calgary",
@@ -273,15 +273,21 @@
     const emails = [req.email, req.requestedByEmail, req.contactEmail].map((x) => String(x || "").toLowerCase());
     return Boolean((mail && emails.includes(mail)) || (cid && String(req.contractorId || "") === cid));
   };
-  var tdQuoteReceipt = (q) => `<div class="receipt td-quote-receipt" id="td-quote-receipt">
+  var tdQuoteReceipt = (q) => q.flat ? `<div class="receipt td-quote-receipt" id="td-quote-receipt" data-td-flat-quote="1">
+    ${kv("Service", `Tool Delivery Driver · same city · ${esc(q.cityName || "")}`)}
+    ${kv("Flat rate", `${money(q.baseFare || 100)} + GST ${money(q.gst || 5)} (5%)`)}
+    ${kv("Driver payout", `<b>${money(q.driverPay || 80)}</b>`)}
+    ${kv("Tiger Striped keeps", money(q.tigerFee || 20))}
+    ${kv("Customer total", `<b>${money(q.customerTotal || 105)}</b>`)}
+  </div>` : `<div class="receipt td-quote-receipt" id="td-quote-receipt">
     ${kv("City rate ceiling", `${money(q.ratePerKm)} per km - ${esc(q.cityName)}`)}
     ${kv("Distance", `${Number(q.distanceKm).toFixed(1)} km x ${money(q.ratePerKm)}`)}
     ${kv("Per-km charge", money(q.distanceCharge))}
     ${kv("Driver pickup labour", money(q.pickupFee))}
     ${kv("Driver drop-off labour", money(q.dropoffFee))}
     ${kv("Driver payout", `<b>${money(q.driverPay)}</b>`)}
-    ${Number(q.premiumDiscount) > 0 ? kv(`Tiger Striped fee before Premium (25% distance + 40% labour)`, money(q.tigerFeeFull || (Number(q.tigerFee) + Number(q.premiumDiscount)))) + kv("Tiger Premium discount · 15% off the fee", `-${money(q.premiumDiscount)}`) : ""}
-    ${kv(`Tiger Striped fee${Number(q.premiumDiscount) > 0 ? " after Tiger Premium" : " (25% distance + 40% labour)"}`, money(q.tigerFee))}
+    ${Number(q.premiumDiscount) > 0 ? kv(`Tiger Striped fee before Premium (25% distance + 15% labour)`, money(q.tigerFeeFull || (Number(q.tigerFee) + Number(q.premiumDiscount)))) + kv("Tiger Premium discount · 15% off the fee", `-${money(q.premiumDiscount)}`) : ""}
+    ${kv(`Tiger Striped fee${Number(q.premiumDiscount) > 0 ? " after Tiger Premium" : " (25% distance + 15% labour)"}`, money(q.tigerFee))}
     ${kv("Customer total", `<b>${money(q.customerTotal)}</b>`)}
   </div>`;
   var tdEstimateHtml = (cityKey, km) => {
@@ -301,9 +307,9 @@
     if (kind === "buyer") {
       return `<div class="terms-box">
         <p><b>1. Tools only - no people.</b> This service moves tools and equipment only. No person, passenger, child or animal may ride in the vehicle. The driver must refuse any unsafe or unlawful load.</p>
-        <p><b>2. Charges.</b> Distance = km x the maximum per-km ceiling used for the city. Pickup labour is $50. Drop-off labour is $50. Tiger Striped fee is 25% of the distance charge plus 40% of the $100 driver labour fees ($40). The customer pays the driver payout plus the Tiger Striped fee shown on the request.</p>
+        <p><b>2. Charges.</b> Distance = km x the maximum per-km ceiling used for the city. Pickup labour is $35. Drop-off labour is $35. Tiger Striped fee is 25% of the distance charge plus 15% of the $70 driver labour fees ($10.50). The customer pays the driver payout plus the Tiger Striped fee shown on the request. If you book as a Tiger Striped partner, the total charge is deducted from your next partner payout with a receipt to you. When the tools are moved to a new job site, the driver payout is released on job completion.</p>
         <p><b>3. Loading and delivery.</b> The requester must give accurate addresses, tool counts, access and a safe loading area. The driver may inspect the tools and refuse a load that is unsafe, too heavy, leaking or prohibited.</p>
-        <p><b>4. Pickup and drop-off signatures.</b> The driver signs to accept the pickup. The partner or buyer signs the pickup release. The driver signs at drop-off and the partner or buyer signs the drop-off acceptance before the job is complete.</p>
+        <p><b>4. Pickup and drop-off signatures.</b> The driver signs to accept the pickup. The partner or buyer signs the pickup release. The driver signs at drop-off and the partner or buyer signs the drop-off acceptance before the job is complete. The driver checks in at the pickup geofence before the partner or buyer signs the pickup release, and checks in at the drop-off geofence before signing drop-off. An outside check-in alerts the office and blocks the signature unless the office overrides it.</p>
         <p><b>5. Independent contractor.</b> The driver is an independent subcontractor using their own vehicle, not a Tiger Striped employee. Tiger Striped arranges the job, checks the driver's screening and charges the platform fee.</p>
         <p><b>6. Risk and claims.</b> Tools travel at the owner's risk. Report loss or damage in writing within 24 hours. Tiger Striped is not the carrier and is not liable for the driver's acts beyond the fees it keeps, to the extent the law allows.</p>
         <p><b>7. Law and e-signature.</b> Alberta law applies. Electronic signatures are valid under the Electronic Transactions Act (Alberta). Signing this acceptance creates the buyer acceptance contract PDF.</p>
@@ -313,15 +319,15 @@
       return `<div class="terms-box">
         <p><b>1. Tools only.</b> I confirm the load is tools and equipment only. I will not carry any person, passenger or animal.</p>
         <p><b>2. Own vehicle and licence.</b> I will use my own registered commercial vehicle with a Class 1 plate, valid commercial auto liability of at least $1,000,000, cargo insurance of at least $15,000, and WCB-Alberta coverage as required for couriers.</p>
-        <p><b>3. Pickup acceptance.</b> I have inspected the tools, secured the load and accept the pickup and drop-off addresses and the charge shown. I will drive safely and follow Alberta traffic law and city loading rules.</p>
-        <p><b>4. Pay.</b> I am paid the per-km charge plus $50 pickup labour plus $50 drop-off labour when both pickup releases and the drop-off acceptance are signed. Tiger Striped keeps its fee of 25% of the distance charge plus 40% of the driver labour fees.</p>
+        <p><b>3. Pickup acceptance.</b> I have inspected the tools, secured the load and accept the pickup and drop-off addresses and the charge shown. I will check in at the pickup geofence before pickup release and at the drop-off geofence before signing drop-off. I will drive safely and follow Alberta traffic law and city loading rules.</p>
+        <p><b>4. Pay.</b> I am paid the per-km charge plus $35 pickup labour plus $35 drop-off labour when both pickup releases and the drop-off acceptance are signed. Tiger Striped keeps its fee of 25% of the distance charge plus 15% of the driver labour fees.</p>
         <p><b>5. Independent contractor.</b> I am an independent subcontractor, responsible for my own taxes, insurance, vehicle costs and WCB obligations. I am not an employee of Tiger Striped.</p>
         <p><b>6. E-signature.</b> My typed name is my electronic signature under the Electronic Transactions Act (Alberta).</p>
       </div>`;
     }
     if (kind === "driverDrop") {
       return `<div class="terms-box">
-        <p><b>1. Delivery confirmation.</b> I confirm I delivered the tools listed on this job to the drop-off address, handed them to the receiver or left them as instructed, and recorded any shortage or damage note below.</p>
+        <p><b>1. Delivery confirmation.</b> I confirm I delivered the tools listed on this job to the drop-off address, handed them to the receiver or left them as instructed, and recorded any shortage or damage note below. I checked in at the drop-off geofence before this signature, or Tiger Striped office overrode the check-in.</p>
         <p><b>2. No people carried.</b> No person, passenger or animal was carried in my vehicle on this job.</p>
         <p><b>3. Payment.</b> Signing this drop-off confirmation completes my delivery record. Tiger Striped's fee and my payout are shown on the job.</p>
         <p><b>4. Truth and e-signature.</b> The information is true. My typed name is my electronic signature under the Electronic Transactions Act (Alberta).</p>
@@ -330,7 +336,7 @@
     if (kind === "buyerPickup") {
       return `<div class="terms-box">
         <p><b>1. Pickup release.</b> I release the listed tools to the named delivery driver for delivery to the drop-off address. I confirm the tools are safe to carry and are tools only (no people or animals).</p>
-        <p><b>2. Charges.</b> I accept the distance charge, $50 pickup labour, $50 drop-off labour, the Tiger Striped fee and the customer total shown on this request.</p>
+        <p><b>2. Charges.</b> I accept the distance charge, $35 pickup labour, $35 drop-off labour, the Tiger Striped fee and the customer total shown on this request.</p>
         <p><b>3. Driver screening.</b> Tiger Striped has recorded the driver's licence, driver's abstract, criminal record check, commercial insurance, cargo insurance, WCB and city licence checks in the Tool Delivery Driver portal.</p>
         <p><b>4. E-signature.</b> My typed name is my electronic signature under the Electronic Transactions Act (Alberta).</p>
       </div>`;
@@ -348,7 +354,7 @@
       <p><b>2. Tools only - no people.</b> The driver carries tools and equipment only. No person, passenger, child or animal may be carried. A breach ends the contract and removes the driver from the portal.</p>
       <p><b>3. Licence, vehicle and insurance.</b> The driver keeps a valid Alberta Class 1-5 licence, a commercial vehicle with a Class 1 plate, commercial auto liability of at least $1,000,000, cargo insurance of at least $15,000 as required by the Vehicle Equipment and Inspection Regulation (Alberta Reg. 314/2002) s. 24, and WCB-Alberta coverage or a clearance letter, because courier delivery is a compulsory WCB industry (Industry 50714).</p>
       <p><b>4. Screening.</b> Before activation and as required after, Tiger Striped records a Criminal Record Check dated within 90 days and must be clear, a driver's abstract dated within 30 days with no suspensions, no impaired or careless driving conviction and three or fewer demerit points, with the driver's written consent under the Access to Motor Vehicle Information Regulation. City business/courier licences are required in Edmonton, Red Deer and Lethbridge; Calgary couriers do not need a city licence.</p>
-      <p><b>5. Charges and pay.</b> The customer pays the per-km charge at the city ceiling plus $50 pickup labour plus $50 drop-off labour plus the Tiger Striped fee. The Tiger Striped fee is 25% of the per-km charge plus 40% of the $100 labour fees ($40). The driver is paid the per-km charge plus the $100 labour after both pickup signatures and both drop-off signatures are recorded. No pay is due on an uncompleted or fraudulent job.</p>
+      <p><b>5. Charges and pay.</b> The customer pays the per-km charge at the city ceiling plus $35 pickup labour plus $35 drop-off labour plus the Tiger Striped fee. The Tiger Striped fee is 25% of the per-km charge plus 15% of the $70 labour fees ($10.50). The driver is paid the per-km charge plus the $70 labour after both pickup signatures and both drop-off signatures are recorded. No pay is due on an uncompleted or fraudulent job.</p>
       <p><b>6. Safety and cargo.</b> The driver follows the Traffic Safety Act (Alberta), commercial vehicle rules, city loading bylaws, and secures every load. The driver may refuse an unsafe, illegal, too-heavy or prohibited load. No dangerous goods, alcohol, drugs, firearms, cash or living things.</p>
       <p><b>7. Conduct and privacy.</b> The driver treats customers, partners and the public with respect, keeps customer addresses and job details private under the Personal Information Protection Act (Alberta), and reports a collision, loss, damage or delay the same day.</p>
       <p><b>8. Term and termination.</b> This agreement starts when both parties e-sign and runs job to job until ended. Either party may end it with written notice. Tiger Striped may suspend or end it at once for unsafe driving, an expired licence/insurance/WCB, a failed record check, carrying a person, fraud, theft or a serious breach.</p>
@@ -377,8 +383,8 @@
         ["Driver's abstract", `dated ${app.abstractDate || ""} - ${Number(app.abstractDemerits) || 0} demerit points - suspensions: ${app.abstractSuspensions || ""} - convictions: ${app.abstractConvictions || ""} - ref ${app.abstractRef || ""}`],
         ["City licence / permit", app.cityLicence || "Not required in Calgary; checked where required"],
         ["Service rule", "Tools only - no people or animals carried"],
-        ["Charges", "Per-km at city ceiling + $50 pickup labour + $50 drop-off labour + Tiger Striped fee"],
-        ["Tiger Striped fee", "25% of the per-km charge + 40% of the $100 driver labour fees"]
+        ["Charges", "Per-km at city ceiling + $35 pickup labour + $35 drop-off labour + Tiger Striped fee"],
+        ["Tiger Striped fee", "25% of the per-km charge + 15% of the $70 driver labour fees"]
       ],
       clauses: [
         { h: "Parties and engagement", p: [`This Tool Delivery Driver Independent Contractor Agreement is made as of the date of the electronic signatures below at ${company.address}, between ${company.name} (the "Company" or "Tiger Striped") and ${app.name}${app.company ? ` of ${app.company}` : ""}, of ${tdCity(app.city).name}, Alberta (the "Driver"). The Company engages the Driver as an independent subcontractor to deliver tools and equipment only in ${tdCity(app.city).name} and the other Alberta cities where the Company operates the tool delivery service.`] },
@@ -388,8 +394,8 @@
         { h: "Screening and record checks", p: [`Before activation, and at renewal as the Company requires, the Driver shall provide a Criminal Record Check dated within 90 days showing a Clear result, and a driver's abstract dated within 30 days showing no licence suspension, no impaired or careless driving conviction and three or fewer demerit points. The Driver authorises the Company or its agent to obtain the driver's abstract and consents to the collection and use of the criminal record check and driving record under the Personal Information Protection Act (Alberta) and the Access to Motor Vehicle Information Regulation (Alberta Reg. 140/2003). The Driver shall tell the Company within 24 hours of any new criminal charge or conviction, licence suspension, demerit points, collision or insurance cancellation. The Company may request a new abstract and criminal record check at any time.`] },
         { h: "City and provincial licensing", p: [`The Driver shall keep every business, delivery/courier or parking permit needed in the city where the Driver works. Calgary couriers do not need a City of Calgary business licence; Edmonton lists Delivery and Logistic Service under Business Licence Bylaw 20002; Red Deer requires a business licence under Bylaw 3609/2018 (courier parking permit under Traffic Bylaw 3707/2025); Lethbridge requires a Delivery/Courier Service licence under Business Licence Bylaw 5658 and a courier parking permit. The Driver shall follow the Traffic Safety Act (Alberta), the Vehicle Equipment and Inspection Regulation, WCB-Alberta rules and every city traffic and loading bylaw.`] },
         { h: "Workers' compensation and safety", p: [`Courier delivery is a compulsory WCB-Alberta industry (Industry 50714, General Trucking). The Driver shall keep a WCB-Alberta account, personal coverage or clearance letter current, or the Company may register and cover the Driver as a worker and deduct the premium from amounts payable. The Driver shall secure every load, inspect straps and cargo, follow safe lifting and driving practices and report any collision, injury, loss, damage or delay to the Company the same day.`] },
-        { h: "Charges, platform fee and driver pay", p: [`For each job, the customer pays a per-kilometre charge calculated at the city ceiling used by the Company ( Calgary $1.91/km; Edmonton $1.85/km; Red Deer and Lethbridge capped at $1.91/km because those cities set no taxi maximum), plus $50 pickup labour, plus $50 drop-off labour, plus the Company's fee. The Company's fee is 25% of the per-kilometre charge plus 40% of the $100 driver labour fees ($40). The Driver is paid the per-kilometre charge plus the $100 labour fees after the driver pickup signature, the partner/buyer pickup release, the driver drop-off confirmation and the partner/buyer drop-off acceptance are recorded. The Company may withhold or recover pay for an uncompleted, fraudulent, duplicated or chargeback job.`] },
-        { h: "Pickup release and drop-off", p: [`At pickup the Driver signs to accept the job and confirms the tools and their condition. The partner or buyer signs the pickup release. At the drop-off the Driver delivers the tools to the named address, records any shortage or damage and signs the delivery confirmation. The partner or buyer signs the drop-off acceptance. The Driver shall not leave tools unsecured unless the customer instructs in writing. Title and risk of loss or damage remain with the customer, and the Driver must carry the cargo insurance required by law.`] },
+        { h: "Charges, platform fee and driver pay", p: [`For each job, the customer pays a per-kilometre charge calculated at the city ceiling used by the Company ( Calgary $1.91/km; Edmonton $1.85/km; Red Deer and Lethbridge capped at $1.91/km because those cities set no taxi maximum), plus $35 pickup labour, plus $35 drop-off labour, plus the Company's fee. The Company's fee is 25% of the per-kilometre charge plus 15% of the $70 driver labour fees ($10.50). The Driver is paid the per-kilometre charge plus the $70 labour fees after the driver pickup signature, the partner/buyer pickup release, the driver drop-off confirmation and the partner/buyer drop-off acceptance are recorded. The Company may withhold or recover pay for an uncompleted, fraudulent, duplicated or chargeback job.`] },
+        { h: "Pickup release and drop-off", p: [`At pickup the Driver signs to accept the job and confirms the tools and their condition. The Driver checks in at the pickup geofence before the partner or buyer signs the pickup release, and checks in at the drop-off geofence before signing delivery. An outside check-in alerts the office and blocks the signature unless the office overrides it. At the drop-off the Driver delivers the tools to the named address, records any shortage or damage and signs the delivery confirmation. The partner or buyer signs the drop-off acceptance. The Driver shall not leave tools unsecured unless the customer instructs in writing. Title and risk of loss or damage remain with the customer, and the Driver must carry the cargo insurance required by law.`] },
         { h: "Conduct, privacy and non-solicitation", p: [`The Driver shall act honestly and professionally, follow the customer's reasonable instructions, protect tools from weather and damage, and not solicit the customer's tools or business away from the Company during the job or for six months after. Customer names, addresses and job details are confidential and shall be used only for the job. The Driver shall not take photos of customer property except as needed to record damage or delivery and shall follow the Personal Information Protection Act (Alberta).`] },
         { h: "Term, suspension and termination", p: [`This Agreement starts when both parties e-sign and continues job by job until ended. Either party may end it for any reason with written notice. The Company may suspend or end it immediately if the Driver's licence, insurance, cargo insurance, registration or WCB coverage expires; a criminal record or driving record check is not clear; the Driver carries a person or animal; the Driver drives unsafely, is impaired, commits fraud, theft or harassment; or the Driver breaches this Agreement or the law. On ending, the Driver must finish or hand over any active job and return Company property. Pay earned on completed signed jobs remains payable.`] },
         { h: "Liability, indemnity and insurance", p: [`The Driver indemnifies the Company against all claims, losses, fines and costs caused by the Driver's negligence, unlawful act, uninsured or underinsured use, or breach of this Agreement. The Driver is responsible for their own vehicle, fuel, repairs, insurance, tickets and taxes. The Company is not liable for the Driver's acts except as required by law. The Driver must maintain the insurance required in this Agreement and provide proof on request.`] },
@@ -421,7 +427,7 @@
       ...pdf, typeLabel: "Tool Delivery Driver agreement", at: new Date().toISOString(),
       by: office && driver ? `${office.signedName} / ${driver.driverSignedName}` : driver ? driver.driverSignedName : app.name,
       status: office && driver ? "Signed by both parties" : "Awaiting signatures",
-      note: `Tools-only independent contractor agreement · ${tdCity(app.city).name} · Tiger Striped fee 25% distance + 40% labour`
+      note: `Tools-only independent contractor agreement · ${tdCity(app.city).name} · Tiger Striped fee 25% distance + 15% labour`
     };
   };
   var tdBuildBuyerDoc = (req, opts = {}) => {
@@ -440,16 +446,14 @@
         ["Service city", `${q.cityName}, Alberta`], ["Pickup address", req.pickupAddress || ""], ["Drop-off / job address", req.dropoffAddress || ""],
         ["Requested time", req.when || ""], ["Tools", `${req.tools || ""}${req.toolCount ? ` (${req.toolCount} items)` : ""}`],
         ["Service rule", "Tools only - no people or animals carried"],
-        ["Distance", `${Number(q.distanceKm).toFixed(1)} km at ${money(q.ratePerKm)}/km`],
-        ["Per-km charge", money(q.distanceCharge)], ["Pickup labour", money(q.pickupFee)], ["Drop-off labour", money(q.dropoffFee)],
-        ["Driver payout", money(q.driverPay)], ["Tiger Striped fee (25% distance + 40% labour)", money(q.tigerFee)], ["Customer total", money(q.customerTotal)],
+        ...(q.flat ? [["Delivery option", "Tool Delivery Driver · same city only"], ["Flat rate", `${money(q.baseFare || 100)} + GST ${money(q.gst || 5)} (5%)`], ["Driver payout", money(q.driverPay || 80)], ["Tiger Striped keeps", money(q.tigerFee || 20)], ["Customer total", money(q.customerTotal || 105)]] : [["Distance", `${Number(q.distanceKm).toFixed(1)} km at ${money(q.ratePerKm)}/km`], ["Per-km charge", money(q.distanceCharge)], ["Pickup labour", money(q.pickupFee)], ["Drop-off labour", money(q.dropoffFee)], ["Driver payout", money(q.driverPay)], ["Tiger Striped fee (25% distance + 15% labour)", money(q.tigerFee)], ["Customer total", money(q.customerTotal)]]),
         ["Rate authority", `${q.authority}. ${q.capType}.`]
       ],
       clauses: [
         { h: "Parties and service", p: [`This Tool Delivery Acceptance Terms and Conditions is made as of the electronic signature below at ${company.address}, between ${req.party || req.requestedByName || "the buyer"}${req.email ? ` (${req.email})` : ""} (the "Buyer" or "Partner") and ${company.name} (the "Company"). The Company arranges for an independent subcontractor delivery driver to move the Buyer's tools and equipment only from the pickup address to the drop-off address in ${q.cityName}, Alberta.`] },
         { h: "Tools only - no people or animals", p: [`The Buyer shall book tools and equipment only. No person, passenger, child or animal may be carried in the delivery vehicle. The Buyer shall not include illegal items, dangerous goods, alcohol, drugs, firearms, cash or living things. The driver may inspect the load and refuse any load that is unsafe, too heavy, unlawful or not tools.`] },
-        { h: "Charges and payment", p: [`The Buyer agrees to pay the distance charge of ${money(q.distanceCharge)} (${Number(q.distanceKm).toFixed(1)} km at the ${money(q.ratePerKm)}/km ${q.cityName} ceiling), the $50 pickup labour fee, the $50 drop-off labour fee, and the Tiger Striped fee of ${money(q.tigerFee)} (25% of the distance charge plus 40% of the $100 driver labour fees). The total customer charge is ${money(q.customerTotal)}. The driver payout is ${money(q.driverPay)} (distance plus the $100 labour fees). Tiger Striped keeps the Tiger Striped fee. The per-km ceiling is Calgary $1.91/km (City of Calgary Livery Transport Bylaw 20M2021, as amended), Edmonton $1.85/km (Vehicle for Hire Bylaw 17400, Schedule A), and Red Deer and Lethbridge $1.91/km as the Company's platform ceiling because those cities set no taxi maximum (Red Deer Bylaw 3706/2024; Lethbridge Bylaw 5658 as amended by Bylaw 6422). No GST or other tax is added unless required by law.`] },
-        { h: "Pickup release and signatures", p: [`The Buyer shall give accurate pickup and drop-off addresses, access details, tool list and count, and a safe place to load. The assigned driver signs to accept the job and the pickup. The Buyer signs the pickup release before the tools are released. The driver signs the drop-off confirmation and the Buyer signs the drop-off acceptance. A job is complete only when both pickup signatures and both drop-off signatures are recorded. Electronic signatures are valid under the Electronic Transactions Act (Alberta).`] },
+        { h: "Charges and payment", p: [q.flat ? `The Buyer and Seller are in the same city (${q.cityName}). The Buyer agrees to pay the flat Tool Delivery Driver rate of ${money(q.baseFare || 100)} plus GST at 5% of ${money(q.gst || 5)}, for a total customer charge of ${money(q.customerTotal || 105)}. Tiger Striped keeps ${money(q.tigerFee || 20)} and the driver payout is ${money(q.driverPay || 80)}. If the Buyer is a Tiger Striped partner, the total customer charge is deducted from the partner's next contractor payout with a receipt to the partner, and Tiger Striped posts the charge to Tool Delivery on its books and pays the driver. The driver saves the route snapshot and map tiles on the device before the run so the pickup and drop-off still open with no service. The route snapshot stays for up to 8 routes and the tile cache holds up to 320 tiles. The saved map is removed when the device is reset.` : `The Buyer agrees to pay the distance charge of ${money(q.distanceCharge)} (${Number(q.distanceKm).toFixed(1)} km at the ${money(q.ratePerKm)}/km ${q.cityName} ceiling), the $35 pickup labour fee, the $35 drop-off labour fee, and the Tiger Striped fee of ${money(q.tigerFee)} (25% of the distance charge plus 15% of the $70 driver labour fees). The total customer charge is ${money(q.customerTotal)}. The driver payout is ${money(q.driverPay)} (distance plus the $70 labour fees). Tiger Striped keeps the Tiger Striped fee. If the Buyer is a Tiger Striped partner, the total customer charge is deducted from the partner's next contractor payout with a receipt to the partner, and Tiger Striped posts the charge to Tool Delivery on its books and pays the driver. When the tools are moved to a new job site, the driver payout is released when the job is complete. The per-km ceiling is Calgary $1.91/km (City of Calgary Livery Transport Bylaw 20M2021, as amended), Edmonton $1.85/km (Vehicle for Hire Bylaw 17400, Schedule A), and Red Deer and Lethbridge $1.91/km as the Company's platform ceiling because those cities set no taxi maximum (Red Deer Bylaw 3706/2024; Lethbridge Bylaw 5658 as amended by Bylaw 6422). No GST or other tax is added unless required by law.`] },
+        { h: "Pickup release and signatures", p: [`The Buyer shall give accurate pickup and drop-off addresses, access details, tool list and count, and a safe place to load. The assigned driver signs to accept the job and the pickup. The driver checks in at the pickup geofence before the Buyer signs the pickup release, and checks in at the drop-off geofence before signing drop-off. The Buyer signs the pickup release before the tools are released. The driver signs the drop-off confirmation and the Buyer signs the drop-off acceptance. An outside check-in alerts the office and blocks the signature unless the office overrides it. A job is complete only when both pickup signatures and both drop-off signatures are recorded. Electronic signatures are valid under the Electronic Transactions Act (Alberta).`] },
         { h: "Driver status and screening", p: [`The delivery driver is an independent subcontractor using their own commercial vehicle, not an employee or agent of the Company or the Buyer. Before activation, the Company records the driver's valid Alberta licence, driver's abstract dated within 30 days, Criminal Record Check dated within 90 days, Class 1 commercial plate, commercial auto and cargo insurance as required by Alberta law, WCB-Alberta coverage and any required city business or courier licence. The Company does not guarantee a driver is available for every requested time.`] },
         { h: "Risk, loss and damage", p: [`The Buyer's tools travel at the Buyer's risk. The Buyer should remove or protect valuable, fragile or weather-sensitive items and tell the driver about any special handling. Any loss, shortage or damage must be reported to the Company in writing within 24 hours with photos if possible. The driver carries cargo insurance of at least $15,000 as required by the Vehicle Equipment and Inspection Regulation (Alberta Reg. 314/2002) s. 24. The Company is not the carrier and is not liable for the driver's acts beyond the Tiger Striped fee it keeps, to the extent the law allows.`] },
         { h: "Cancellation and refusal", p: [`The Buyer may cancel a request before a driver signs pickup at no charge. If the tools are not ready, unsafe or not as described, the driver may refuse the job and no payout is due. A false booking or a booking that includes a person or animal is cancelled and may end the Buyer's use of the service.`] },
@@ -501,17 +505,15 @@
         ["Driver vehicle / plate", driver ? `${driver.vehicle || ""} · ${driver.plate || ""}` : ""],
         ["Service city", `${q.cityName}, Alberta`], ["Pickup address", req.pickupAddress || ""], ["Drop-off / job address", req.dropoffAddress || ""],
         ["Requested time", req.when || ""], ["Tools", `${req.tools || ""}${req.toolCount ? ` (${req.toolCount} items)` : ""}`], ["Notes", req.notes || "None"],
-        ["Distance", `${Number(q.distanceKm).toFixed(1)} km at ${money(q.ratePerKm)}/km`],
-        ["Per-km charge", money(q.distanceCharge)], ["Pickup labour", money(q.pickupFee)], ["Drop-off labour", money(q.dropoffFee)],
-        ["Driver payout", money(q.driverPay)], ["Tiger Striped fee (25% distance + 40% labour)", money(q.tigerFee)], ["Customer total", money(q.customerTotal)],
+        ...(q.flat ? [["Delivery option", "Tool Delivery Driver · same city only"], ["Flat rate", `${money(q.baseFare || 100)} + GST ${money(q.gst || 5)} (5%)`], ["Driver payout", money(q.driverPay || 80)], ["Tiger Striped keeps", money(q.tigerFee || 20)], ["Customer total", money(q.customerTotal || 105)]] : [["Distance", `${Number(q.distanceKm).toFixed(1)} km at ${money(q.ratePerKm)}/km`], ["Per-km charge", money(q.distanceCharge)], ["Pickup labour", money(q.pickupFee)], ["Drop-off labour", money(q.dropoffFee)], ["Driver payout", money(q.driverPay)], ["Tiger Striped fee (25% distance + 15% labour)", money(q.tigerFee)], ["Customer total", money(q.customerTotal)]]),
         ["Service rule", "Tools only - no people or animals carried"]
       ],
       clauses: [
         { h: "Parties and job", p: [`This Tool Pickup and Drop-off Service Contract is made for request ${req.id} at ${company.address}, between ${req.party || req.requestedByName || "the Buyer/Partner"} (the "Buyer" or "Partner"), ${driver ? `${driver.name}${driver.company ? ` of ${driver.company}` : ""} (the "Delivery Driver")` : "the Delivery Driver once assigned"}, and ${company.name} (the "Company" or "Platform"). The Delivery Driver is an independent subcontractor using their own commercial vehicle. The Company arranges the job and records the signatures and fees.`] },
         { h: "Tools only - no people or animals", p: [`Only tools and equipment listed above may be carried. No person, passenger, child or animal may be in the vehicle. No illegal items, dangerous goods, alcohol, drugs, firearms, cash or living things. The Delivery Driver must inspect the load, secure it and refuse anything unsafe or outside this clause.`] },
-        { h: "Charges and payout", p: [`The Buyer pays ${money(q.customerTotal)}: ${money(q.distanceCharge)} distance (${Number(q.distanceKm).toFixed(1)} km at ${money(q.ratePerKm)}/km), ${money(q.pickupFee)} pickup labour, ${money(q.dropoffFee)} drop-off labour and ${money(q.tigerFee)} Tiger Striped fee. The Tiger Striped fee is 25% of the distance charge plus 40% of the $100 driver labour fees. The Delivery Driver is paid ${money(q.driverPay)} (distance plus the $100 labour fees) after both pickup signatures and both drop-off signatures are recorded. No payout is due until completion.`] },
-        { h: "Pickup release and acceptance", p: [`The Delivery Driver signs to accept the job, inspect the tools and take custody for carriage. The Buyer/Partner signs the pickup release and confirms the tools are safe to transport and are tools only. The Delivery Driver must not carry a person or animal at any time. The load must be secured for the trip.`] },
-        { h: "Drop-off and acceptance", p: [`The Delivery Driver delivers the tools to the drop-off address, records any shortage, damage or delay and signs the drop-off confirmation. The Buyer/Partner signs the drop-off acceptance confirming receipt in good condition or recording a written damage or shortage note. A job is complete only when the drop-off acceptance is signed. Any claim should be noted at drop-off and sent in writing within 24 hours.`] },
+        { h: "Charges and payout", p: [q.flat ? `The Buyer and Seller are in the same city (${q.cityName}). The Buyer pays the flat Tool Delivery Driver rate of ${money(q.baseFare || 100)} plus GST at 5% of ${money(q.gst || 5)}, for a total of ${money(q.customerTotal || 105)}. Tiger Striped keeps ${money(q.tigerFee || 20)} and the Delivery Driver is paid ${money(q.driverPay || 80)} after both pickup signatures and both drop-off signatures are recorded. No payout is due until completion. If the Buyer is a Tiger Striped partner, the full customer total is deducted from the partner's next contractor payout with a receipt to the partner, and Tiger Striped posts the charge to Tool Delivery on its books. The driver saves the route snapshot and map tiles on the device before the run; the route snapshot stays for up to 8 routes and the tile cache holds up to 320 tiles, and the saved map is removed when the device is reset.` : `The Buyer pays ${money(q.customerTotal)}: ${money(q.distanceCharge)} distance (${Number(q.distanceKm).toFixed(1)} km at ${money(q.ratePerKm)}/km), ${money(q.pickupFee)} pickup labour, ${money(q.dropoffFee)} drop-off labour and ${money(q.tigerFee)} Tiger Striped fee. The Tiger Striped fee is 25% of the distance charge plus 15% of the $70 driver labour fees. The Delivery Driver is paid ${money(q.driverPay)} (distance plus the $70 labour fees) after both pickup signatures and both drop-off signatures are recorded. No payout is due until completion. When the tools are moved to a new job site, the driver payout is released on completion. If the Buyer is a Tiger Striped partner, the full customer total is deducted from the partner's next contractor payout with a receipt to the partner, and Tiger Striped posts the charge to Tool Delivery on its books.`] },
+        { h: "Pickup release and acceptance", p: [`The Delivery Driver signs to accept the job, inspect the tools and take custody for carriage. The Delivery Driver checks in at the pickup geofence before pickup release, and the Buyer/Partner signs the pickup release and confirms the tools are safe to transport and are tools only. An outside check-in alerts the office and blocks the signature unless the office overrides it. The Delivery Driver must not carry a person or animal at any time. The load must be secured for the trip.`] },
+        { h: "Drop-off and acceptance", p: [`The Delivery Driver checks in at the drop-off geofence before signing drop-off, delivers the tools to the drop-off address, records any shortage, damage or delay and signs the drop-off confirmation. An outside check-in alerts the office and blocks the signature unless the office overrides it. The Buyer/Partner signs the drop-off acceptance confirming receipt in good condition or recording a written damage or shortage note. A job is complete only when the drop-off acceptance is signed. Any claim should be noted at drop-off and sent in writing within 24 hours.`] },
         { h: "Driver licence, insurance and safety", p: [`The Delivery Driver holds a valid Alberta licence, a commercial vehicle with Class 1 plate, commercial auto liability of at least $1,000,000, cargo insurance of at least $15,000 as required by the Vehicle Equipment and Inspection Regulation (Alberta Reg. 314/2002) s. 24, and current WCB-Alberta coverage or clearance. Courier delivery is a compulsory WCB industry (Industry 50714). The Driver follows the Traffic Safety Act (Alberta), city loading bylaws and safe driving rules.`] },
         { h: "Risk, liability and indemnity", p: [`The Buyer's tools travel at the Buyer's risk. The Driver is responsible for loss or damage caused by the Driver's negligence or breach and must carry cargo insurance. The Driver indemnifies the Company and the Buyer for claims caused by the Driver's negligence, unlawful act or breach. The Company is not the carrier and is not liable for the Driver's acts beyond the Tiger Striped fee it keeps, to the extent the law allows.`] },
         { h: "E-signatures and law", p: [`This contract is governed by Alberta law. Electronic signatures are valid under the Electronic Transactions Act (Alberta). The four signature blocks below record the driver pickup acceptance, buyer/partner pickup release, driver drop-off confirmation and buyer/partner drop-off acceptance. Template version ${TD_VERSION}. General information, not legal advice.`] }
@@ -604,7 +606,7 @@
   };
   var tdRequestFormContractData = () => ({
     portal: val("td-req-portal"), name: val("td-req-name"), party: val("td-req-party"), email: val("td-req-email"), phone: val("td-req-phone"),
-    city: val("td-req-city"), km: val("td-req-distance"), pickup: val("td-req-pickup"), dropoff: val("td-req-dropoff"),
+    city: val("td-req-city"), km: typeof tdRouteFormKm === "function" ? tdRouteFormKm(val("td-req-distance")) : val("td-req-distance"), pickup: val("td-req-pickup"), dropoff: val("td-req-dropoff"),
     when: val("td-req-when"), count: val("td-req-count"), tools: val("td-req-tools"), notes: val("td-req-notes")
   });
   var tdRefreshRequestContract = () => {
@@ -642,19 +644,25 @@
     return `<div class="card td-request-card" data-request-id="${esc(req.id)}" data-status="${esc(st)}" data-km-status="${esc(tdKmStatus(req))}">
       <div class="card-head"><h3>${icon("truck")}${esc(req.id)} · ${esc(req.party || req.requestedByName || "Tool delivery")}</h3><div class="right flex gap6">${badge(st, tdStatusTone(st))}${tdKmPending(req) ? badge("km to confirm", "warn") : req.kmChanged ? badge("km changed", "tiger") : ""}${badge(q.cityName, "muted")}</div></div>
       <div class="td-route"><div><span class="td-pin">A</span><div><div class="tiny dim">Pickup</div><b>${esc(req.pickupAddress || "")}</b></div></div><div class="td-arrow">→</div><div><span class="td-pin">B</span><div><div class="tiny dim">Drop-off / job</div><b>${esc(req.dropoffAddress || "")}</b></div></div></div>
+      ${tdRouteSavedHtml(req.route, req.id)}
+      ${(typeof tdCanSeePreciseTrip === "function" && tdCanSeePreciseTrip(req, s2))
+        ? `${typeof tdCheckinRequestHtml === "function" ? tdCheckinRequestHtml(req) : ""}${typeof tdTripHistoryHtml === "function" ? tdTripHistoryHtml(req, s2) : ""}`
+        : (typeof tdCheckinSummaryHtml === "function" ? tdCheckinSummaryHtml(req) : "")}
       <div class="receipt mt10">
         ${kv("Tools", `${esc(req.tools || "")}${req.toolCount ? ` · ${esc(String(req.toolCount))} item${Number(req.toolCount) === 1 ? "" : "s"}` : ""}`)}
         ${kv("Requested time", esc(req.when || "As soon as a driver is available"))}
-        ${kv("City rate", `${money(q.ratePerKm)}/km · ${esc(q.capType)}`)}
+        ${q.flat ? `${kv("Delivery option", "Tool Delivery Driver · same city only")}${kv("Flat rate", `${money(q.baseFare || 100)} + GST ${money(q.gst || 5)} (5%)`)}${kv("Driver payout", `<b>${money(q.driverPay || 80)}</b>`)}${kv("Tiger Striped keeps", money(q.tigerFee || 20))}${kv("Customer total", `<b>${money(q.customerTotal || 105)}</b>`)}${req.sourceLabel ? kv("Source", `${esc(req.sourceLabel)}${req.sourceRef ? ` · ${esc(req.sourceRef)}` : ""}`) : ""}` : `${kv("City rate", `${money(q.ratePerKm)}/km · ${esc(q.capType)}`)}
         ${kv("Customer in this km", `<b>${esc(tdCustomerLabel(req))}</b>`)}
         ${req.kmRequested !== undefined && Number(req.kmRequested) !== Number(q.distanceKm) ? kv("Distance typed by requester", `${Number(req.kmRequested).toFixed(1)} km`) : ""}
-        ${kv("Distance", `${Number(q.distanceKm).toFixed(1)} km${tdKmPending(req) ? " · waiting for Tiger Striped" : ""}`)}
+        ${kv("Distance", `${Number(q.distanceKm).toFixed(1)} km${req.kmSource === "route" ? " · route km used for pricing" : ""}${tdKmPending(req) ? " · waiting for Tiger Striped" : ""}`)}
         ${kv("Driver pickup + drop-off labour", `${money(q.pickupFee)} + ${money(q.dropoffFee)} = ${money(q.driverFees)}`)}
         ${kv("Per-km charge", money(q.distanceCharge))}
         ${kv("Driver payout", `<b>${money(q.driverPay)}</b>`)}
         ${Number(q.premiumDiscount) > 0 ? kv("Tiger Premium discount · 15% off the fee", `-${money(q.premiumDiscount)}`) : ""}
-        ${kv(`Tiger Striped fee${Number(q.premiumDiscount) > 0 ? " after Tiger Premium" : " (25% distance + 40% labour)"}`, money(q.tigerFee))}
-        ${kv("Customer total", `<b>${money(q.customerTotal)}</b>`)}
+        ${kv(`Tiger Striped fee${Number(q.premiumDiscount) > 0 ? " after Tiger Premium" : " (25% distance + 15% labour)"}`, money(q.tigerFee))}
+        ${kv("Customer total", `<b>${money(q.customerTotal)}</b>`)}`}
+        ${req.moveToNewJob !== false ? kv("New job move", "Driver payout released on job completion") : kv("New job move", "Driver payout marked paid by the office")}
+        ${req.partnerDeductedAt ? kv("Partner payout deduction", `${money(Number(req.partnerDeductedAmount) || Number(q.customerTotal) || 0)}${req.partnerDeductedPayoutId ? ` · ${esc(req.partnerDeductedPayoutId)}` : ""}${req.partnerDeductedWoId ? ` · job ${esc(req.partnerDeductedWoId)}` : ""}`) : ""}
       </div>
       ${req.notes ? `<div class="note mt10"><b>Notes:</b> ${esc(req.notes)}</div>` : ""}
       <div class="td-sign-grid mt12">
@@ -666,14 +674,15 @@
         <div class="td-sign-slot ${driver ? "done" : ""}"><span>Assigned driver</span><b>${driver ? esc(driver.name) : "Not assigned"}</b><div class="tiny dim">${driver ? esc(driver.vehicle || "") : "An approved driver signs pickup to accept"}</div></div>
       </div>
       ${req.dropoff?.buyerCondition ? `<div class="note mt10"><b>Drop-off condition:</b> ${esc(req.dropoff.buyerCondition)}${req.dropoff.buyerNote ? ` · ${esc(req.dropoff.buyerNote)}` : ""}</div>` : ""}
-      ${req.payoutStatus === "Paid" ? `<div class="note mt10">${icon("check")} Driver payout ${money(q.driverPay)} marked paid ${req.paidAt ? fmtDateTime(req.paidAt) : ""}.</div>` : req.payoutStatus === "Payable" ? `<div class="note mt10">${icon("wallet")} Job complete. Driver payout ${money(q.driverPay)} is payable.</div>` : ""}
+      ${req.partnerDeductedAt ? `<div class="note mt10">${icon("wallet")} Tool delivery charge ${money(Number(req.partnerDeductedAmount) || Number(q.customerTotal) || 0)} was deducted from the partner payout${req.partnerDeductedPayoutId ? ` ${esc(req.partnerDeductedPayoutId)}` : ""}${req.partnerDeductedWoId ? ` on ${esc(req.partnerDeductedWoId)}` : ""} and posted to Tool Delivery. Receipt filed in the partner's payment papers.</div>` : ""}
+      ${req.payoutStatus === "Paid" ? `<div class="note mt10">${icon("check")} Driver payout ${money(q.driverPay)} paid ${req.paidAt ? fmtDateTime(req.paidAt) : ""}${req.autoPaidAtCompletion ? " · released on job completion" : ""}.</div>` : req.payoutStatus === "Payable" ? `<div class="note mt10">${icon("wallet")} Job complete. Driver payout ${money(q.driverPay)} is payable.</div>` : req.payoutStatus === "Payable - held for note" ? `<div class="note mt10">${icon("alert")} Job complete. Driver payout ${money(q.driverPay)} is held for the damage or shortage note before payment.</div>` : ""}
       ${tdKmNote(req) ? `<div class="note mt10 td-km-note" data-km-status="${esc(tdKmStatus(req))}" data-km-requested="${esc(String(req.kmRequested ?? req.distanceKm ?? ""))}" data-km-current="${esc(String(q.distanceKm))}">${icon(tdKmPending(req) ? "clock" : req.kmChanged ? "alert" : "check")} ${esc(tdKmNote(req))}</div>` : ""}
       <div class="btn-row mt12">
         ${actions.join("")}
         ${buyerDoc ? `<button class="btn sm ghost" type="button" data-action="td-doc-open" data-id="${esc(buyerDoc.id)}">${icon("file")}Buyer terms PDF</button>` : ""}
         ${jobDoc ? `<button class="btn sm ghost" type="button" data-action="td-doc-open" data-id="${esc(jobDoc.id)}">${icon("file")}Job contract PDF</button>` : ""}
       </div>
-      <div class="tiny dim mt8">${req.driverId ? "Both the delivery driver and the partner/buyer sign pickup and drop-off. The job completes when all four signatures are recorded." : tdKmPending(req) ? "Waiting for Tiger Striped office or an approved driver to confirm the km before a driver can take the job." : "Waiting for an approved Tool Delivery Driver to accept and sign pickup."}</div>
+      <div class="tiny dim mt8">${req.driverId ? "Both the delivery driver and the partner/buyer sign pickup and drop-off. The job completes when all four signatures are recorded. Pickup release needs an inside pickup check-in and drop-off signing needs a drop-off check-in." : tdKmPending(req) ? "Waiting for Tiger Striped office or an approved driver to confirm the km before a driver can take the job." : "Waiting for an approved Tool Delivery Driver to accept and sign pickup."}</div>
     </div>`;
   };
   var tdDriverApplicationCard = (app, s2) => {
@@ -751,22 +760,30 @@
       const canPickup = !req.pickup?.driverSignedAt;
       const canDrop = req.pickup?.driverSignedAt && req.pickup?.buyerSignedAt && !req.dropoff?.driverSignedAt;
       const st = tdReqStatus(req);
+      const cachedRoute = req.route || (typeof tdRouteOfflineGet === "function" ? tdRouteOfflineGet(req.id) : null);
+      const activeAssigned = req.driverId === driver.id && Boolean(cachedRoute && Array.isArray(cachedRoute.geometry) && cachedRoute.geometry.length >= 2) && (typeof tdTrackRunActive !== "function" || tdTrackRunActive(req));
+      const routeMeta = activeAssigned && typeof tdRouteOfflineInfo === "function" ? tdRouteOfflineInfo(req.id) : null;
       return `<div class="card td-job-card" data-request-id="${esc(req.id)}" data-job-status="${esc(st)}" data-customer="${esc(tdCustomerLabel(req))}">
         <div class="card-head"><h3>${icon("truck")}${esc(req.id)} · ${esc(req.tools || "Tools")}</h3><div class="right flex gap6">${req.kmChanged ? badge("km changed", "tiger") : ""}${badge(st, tdStatusTone(st))}</div></div>
         <div class="small"><b>${esc(req.pickupAddress)}</b> → <b>${esc(req.dropoffAddress)}</b></div>
         <div class="tiny dim mt4">${esc(q.cityName)} · ${Number(q.distanceKm).toFixed(1)} km · pickup ${esc(req.when || "now")}</div>
         <div class="receipt mt10">
           ${kv("Customer", `<b>${esc(tdCustomerLabel(req))}</b>`)}
-          ${kv("Distance", `${Number(q.distanceKm).toFixed(1)} km`)}
-          ${kv("Per-km charge", `${money(q.distanceCharge)} (${money(q.ratePerKm)}/km)`)}
-          ${kv("Pickup labour", money(q.pickupFee))}
-          ${kv("Drop-off labour", money(q.dropoffFee))}
-          ${kv("Your payout", `<b>${money(q.driverPay)}</b>`)}
-          ${kv("Tiger Striped fee", money(q.tigerFee))}
-          ${kv("Customer total", money(q.customerTotal))}
+          ${req.route ? kv("Route preview", esc(tdRouteSummaryText(req.route))) : ""}
+          ${q.flat ? `${kv("Delivery option", "Tool Delivery Driver · same city only")}${kv("Flat rate", `${money(q.baseFare || 100)} + GST ${money(q.gst || 5)} (5%)`)}${kv("Your payout", `<b>${money(q.driverPay || 80)}</b>`)}${kv("Tiger Striped keeps", money(q.tigerFee || 20))}${kv("Customer total", money(q.customerTotal || 105))}` : `${kv("Distance", `${Number(q.distanceKm).toFixed(1)} km`)}${kv("Per-km charge", `${money(q.distanceCharge)} (${money(q.ratePerKm)}/km)`)}${kv("Pickup labour", money(q.pickupFee))}${kv("Drop-off labour", money(q.dropoffFee))}${kv("Your payout", `<b>${money(q.driverPay)}</b>`)}${kv("Tiger Striped fee", money(q.tigerFee))}${kv("Customer total", money(q.customerTotal))}`}
         </div>
+        ${activeAssigned ? `<div class="td-route-saved td-driver-route" data-td-driver-route="${esc(req.id)}">
+          <div class="td-route-preview-head"><div><b>${icon("route")}Active route</b><span class="tiny dim">${esc(tdRouteKmText(cachedRoute.distanceKm))} · ${esc(tdRouteDurationText(cachedRoute.durationSeconds))} drive · saved for no service</span></div><span class="pill ${typeof tdRouteOfflineTone === "function" ? tdRouteOfflineTone(routeMeta) : "muted"}" data-td-route-offline-status="${esc(req.id)}">${esc(typeof tdRouteOfflineLabel === "function" ? tdRouteOfflineLabel(routeMeta) : "Saving map...")}</span></div>
+          ${typeof tdRouteMapHtml === "function" ? tdRouteMapHtml(cachedRoute) : ""}
+          <div class="btn-row mt8">
+            <button class="btn sm primary" type="button" data-action="td-route-open" data-id="${esc(req.id)}">${icon("route")}Open active route</button>
+            <button class="btn sm ghost" type="button" data-action="td-route-offline-save" data-id="${esc(req.id)}">${icon("wifi-off")}Save map for offline</button>
+          </div>
+        </div>` : ""}
         <div class="note mt10">${icon("alert")} <b>Tools only.</b> Do not carry any person, passenger, child or animal.</div>
         ${tdKmDriverNote(req) ? `<div class="note mt10 td-km-note" data-km-status="${esc(tdKmStatus(req))}" data-km-requested="${esc(String(req.kmRequested ?? req.distanceKm ?? ""))}" data-km-current="${esc(String(q.distanceKm))}" data-km-customer="${esc(tdCustomerLabel(req))}">${icon(req.kmChanged ? "alert" : "check")} ${esc(tdKmDriverNote(req))}</div>` : ""}
+        ${tdTrackDriverHtml(req, driver)}
+        ${typeof tdCheckinDriverHtml === "function" ? tdCheckinDriverHtml(req, driver) : ""}
         <div class="btn-row mt12">
           ${canPickup && !driverBusy(driver, tl) ? `<button class="btn sm primary" type="button" data-action="td-driver-pickup-open" data-id="${esc(req.id)}">${icon("check")}Accept & sign pickup</button>` : ""}
           ${canPickup && driverBusy(driver, tl) ? `<span class="tiny dim">Finish your active job before accepting another.</span>` : ""}
@@ -775,6 +792,10 @@
         </div>
       </div>`;
     };
+    const activeRoutes = mine.filter((r) => r && r.driverId === driver.id && r.route && Array.isArray(r.route.geometry) && r.route.geometry.length >= 2 && (typeof tdTrackRunActive !== "function" || tdTrackRunActive(r)));
+    if (activeRoutes.length && typeof tdRoutePrepareOffline === "function") {
+      setTimeout(() => { activeRoutes.forEach((r) => tdRoutePrepareOffline(r.id, r.route)); }, 180);
+    }
     return `<div class="td-driver-desk" id="td-driver-desk" data-driver-id="${esc(driver.id)}" data-pending-km="${pendingKmJobs.length}">
       <div class="grid g3 mb14">
         ${stat({ k: "Open jobs", v: String(openJobs.length), s: pendingKmJobs.length ? `${pendingKmJobs.length} km to confirm` : "Tools only", tone: openJobs.length ? "accent" : "" })}
@@ -896,7 +917,7 @@
             <div class="col gap10">
               ${checks.map(([t, d]) => `<div><div style="font-weight:650;font-size:15.8px">${esc(t)}</div><div class="tiny muted">${esc(d)}</div></div>`).join("")}
             </div>
-            <div class="note mt14">${icon("truck")} Drivers use their own commercial vehicle. Tools only - no people or animals. The per-km ceiling, $50 pickup labour, $50 drop-off labour and Tiger Striped fee are shown on the Tool Delivery portal.</div>
+            <div class="note mt14">${icon("truck")} Drivers use their own commercial vehicle. Tools only - no people or animals. The per-km ceiling, $35 pickup labour, $35 drop-off labour and Tiger Striped fee are shown on the Tool Delivery portal.</div>
           </div>
         </div>
       </div>`
@@ -905,6 +926,7 @@
   function toolDeliveryPage() {
     const s2 = get();
     const tl = tdState();
+    if (typeof tdTrackAutoResume === "function") setTimeout(() => tdTrackAutoResume(get()), 0);
     const office = tdOfficeOk(s2);
     const admin = tdIsAdmin(s2);
     const myApp = tdProfileApplication(s2);
@@ -929,7 +951,7 @@
       eyebrow: "Tiger Striped · Tool delivery",
       html: `<div class="td-portal" id="tool-delivery-portal" data-role="${esc(s2.role)}" data-open-requests="${openReqs}" data-pending-km="${pendingKmReqs}" data-active-drivers="${activeDrivers.length}">
         <div class="td-rig-banner">
-          <img src="./photos/tool-delivery-tiger-semi.jpg" alt="A tiger sitting in the driver's seat of a big Tiger Striped semi truck on an Alberta highway" width="1200" height="648" decoding="async">
+          <img src="./photos/tool-delivery-tiger-semi.jpg" alt="A tiger sitting in the driver's seat of a big Tiger Striped semi truck on an Alberta highway" width="1200" height="648" decoding="async" loading="lazy">
           <div class="td-rig-overlay">
             <div class="td-rig-kicker"><span class="td-rig-dot"></span>RIG 01 · ALBERTA · TOOLS ONLY</div>
             <h1>Tool Delivery Driver</h1>
@@ -941,20 +963,29 @@
           <div>
             <div class="flex gap8 wrap mb6">${badge(portalLabel, "tiger")}${badge("Tools only - no humans", "warn")}${badge("Independent contractor drivers", "viking")}</div>
             <div class="td-tagline">CAB RATES · CRIMINAL RECORD CHECK · DRIVER'S ABSTRACT · E-SIGNED CONTRACTS</div>
-            <div class="small muted">A partner, admin or customer can request a tools-only delivery once from their own portal. Approved delivery drivers sign pickup and drop-off. Tiger Striped takes 25% of the per-km charge and 40% of the $100 driver pickup/drop-off labour fees.</div>
+            <div class="small muted">A partner, admin or customer can request a tools-only delivery once from their own portal. Approved delivery drivers sign pickup and drop-off. Tiger Striped takes 25% of the per-km charge and 15% of the $70 driver pickup/drop-off labour fees.</div>
           </div>
           <div class="actions">
             ${tdRequestButton(portalLabel)}
             ${activeDriver ? `<a class="btn td-btn-dark" href="#/tool-delivery" data-action="td-scroll-desk">${icon("truck")}Driver desk</a>` : `<a class="btn td-btn-dark" href="#/driver-apply">${icon("user")}Become a driver</a>`}
           </div>
         </div>
+        <div class="note mb18 td-payout-note" data-td-driver-payout="1">${icon("wallet")} <b>Driver payout explained.</b>
+          <ul class="td-payout-list">
+            <li><b>Per-km job:</b> driver payout = distance charge (km × city rate) + $35 pickup labour + $35 drop-off labour. Example: 10 km at $1.91/km = $19.10 + $70 = <b>$89.10</b>.</li>
+            <li><b>Flat same-city job</b> (from Tiger Market, TIGERS PAW-N or Material Buy Back): flat $100 + GST $5 = $105. The driver gets $80. Tiger Striped keeps $20.</li>
+            <li><b>When paid:</b> after all four signatures on file (driver pickup, partner or buyer pickup release, driver drop-off and partner or buyer drop-off) and no damage or shortage note. A damage or shortage note holds the payout for office review.</li>
+            <li><b>Release:</b> when the tools move to a new job site, the payout is released on job completion. Otherwise the office marks the driver paid. Tiger Premium lowers the Tiger Striped fee only. The driver payout stays the same.</li>
+          </ul>
+        </div>
         <div class="note mb18" id="${isPremium ? "td-premium-active" : "td-premium-upsell"}">${icon("star")} <b>${isPremium ? "Tiger Premium delivery discount on." : "Tiger Premium members save on Tool Delivery."}</b> ${isPremium ? "Your Tiger Premium 15% discount is applied to the Tiger Striped fee on every request you make. The driver payout stays the same." : "Premium members save 15% on the Tiger Striped fee on every tool delivery request. The driver payout stays the same."} <a href="#/premium">${isPremium ? "Manage Tiger Premium" : "See Tiger Premium"}</a></div>
         <div class="grid g4 mb18">
           ${stat({ k: "Open job requests", v: String(openReqs), s: "Tools waiting for a driver", tone: openReqs ? "accent" : "" })}
           ${stat({ k: "Active drivers", v: String(activeDrivers.length), s: `${pendingDrivers.length} in screening` })}
-          ${stat({ k: "Tiger Striped fees", v: money(earnedFees), s: `25% distance + 40% labour · ${allReqs.length} request${allReqs.length === 1 ? "" : "s"}` })}
+          ${stat({ k: "Tiger Striped fees", v: money(earnedFees), s: `25% distance + 15% labour · ${allReqs.length} request${allReqs.length === 1 ? "" : "s"}` })}
           ${stat({ k: "Driver payouts", v: money(driverPayable), s: `Customer totals ${money(customerTotal)}` })}
         </div>
+        ${office ? `<div class="mb18">${tdTrackOfficeCardHtml()}</div>` : ""}
         ${activeDriver ? `<div class="td-desk-wrap mb18">${viewingDriver ? `<div class="note mb10">${icon("eye")} Viewing the driver desk as ${esc(activeDriver.name)}. <button class="btn xs ghost" type="button" data-action="td-driver-exit">Back to office view</button></div>` : ""}${tdDriverDesk(activeDriver, s2)}</div>` : ""}
 
         <div class="grid g-2-1 td-main-grid">
@@ -976,11 +1007,11 @@
           <div class="col gap16">
             <div class="card td-rate-card">
               <div class="card-head"><h3>${icon("card")}Maximum per-km rates · Alberta</h3><div class="right">${badge("Legal ceiling", "tiger")}</div></div>
-              <div class="small muted mb10">Per-km ceiling + $50 pickup labour + $50 drop-off labour + Tiger Striped fee. Every request uses the city ceiling.</div>
+              <div class="small muted mb10">Per-km ceiling + $35 pickup labour + $35 drop-off labour + Tiger Striped fee. Every request uses the city ceiling.</div>
               <div class="td-rate-list">
                 ${TD_CITY_KEYS.map((k) => { const c = TD_CITIES[k]; return `<div class="td-rate-row" data-city="${esc(k)}"><div><b>${esc(c.name)}</b><div class="tiny dim">${esc(c.capType)}</div></div><div class="td-rate-num">${money(c.ratePerKm)}<span>/km</span></div></div>`; }).join("")}
               </div>
-              <div class="note mt12">${icon("shield")} <b>Formula.</b> Distance charge = km x rate. Driver payout = distance + $100 labour. Tiger Striped fee = 25% of distance + 40% of the $100 labour ($40). Customer total = driver payout + Tiger Striped fee.</div>
+              <div class="note mt12">${icon("shield")} <b>Formula.</b> Distance charge = km x rate. Driver payout = distance + $70 labour. Tiger Striped fee = 25% of distance + 15% of the $70 labour ($10.50). Customer total = driver payout + Tiger Striped fee.</div>
               <details class="mt10"><summary class="small" style="cursor:pointer">City laws, licences and sources</summary><div class="mt10">${tdLawTableHtml()}</div></details>
             </div>
             ${!myApp && !activeDriver ? tdDriverApplyCardHtml(myEmail) : ""}
@@ -1011,9 +1042,12 @@
         wide: true,
         body: `<input type="hidden" id="td-req-portal" value="${esc(p.portal)}">
           <div class="terms-box td-modal-summary">
-            <p><b>How the charge works.</b> Distance is km × the city's maximum per-km ceiling. Driver pickup labour is $50. Driver drop-off labour is $50. Tiger Striped fee is 25% of the distance charge plus 40% of the $100 labour fees ($40). The total is the driver payout plus the Tiger Striped fee.</p>
+            <p><b>How the charge works.</b> Distance is km × the city's maximum per-km ceiling. Driver pickup labour is $35. Driver drop-off labour is $35. Tiger Striped fee is 25% of the distance charge plus 15% of the $70 labour fees ($10.50). The total is the driver payout plus the Tiger Striped fee.</p>
             <p><b>Distance check.</b> Type the km you measured. Tiger Striped office or an approved driver confirms the km you typed before a job is taken. Tiger Striped office can change the km. The charges use the confirmed km.</p>
             ${tdPremium(s2) ? `<p><b>Tiger Premium discount.</b> Your membership takes 15% off the Tiger Striped fee on this request. The driver payout stays the same.</p>` : `<p><b>Tiger Premium members</b> save 15% on the Tiger Striped fee on every tool delivery request. <a href="#/premium">See Tiger Premium</a></p>`}
+            <p><b>Partner bookings.</b> If you book as a Tiger Striped partner, the full delivery total is taken off what Tiger Striped owes you on your next partner payout, with a receipt to you. If you use it twice, both charges are added up and deducted together. Tiger Striped pays the driver and posts the charge to Tool Delivery on its books.</p>
+            <p><b>Driver payout.</b> A per-km job pays the driver the distance charge plus the $35 pickup and $35 drop-off labour. A flat same-city job pays the driver $80 from the $105 total. The driver is paid on completion with all four signatures and no damage or shortage note.</p>
+            <p><b>New job move.</b> When the tools are moving to a new job site, the driver payout is released when the job is completed. If you record damage or a shortage at drop-off, the payout is held for the note.</p>
             <p><b>Strict rule:</b> tools and equipment only. Never book a ride for a person, passenger, child or animal.</p>
           </div>
           <div id="td-req-contract">${tdContractTextHtml(contractPreview, "Tool Delivery Acceptance Terms and Conditions")}</div>
@@ -1029,18 +1063,21 @@
             ${field({ label: "Requested pickup time", id: "td-req-when", type: "datetime-local", value: whenDefault })}
             ${field({ label: "Number of tools / items", id: "td-req-count", type: "number", min: 1, max: 500, step: 1, value: "1" })}
           </div>
+          <div id="td-route-preview" class="td-route-preview" data-td-route-status="idle"></div>
           ${field({ label: "What tools are being moved?", id: "td-req-tools", type: "textarea", rows: 3, placeholder: "e.g. 2 cordless drills, 1 miter saw, 1 toolbox, 3 levels" })}
           ${field({ label: "Access, parking or handling notes (optional)", id: "td-req-notes", type: "textarea", rows: 2, required: false, placeholder: "e.g. Ring the shop bell; tools are in the back bay; 2 people needed to lift the table saw." })}
           <div class="mt10" id="td-estimate">${tdEstimateHtml("calgary", 10)}</div>
           <div class="field"><span>Acceptance terms and conditions</span>
+            <label class="checkline mt6"><input type="checkbox" id="td-req-newjob" checked> These tools are moving to a new job site — release the driver payout when the job is complete.</label>
             <label class="checkline mt6"><input type="checkbox" id="td-req-no-humans"> I confirm this is tools only. No person, passenger, child or animal will be carried.</label>
-            <label class="checkline mt6"><input type="checkbox" id="td-req-agree"> I have read and accept the Tool Delivery Acceptance Terms and Conditions, including the per-km ceiling, $50 pickup labour, $50 drop-off labour and the Tiger Striped fee (25% distance + 40% labour).</label>
+            <label class="checkline mt6"><input type="checkbox" id="td-req-agree"> I have read and accept the Tool Delivery Acceptance Terms and Conditions, including the per-km ceiling, $35 pickup labour, $35 drop-off labour and the Tiger Striped fee (25% distance + 15% labour).</label>
           </div>
           ${field({ label: "Signature - type your full legal name", id: "td-req-sign", value: p.name, placeholder: "e.g. Alex Morgan", attrs: 'class="sig-input" autocomplete="off"', hint: "Typing your name here is your electronic signature under the Electronic Transactions Act (Alberta)." })}
           <div class="tiny dim">Signing creates the buyer acceptance contract PDF. Both the delivery driver and the partner/buyer sign the pickup release and drop-off acceptance on the job.</div>`
       });
+      tdRouteFormSchedule(0);
     },
-    "td-request-save": (id, el, ev) => {
+    "td-request-save": async (id, el, ev) => {
       const s2 = get();
       const tl = tdState();
       const name = val("td-req-name");
@@ -1055,6 +1092,7 @@
       const count = Math.round(Number(val("td-req-count")) || 0);
       const tools = val("td-req-tools");
       const notes = val("td-req-notes");
+      const moveToNewJob = checked("td-req-newjob");
       const sign = val("td-req-sign");
       if (name.length < 3) return toast("Enter your full name", "Type the legal name of the person signing for the delivery.", "warn");
       if (!party) return toast("Add the buyer or partner name", "Say who is booking the tool delivery.", "warn");
@@ -1070,7 +1108,10 @@
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Check the email", "Add a valid buyer email address.", "warn");
       const humanWord = /\b(passenger|passengers|person|persons|people|human|humans|child|children|kid|kids|dog|dogs|cat|cats|pet|pets|animal|animals|ride|rides)\b/i;
       if (humanWord.test(tools) || humanWord.test(notes)) return toast("Only tools can be delivered", "Do not book a person, passenger, child or animal. Remove those words and describe tools only.", "warn");
-      const q = tdQuote(city, km, tdPremium(s2));
+      const route = await tdRouteForFormSave({ pickup: pickupAddress, dropoff: dropoffAddress, city, when });
+      const routeKm = route && Number(route.distanceKm) > 0 ? Number(route.distanceKm) : null;
+      const pricedKm = routeKm || km;
+      const q = tdQuote(city, pricedKm, tdPremium(s2));
       const now = new Date().toISOString();
       const reqId = tdId(s2, "TD", tl.requests);
       const req = {
@@ -1078,19 +1119,21 @@
         requestedByRole: s2.role === "admin" ? "Administrator" : s2.role === "sales" ? "Sales associate" : s2.role === "contractor" ? "Partner" : "Customer",
         requestedByEmail: tdProfileEmail(s2) || email,
         requestedByName: name, party, contactEmail: email, email, phone, contractorId: String(tdParty(s2).contractorId || ""),
-        city: q.cityKey, pickupAddress, dropoffAddress, distanceKm: q.distanceKm, kmRequested: q.distanceKm, kmStatus: "pending", kmChanged: false, kmApprovedBy: "", kmApprovedAt: "", when, tools, toolCount: count, notes,
+        city: q.cityKey, pickupAddress, dropoffAddress, distanceKm: q.distanceKm, kmRequested: q.distanceKm, kmTypedByRequester: km, kmSource: routeKm ? "route" : "typed", kmRoute: routeKm, kmStatus: "pending", kmChanged: false, kmApprovedBy: "", kmApprovedAt: "", when, tools, toolCount: count, notes, moveToNewJob,
         rate: q, driverId: null,
         buyerTerms: { signedName: sign, signedAt: now, accepted: true, version: TD_VERSION, role: s2.role },
         pickup: { buyerSignedAt: "", buyerSignedName: "", driverSignedAt: "", driverSignedName: "" },
         dropoff: { buyerSignedAt: "", buyerSignedName: "", driverSignedAt: "", driverSignedName: "", driverNote: "", buyerCondition: "", buyerNote: "" },
+        route: route ? { ...route, savedAt: now } : null, routeStatus: route ? "saved" : "unavailable",
         status: "Open", payoutStatus: "Pending"
       };
       tl.requests.unshift(req);
       tdRefreshBuyerDoc(s2, req);
       tdRefreshJobDoc(s2, req);
       const customer = tdCustomerLabel(req);
-      addAudit({ action: "Tool delivery requested", subject: req.id, outcome: `${customer} · ${q.cityName} · ${km} km requested (Tiger Striped to accept or change) · customer total ${money(q.customerTotal)}${Number(q.premiumDiscount) > 0 ? ` · Tiger Premium discount ${money(q.premiumDiscount)}` : ""} · tools only` });
-      addAlert({ tone: "tiger", title: `Tool delivery requested · ${customer}`, body: `${req.id}: ${customer} needs ${tools} moved from ${pickupAddress} to ${dropoffAddress} in ${q.cityName}. Customer typed ${q.distanceKm.toFixed(1)} km to confirm. Tools only. Customer total ${money(q.customerTotal)}.`, icon: "truck", link: "#/tool-delivery" });
+      const kmSourceText = routeKm ? `route distance ${q.distanceKm.toFixed(1)} km${route.routingProvider ? ` (${route.routingProvider})` : ""} used for pricing` : `${q.distanceKm.toFixed(1)} km from the typed distance`;
+      addAudit({ action: "Tool delivery requested", subject: req.id, outcome: `${customer} · ${q.cityName} · ${kmSourceText} (Tiger Striped to accept or change) · customer total ${money(q.customerTotal)}${Number(q.premiumDiscount) > 0 ? ` · Tiger Premium discount ${money(q.premiumDiscount)}` : ""} · tools only` });
+      addAlert({ tone: "tiger", title: `Tool delivery requested · ${customer}`, body: `${req.id}: ${customer} needs ${tools} moved from ${pickupAddress} to ${dropoffAddress} in ${q.cityName}. ${kmSourceText[0].toUpperCase()}${kmSourceText.slice(1)}. Tools only. Customer total ${money(q.customerTotal)}.`, icon: "truck", link: "#/tool-delivery" });
       if (!save()) return toast("Browser storage is full", "Remove an old saved contract and try again.", "warn");
       closeModal();
       toast("Tool delivery requested", `${req.id} signed · tools only · ${q.cityName} · ${money(q.customerTotal)}`, "ok");
@@ -1140,7 +1183,7 @@
         wide: true,
         body: `<input type="hidden" id="td-km-id" value="${esc(req.id)}">
           <div class="terms-box td-modal-summary">
-            <p><b>Requester typed ${requested.toFixed(1)} km.</b> ${tdKmPending(req) ? "Tiger Striped has not checked it yet." : "Tiger Striped has already checked it."} Type the km Tiger Striped accepts. The per-km charge, $50 pickup labour, $50 drop-off labour, Tiger Striped fee and customer total all recalculate from the new km.</p>
+            <p><b>Requester typed ${requested.toFixed(1)} km.</b> ${tdKmPending(req) ? "Tiger Striped has not checked it yet." : "Tiger Striped has already checked it."} Type the km Tiger Striped accepts. The per-km charge, $35 pickup labour, $35 drop-off labour, Tiger Striped fee and customer total all recalculate from the new km.</p>
             <p>Changing the km updates the buyer acceptance terms PDF and the job contract PDF. The requester sees the new km and the reason on this request.</p>
           </div>
           ${field({ label: "Distance Tiger Striped accepts (km)", id: "td-km-new", type: "number", min: 0.1, max: 500, step: 0.1, value: Number(q.distanceKm).toFixed(1), placeholder: "10", hint: "Enter a distance between 0.1 km and 500 km. The city ceiling stays the same." })}
@@ -1388,10 +1431,10 @@
       const q = req.rate || tdQuote(req.city, req.distanceKm);
       tdOpenSign({
         title: "Accept tool job & sign pickup",
-        subtitle: `${req.id} · ${q.cityName} · ${Number(q.distanceKm).toFixed(1)} km · payout ${money(q.driverPay)}`,
+        subtitle: `${req.id} · ${q.cityName} · ${q.flat ? "flat same-city" : `${Number(q.distanceKm).toFixed(1)} km`} · payout ${money(q.driverPay)}`,
         terms: `<div class="terms-box">
           <p><b>Pickup:</b> ${esc(req.pickupAddress)}</p><p><b>Drop-off:</b> ${esc(req.dropoffAddress)}</p><p><b>Tools:</b> ${esc(req.tools)}${req.toolCount ? ` (${esc(String(req.toolCount))} items)` : ""}</p>
-          <p><b>Pay:</b> per-km ${money(q.distanceCharge)} + pickup ${money(q.pickupFee)} + drop-off ${money(q.dropoffFee)} = <b>${money(q.driverPay)}</b>. Tiger Striped fee ${money(q.tigerFee)} is paid by the customer on top of your payout.</p>
+          ${q.flat ? `<p><b>Flat pay:</b> Tool Delivery Driver same-city flat rate = <b>${money(q.driverPay || 80)}</b>. Flat ${money(q.baseFare || 100)} + GST ${money(q.gst || 5)} = ${money(q.customerTotal || 105)}. Tiger Striped keeps ${money(q.tigerFee || 20)}.</p>` : `<p><b>Pay:</b> per-km ${money(q.distanceCharge)} + pickup ${money(q.pickupFee)} + drop-off ${money(q.dropoffFee)} = <b>${money(q.driverPay)}</b>. Tiger Striped fee ${money(q.tigerFee)} is paid by the customer on top of your payout.</p>`}
           <p><b>Tools only:</b> no person, passenger, child or animal. No illegal, dangerous, too-heavy or prohibited items.</p>
         </div>${tdTermsSummary("driverPickup")}`,
         contract: tdBuildJobDoc(req, { textOnly: true }),
@@ -1417,6 +1460,7 @@
       if (name.length < 3) return toast("Type your full legal name", "The typed name is your pickup signature.", "warn");
       if (!checked("td-sign-agree")) return toast("Acceptance required", "Tick the box to accept the tools-only pickup terms.", "warn");
       const now = new Date().toISOString();
+      if (req.driverId && req.driverId !== driver.id && typeof tdRouteOfflineRemove === "function") tdRouteOfflineRemove(req.id, { purgeTiles: true });
       req.driverId = driver.id;
       req.driverName = driver.name;
       req.pickup = { ...(req.pickup || {}), driverSignedName: name, driverSignedAt: now };
@@ -1432,8 +1476,10 @@
       const req = tdState().requests.find((r) => r && r.id === id);
       if (!req) return;
       if (!tdCanBuyerSign(s2, req)) return toast("Requester only", "Only the partner or buyer who booked this delivery signs the pickup release.", "warn");
-      if (!req.driverId) return toast("No driver yet", "A driver signs pickup before you release the tools.", "warn");
+      if (!req.driverId || !req.pickup?.driverSignedAt) return toast("No driver yet", "A driver signs pickup before you release the tools.", "warn");
       if (req.pickup?.buyerSignedAt) return toast("Pickup release signed", "The pickup release is already on file.", "info");
+      const pickupGate = typeof tdCheckinGate === "function" ? tdCheckinGate(req, "pickup", s2) : { ok: false, reason: "Check-in rules unavailable", message: "Reload the page and try again before signing the pickup release." };
+      if (!pickupGate.ok) return toast(pickupGate.reason, pickupGate.message, "warn");
       const q = req.rate || tdQuote(req.city, req.distanceKm);
       const driver = tdState().applications.find((a) => a && a.id === req.driverId) || {};
       tdOpenSign({
@@ -1442,7 +1488,7 @@
         terms: `<div class="terms-box">
           <p><b>Pickup:</b> ${esc(req.pickupAddress)}</p><p><b>Drop-off:</b> ${esc(req.dropoffAddress)}</p><p><b>Tools:</b> ${esc(req.tools)}</p>
           <p><b>Driver:</b> ${esc(driver.name || req.driverName || "Approved driver")} · plate ${esc(driver.plate || "on file")} · ${esc(driver.vehicle || "commercial vehicle")}</p>
-          <p><b>Charges:</b> distance ${money(q.distanceCharge)} + pickup ${money(q.pickupFee)} + drop-off ${money(q.dropoffFee)} + Tiger Striped fee ${money(q.tigerFee)} = <b>${money(q.customerTotal)}</b>.</p>
+          ${q.flat ? `<p><b>Charges:</b> flat ${money(q.baseFare || 100)} + GST ${money(q.gst || 5)} = <b>${money(q.customerTotal || 105)}</b>. Tiger Striped keeps ${money(q.tigerFee || 20)}; driver gets ${money(q.driverPay || 80)}.</p>` : `<p><b>Charges:</b> distance ${money(q.distanceCharge)} + pickup ${money(q.pickupFee)} + drop-off ${money(q.dropoffFee)} + Tiger Striped fee ${money(q.tigerFee)} = <b>${money(q.customerTotal)}</b>.</p>`}
         </div>${tdTermsSummary("buyerPickup")}`,
         contract: tdBuildJobDoc(req, { textOnly: true }),
         contractLabel: "Tool Pickup and Drop-off Service Contract",
@@ -1459,12 +1505,29 @@
       const req = tdState().requests.find((r) => r && r.id === val("td-sign-id"));
       if (!req) return;
       if (!tdCanBuyerSign(s2, req)) return toast("Requester only", "Only the partner or buyer who booked this delivery signs the pickup release.", "warn");
+      if (!req.driverId || !req.pickup?.driverSignedAt) return toast("No driver yet", "A driver signs pickup before you release the tools.", "warn");
+      if (req.pickup?.buyerSignedAt) return toast("Pickup release signed", "The pickup release is already on file.", "info");
+      const pickupGate = typeof tdCheckinGate === "function" ? tdCheckinGate(req, "pickup", s2) : { ok: false, reason: "Check-in rules unavailable", message: "Reload the page and try again before signing the pickup release." };
+      if (!pickupGate.ok) return toast(pickupGate.reason, pickupGate.message, "warn");
       const name = val("td-sign-name");
       if (name.length < 3) return toast("Type your full legal name", "The typed name is your pickup release signature.", "warn");
       if (!checked("td-sign-agree")) return toast("Release terms required", "Tick the box to release the tools to the driver.", "warn");
       req.pickup = { ...(req.pickup || {}), buyerSignedName: name, buyerSignedAt: new Date().toISOString() };
       tdRefreshJobDoc(s2, req);
+      const pickupOffice = pickupGate.override && typeof tdOfficeSignedIn === "function" && tdOfficeSignedIn(s2)
+        ? (typeof tdOfficeAccountName === "function" ? tdOfficeAccountName(s2) : String(s2.profile?.name || s2.ownerName || s2.auth?.email || s2.ownerEmail || "Tiger Striped office"))
+        : "";
+      const pickupOverride = pickupGate.override && typeof tdCheckinRecordOverride === "function" ? tdCheckinRecordOverride(req, "pickup", name, pickupGate, "Pickup release signed", name, pickupOffice) : null;
       addAudit({ action: "Tool delivery pickup release signed", subject: req.id, outcome: `${name} · tools released to ${req.driverName || req.driverId} · tools only` });
+      if (pickupGate.override) {
+        const overrideBy = pickupOverride?.by || pickupOffice || name;
+        const signedNote = pickupOverride?.signedName && pickupOverride.signedName !== overrideBy ? ` · signed as ${pickupOverride.signedName}` : "";
+        addAudit({
+          action: "Tool delivery office pickup check-in override",
+          subject: req.id,
+          outcome: `${overrideBy} · office released pickup with ${pickupOverride ? pickupOverride.note : (typeof tdCheckinOverrideNote === "function" ? tdCheckinOverrideNote(pickupGate) : "check-in detail unavailable")} · override ${pickupOverride ? pickupOverride.at : new Date().toISOString()}${signedNote}`
+        });
+      }
       save(); closeModal();
       toast(req.dropoff?.driverSignedAt ? "Pickup release signed" : "Pickup release signed", `${req.id} · ${req.pickup.driverSignedAt ? "job is in transit" : "driver pickup signature pending"}`, "ok");
     },
@@ -1476,6 +1539,8 @@
       if (!req || req.driverId !== driver.id) return toast("Not your job", "Only the assigned driver can sign this drop-off.", "warn");
       if (!req.pickup?.driverSignedAt || !req.pickup?.buyerSignedAt) return toast("Pickup signatures needed", "Both pickup signatures are needed before drop-off.", "warn");
       if (req.dropoff?.driverSignedAt) return toast("Drop-off already signed", "The driver drop-off confirmation is on file.", "info");
+      const dropGate = typeof tdCheckinGate === "function" ? tdCheckinGate(req, "dropoff", s2) : { ok: false, reason: "Check-in rules unavailable", message: "Reload the page and try again before signing drop-off." };
+      if (!dropGate.ok) return toast(dropGate.reason, dropGate.message, "warn");
       openModal({
         title: "Sign drop-off complete",
         subtitle: `${req.id} · ${req.dropoffAddress}`,
@@ -1496,12 +1561,30 @@
       if (!driver) return toast("Approved driver only", "Only the assigned driver signs drop-off.", "warn");
       const req = tdState().requests.find((r) => r && r.id === val("td-sign-id"));
       if (!req || req.driverId !== driver.id) return toast("Not your job", "Only the assigned driver signs this drop-off.", "warn");
+      if (!req.pickup?.driverSignedAt || !req.pickup?.buyerSignedAt) return toast("Pickup signatures needed", "Both pickup signatures are needed before drop-off.", "warn");
+      if (req.dropoff?.driverSignedAt) return toast("Drop-off already signed", "The driver drop-off confirmation is on file.", "info");
+      const dropGate = typeof tdCheckinGate === "function" ? tdCheckinGate(req, "dropoff", s2) : { ok: false, reason: "Check-in rules unavailable", message: "Reload the page and try again before signing drop-off." };
+      if (!dropGate.ok) return toast(dropGate.reason, dropGate.message, "warn");
       const name = val("td-sign-name");
       if (name.length < 3) return toast("Type your full legal name", "The typed name is your drop-off signature.", "warn");
       if (!checked("td-sign-agree")) return toast("Confirmation required", "Tick the box to confirm delivery.", "warn");
       req.dropoff = { ...(req.dropoff || {}), driverSignedName: name, driverSignedAt: new Date().toISOString(), driverNote: val("td-dropoff-note") };
       tdRefreshJobDoc(s2, req);
+      const dropOffice = dropGate.override && typeof tdOfficeSignedIn === "function" && tdOfficeSignedIn(s2)
+        ? (typeof tdOfficeAccountName === "function" ? tdOfficeAccountName(s2) : String(s2.profile?.name || s2.ownerName || s2.auth?.email || s2.ownerEmail || "Tiger Striped office"))
+        : "";
+      const dropOverride = dropGate.override && typeof tdCheckinRecordOverride === "function" ? tdCheckinRecordOverride(req, "dropoff", name, dropGate, "Drop-off signed", name, dropOffice) : null;
       addAudit({ action: "Tool delivery drop-off signed by driver", subject: req.id, outcome: `${driver.name} · ${req.dropoffAddress} · tools only` });
+      if (dropGate.override) {
+        const overrideBy = dropOverride?.by || dropOffice || driver.name;
+        const driverNote = overrideBy !== driver.name ? ` · driver ${driver.name}` : "";
+        const signedNote = dropOverride?.signedName && dropOverride.signedName !== overrideBy ? ` · signed as ${dropOverride.signedName}` : "";
+        addAudit({
+          action: "Tool delivery office drop-off check-in override",
+          subject: req.id,
+          outcome: `${overrideBy} · office accepted drop-off${driverNote} with ${dropOverride ? dropOverride.note : (typeof tdCheckinOverrideNote === "function" ? tdCheckinOverrideNote(dropGate) : "check-in detail unavailable")} · override ${dropOverride ? dropOverride.at : new Date().toISOString()}${signedNote}`
+        });
+      }
       save(); closeModal();
       toast("Drop-off signed", `${req.id} · partner/buyer drop-off acceptance is next`, "ok");
     },
@@ -1534,21 +1617,53 @@
       const req = tdState().requests.find((r) => r && r.id === val("td-sign-id"));
       if (!req) return;
       if (!tdCanBuyerSign(s2, req)) return toast("Requester only", "Only the partner or buyer signs drop-off acceptance.", "warn");
+      if (!req.dropoff?.driverSignedAt) return toast("Driver drop-off first", "The driver signs drop-off before you accept the tools.", "warn");
+      if (req.dropoff?.buyerSignedAt) return toast("Drop-off accepted", "The drop-off acceptance is already on file.", "info");
       const name = val("td-sign-name");
       if (name.length < 3) return toast("Type your full legal name", "The typed name is your drop-off signature.", "warn");
       if (!checked("td-sign-agree")) return toast("Acceptance required", "Tick the box to accept the drop-off terms.", "warn");
       const condition = val("td-dropoff-condition");
       const note = val("td-dropoff-buyer-note");
       if (condition.includes("Damage") && !note) return toast("Add a note", "Describe the damage or shortage you are recording.", "warn");
-      req.dropoff = { ...(req.dropoff || {}), buyerSignedName: name, buyerSignedAt: new Date().toISOString(), buyerCondition: condition, buyerNote: note };
+      const doneAt = new Date().toISOString();
+      req.dropoff = { ...(req.dropoff || {}), buyerSignedName: name, buyerSignedAt: doneAt, buyerCondition: condition, buyerNote: note };
       req.status = "Completed";
-      req.payoutStatus = condition.includes("Damage") ? "Payable - held for note" : "Payable";
-      req.completedAt = new Date().toISOString();
+      req.completedAt = doneAt;
+      if (typeof tdRouteOfflineRemove === "function") tdRouteOfflineRemove(req.id, { purgeTiles: true });
+      if (req.trip && req.trip.status === "active" && typeof tdTrackEnd === "function") {
+        tdTrackEnd(req);
+        if (typeof tdTrackWatchReq !== "undefined" && tdTrackWatchReq === req.id && typeof tdTrackStopWatch === "function") tdTrackStopWatch();
+      }
+      const clean = !condition.includes("Damage");
+      const newJobMove = req.moveToNewJob !== false;
+      const driverPay = round2(Number(req.rate?.driverPay) || 0);
+      const driver = tdState().applications.find((a) => a && a.id === req.driverId) || null;
+      const driverName = driver?.name || req.driverName || "driver";
+      /* A clean delivery that moves tools to a new job releases the driver payout
+         at completion, so the driver does not wait for a second office step. */
+      if (clean && newJobMove && req.driverId && driverPay > 0) {
+        req.payoutStatus = "Paid";
+        req.paidAt = doneAt;
+        req.autoPaidAtCompletion = true;
+        addTransaction({
+          accountId: "acc-chequing",
+          merchant: `Tool delivery driver \u2014 ${driverName}`,
+          category: "Contractors",
+          amount: -driverPay,
+          channel: "etransfer",
+          status: "posted",
+          note: `${req.id} \xB7 tools moved to a new job \xB7 ${req.pickupAddress || ""} \u2192 ${req.dropoffAddress || ""} \xB7 released on job completion`
+        });
+        addAudit({ action: "Tool delivery driver payout released on completion", subject: req.id, outcome: `${driverName} \xB7 ${money(driverPay)} \xB7 tools moved to a new job \xB7 ${condition}` });
+      } else {
+        req.payoutStatus = clean ? "Payable" : "Payable - held for note";
+      }
       tdRefreshJobDoc(s2, req);
-      addAudit({ action: "Tool delivery completed", subject: req.id, outcome: `${name} · ${condition} · driver payout ${money(req.rate?.driverPay || 0)} · fee ${money(req.rate?.tigerFee || 0)}` });
-      addAlert({ tone: "ok", title: "Tool delivery accepted", body: `${req.id}: ${req.driverName || "driver"} delivered ${req.tools} to ${req.dropoffAddress}. Both signatures are complete. Driver payout ${money(req.rate?.driverPay || 0)} is payable.`, icon: "check", link: "#/tool-delivery" });
+      const partnerBooked = Boolean(req.contractorId) || /partner/i.test(String(req.requestedByRole || ""));
+      addAudit({ action: "Tool delivery completed", subject: req.id, outcome: `${name} \xB7 ${condition} \xB7 driver payout ${money(driverPay)} \xB7 fee ${money(req.rate?.tigerFee || 0)}${req.payoutStatus === "Paid" ? " \xB7 paid on completion" : ""}` });
+      addAlert({ tone: "ok", title: "Tool delivery accepted", body: `${req.id}: ${driverName} delivered ${req.tools} to ${req.dropoffAddress}. Both signatures are complete. ${req.payoutStatus === "Paid" ? `Driver payout ${money(driverPay)} was released on completion${newJobMove ? " for the move to a new job" : ""}.` : `Driver payout ${money(driverPay)} is payable${req.payoutStatus.includes("held") ? " but held for the damage/shortage note" : ""}.`}${partnerBooked ? " The tool delivery charge comes off the partner's next payout with a receipt." : ""}`, icon: "check", link: "#/tool-delivery" });
       save(); closeModal();
-      toast("Tool delivery complete", `${req.id} · all four signatures on file · driver payout ${money(req.rate?.driverPay || 0)}`, "ok");
+      toast("Tool delivery complete", `${req.id} \xB7 all four signatures on file \xB7 driver payout ${money(driverPay)} ${req.payoutStatus === "Paid" ? "released" : "payable"}`, "ok");
     },
     "td-payout-paid": (id) => {
       const s2 = get();
@@ -1561,6 +1676,105 @@
       addAudit({ action: "Tool delivery driver payout marked paid", subject: req.id, outcome: `${req.driverName || req.driverId} · ${money(req.rate?.driverPay || 0)}` });
       save(); render();
       toast("Driver payout paid", `${req.id} · ${money(req.rate?.driverPay || 0)} to ${req.driverName || "driver"}`, "ok");
+    },
+    "td-track-start": (id) => {
+      const s2 = get();
+      const driver = tdActiveDriverForView(s2);
+      if (!driver) return toast("Approved driver only", "Only the assigned approved driver can start trip tracking.", "warn");
+      const req = tdState().requests.find((r) => r && r.id === id);
+      if (!req) return;
+      if (req.driverId !== driver.id) return toast("Not your run", "Trip tracking belongs to the driver on this active run.", "warn");
+      if (!tdTrackRunActive(req)) return toast("Run is not active", "Trip tracking is for active driver runs only.", "warn");
+      if (req.trip && req.trip.status === "active") {
+        const resumed = tdTrackStartWatch(req.id);
+        return toast("Tracking already on", `${req.id} · ${tdTrackKmText(req.trip.kmDriven)} driven${resumed ? "" : " · location not available in this browser"}`, resumed ? "info" : "warn");
+      }
+      const trip = tdTrackBegin(req, driver);
+      save();
+      const watching = tdTrackStartWatch(req.id);
+      render();
+      toast("Trip tracking on", `${req.id} · saving vehicle location points on this device${tdTrackOffline() ? " · offline: points sync when service returns" : ""}${watching ? "" : " · location not available in this browser"}`, watching ? "ok" : "warn");
+    },
+    "td-track-stop": (id) => {
+      const s2 = get();
+      const driver = tdActiveDriverForView(s2);
+      if (!driver) return toast("Approved driver only", "Only the assigned approved driver can end trip tracking.", "warn");
+      const req = tdState().requests.find((r) => r && r.id === id);
+      if (!req || req.driverId !== driver.id) return toast("Not your run", "Trip tracking belongs to the driver on this run.", "warn");
+      if (!tdTrackEnd(req)) return toast("Tracking is off", "This run has no active trip tracking.", "info");
+      if (tdTrackWatchReq === req.id) tdTrackStopWatch();
+      save(); render();
+      const pts = Array.isArray(req.trip.points) ? req.trip.points.length : 0;
+      toast("Trip tracking ended", `${req.id} · ${tdTrackKmText(req.trip.kmDriven)} driven · ${pts} location point${pts === 1 ? "" : "s"} saved`, "ok");
+    },
+    "td-track-point": (id) => {
+      const s2 = get();
+      const driver = tdActiveDriverForView(s2);
+      if (!driver) return toast("Approved driver only", "Only the assigned approved driver shares a location point.", "warn");
+      const req = tdState().requests.find((r) => r && r.id === id);
+      if (!req || req.driverId !== driver.id) return toast("Not your run", "Trip tracking belongs to the driver on this run.", "warn");
+      if (!req.trip || req.trip.status !== "active") return toast("Start tracking first", "Tap Start trip tracking before sharing a location point.", "warn");
+      tdTrackRequestPoint(req.id);
+    },
+    "td-route-open": (id) => {
+      const s2 = get();
+      const req = tdState().requests.find((r) => r && r.id === id);
+      if (!req) return toast("No saved route", "This request has no saved route preview.", "info");
+      const route = req.route || (typeof tdRouteOfflineGet === "function" ? tdRouteOfflineGet(id) : null);
+      if (!route) return toast("No saved route", "This request has no saved route preview.", "info");
+      if (typeof tdCanOpenRoute !== "function") return toast("Route access unavailable", "Reload the page and try again before opening a saved route.", "warn");
+      if (!tdCanOpenRoute(req.route ? req : { ...req, route }, s2)) return toast("Not your route", "Only Tiger Striped office, the requester or the assigned driver can open this saved route.", "warn");
+      openModal({
+        title: `Saved route · ${req.id}`,
+        subtitle: `${req.pickupAddress || "Pickup"} → ${req.dropoffAddress || "Drop-off"}`,
+        wide: true,
+        body: tdRouteModalHtml(route, req.id)
+      });
+      setTimeout(() => {
+        if (typeof tdRoutePaintSoon === "function") tdRoutePaintSoon();
+        if (typeof tdRoutePrepareOffline === "function") setTimeout(() => tdRoutePrepareOffline(req.id, route), 180);
+      }, 60);
+    },
+    "td-route-offline-save": (id) => {
+      const s2 = get();
+      const req = tdState().requests.find((r) => r && r.id === id);
+      if (!req) return;
+      const route = req.route || (typeof tdRouteOfflineGet === "function" ? tdRouteOfflineGet(id) : null);
+      if (!route) return toast("No saved route", "This request has no saved route preview.", "info");
+      if (typeof tdCanOpenRoute !== "function") return toast("Route access unavailable", "Reload the page and try again before saving a route.", "warn");
+      if (!tdCanOpenRoute(req.route ? req : { ...req, route }, s2)) return toast("Not your route", "Only Tiger Striped office, the requester or the assigned driver can save this route.", "warn");
+      if (typeof tdRoutePrepareOffline !== "function") return toast("Offline map unavailable", "Reload the page and try again before saving the map.", "warn");
+      tdRoutePrepareOffline(id, route, { force: true, toast: true });
+    },
+    "td-trip-open": (id, el) => {
+      const s2 = get();
+      const req = tdState().requests.find((r) => r && r.id === id);
+      if (!req) return toast("Request not found", "This Tool Delivery request is not on file.", "warn");
+      if (typeof tdCanSeePreciseTrip !== "function") return toast("Trip access unavailable", "Reload the page and try again before opening trip history.", "warn");
+      if (!tdCanSeePreciseTrip(req, s2)) return toast("Office or assigned driver only", "Saved trip points and maps are private to Tiger Striped office and the assigned driver.", "warn");
+      const trips = typeof tdTrackTrips === "function" ? tdTrackTrips(req) : [];
+      if (!trips.length) return toast("No saved trips", "Trip history appears after a driver saves a trip on this request.", "info");
+      const tripId = el && el.dataset ? String(el.dataset.trip || "") : "";
+      openModal({
+        title: `Trip history · ${req.id}`,
+        subtitle: `${trips.length} saved trip${trips.length === 1 ? "" : "s"} · saved points, km driven and route map`,
+        wide: true,
+        body: tdTripModalHtml(req, tripId)
+      });
+      setTimeout(() => {
+        if (typeof tdRoutePaintSoon === "function") tdRoutePaintSoon();
+        if (tripId) {
+          const block = document.querySelector(`[data-trip-block="${tripId}"]`);
+          if (block && block.scrollIntoView) block.scrollIntoView({ block: "start" });
+        }
+      }, 80);
+    },
+    "td-checkin": (id, el) => {
+      const s2 = get();
+      const driver = tdActiveDriverForView(s2);
+      if (!driver) return toast("Approved driver only", "Only the assigned approved driver can check in on a run.", "warn");
+      const kind = el && el.dataset ? String(el.dataset.kind || "") : "";
+      return tdCheckinRun(id, kind, driver);
     },
     "td-doc-open": (id) => {
       const doc = tdState().documents.find((d) => d && d.id === id);
@@ -1598,9 +1812,11 @@
       if (kmBox && req) kmBox.innerHTML = tdQuoteReceipt(tdQuote(req.city, val("td-km-new"), Boolean(req.rate?.premium)));
       return;
     }
+    if (["td-req-pickup", "td-req-dropoff", "td-req-city", "td-req-when"].includes(t.id)) tdRouteFormSchedule(t.id === "td-req-city" ? 120 : t.id === "td-req-when" ? 200 : 600);
     if (!["td-req-city", "td-req-distance"].includes(t.id)) return;
     const box = document.getElementById("td-estimate");
-    if (box) box.innerHTML = tdEstimateHtml(val("td-req-city"), val("td-req-distance"));
+    const estKm = typeof tdRouteFormKm === "function" ? tdRouteFormKm(val("td-req-distance")) : val("td-req-distance");
+    if (box) box.innerHTML = tdEstimateHtml(val("td-req-city"), estKm);
     tdRefreshRequestContract();
   });
   document.addEventListener("change", (e) => {
@@ -1614,7 +1830,9 @@
     }
     if (t.id === "td-req-city" || t.id === "td-req-distance") {
       const box = document.getElementById("td-estimate");
-      if (box) box.innerHTML = tdEstimateHtml(val("td-req-city"), val("td-req-distance"));
+      const estKm = typeof tdRouteFormKm === "function" ? tdRouteFormKm(val("td-req-distance")) : val("td-req-distance");
+      if (box) box.innerHTML = tdEstimateHtml(val("td-req-city"), estKm);
     }
+    if (["td-req-pickup", "td-req-dropoff", "td-req-city", "td-req-when"].includes(t.id)) tdRouteFormSchedule(t.id === "td-req-city" ? 120 : t.id === "td-req-when" ? 200 : 600);
     if (/^td-req-/.test(t.id)) tdRefreshRequestContract();
   });

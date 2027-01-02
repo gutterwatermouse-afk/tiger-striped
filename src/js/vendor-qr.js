@@ -597,7 +597,7 @@ var qrcode = function() {
         img += escapeXml(alt);
         img += '"';
       }
-      img += '/>';
+      img += ' loading="lazy" decoding="async"/>';
 
       return img;
     };

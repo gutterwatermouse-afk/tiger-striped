@@ -149,10 +149,23 @@ async function office(page) {
 }
 
 async function moved(page) {
-  return page.evaluate(({ key, email, wo, docId }) => {
+  return page.evaluate(async ({ key, email, wo, docId }) => {
+    const part = (name) => new Promise((resolve) => {
+      const req = indexedDB.open('tsf-demo-store', 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv'); };
+      req.onsuccess = () => {
+        const db = req.result;
+        const get = db.transaction('kv', 'readonly').objectStore('kv').get(name);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => resolve(null);
+      };
+      req.onerror = () => resolve(null);
+    });
     const s = JSON.parse(localStorage.getItem(key) || '{}');
-    const c = (s.customers || []).find((x) => x && String(x.email || '').toLowerCase() === email.toLowerCase()) || {};
-    const w = (s.roofing?.workOrders || []).find((x) => x && x.id === wo) || {};
+    const customers = (await part('part:customers')) || s.customers || [];
+    const workOrders = (await part('part:workOrders')) || s.roofing?.workOrders || [];
+    const c = customers.find((x) => x && String(x.email || '').toLowerCase() === email.toLowerCase()) || {};
+    const w = workOrders.find((x) => x && x.id === wo) || {};
     const doc = (s.roofing?.documents || []).find((d) => d && d.id === docId) || null;
     let text = '';
     try {
@@ -201,7 +214,22 @@ try {
   await page.locator('#scd-address').fill(NEW);
   await page.locator('#scd-city').fill(NEW_CITY);
   await page.locator('form[data-action="sales-customer-details-save"] button[type="submit"]').click();
-  await page.waitForFunction(({ key, email, address }) => (JSON.parse(localStorage.getItem(key) || '{}').customers || []).some((c) => c && String(c.email || '').toLowerCase() === email.toLowerCase() && c.address === address), { key: KEY, email: EMAIL, address: NEW }, { timeout: 20_000 });
+  await page.waitForFunction(async ({ key, email, address }) => {
+    const part = (name) => new Promise((resolve) => {
+      const req = indexedDB.open('tsf-demo-store', 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv'); };
+      req.onsuccess = () => {
+        const db = req.result;
+        const get = db.transaction('kv', 'readonly').objectStore('kv').get(name);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => resolve(null);
+      };
+      req.onerror = () => resolve(null);
+    });
+    const local = JSON.parse(localStorage.getItem(key) || '{}');
+    const customers = (await part('part:customers')) || local.customers || [];
+    return customers.some((c) => c && String(c.email || '').toLowerCase() === email.toLowerCase() && c.address === address);
+  }, { key: KEY, email: EMAIL, address: NEW }, { timeout: 20_000 });
   await page.waitForTimeout(600);
   console.log('the office moves the property on the customer file');
 

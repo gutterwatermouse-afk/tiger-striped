@@ -2155,8 +2155,8 @@
       const keepId = keep && keep.id ? String(keep.id) : "";
       if (keep && keep.id) {
         const at2 = findOne(keepId);
-        if (at2 >= 0) list2[at2] = { ...keep };
-        else list2.unshift({ ...keep });
+        if (at2 >= 0) list2.splice(at2, 1);
+        list2.unshift({ ...keep });
       }
       /* Papers on jobs, hiring files and emails this phone pointed at its own
          refused document point at the document the office kept. */
@@ -2193,9 +2193,26 @@
   };
   var fileDoc = (doc) => {
     const s2 = get();
-    s2.roofing.documents = (s2.roofing.documents || []).filter((d) => d.id !== doc.id);
-    s2.roofing.documents.unshift(doc);
-    return doc;
+    const list = s2.roofing.documents || [];
+    const prev = list.find((d) => d && d.id === doc.id) || null;
+    let next = doc;
+    if (prev && typeof withDocumentVersion === "function") {
+      const moved = withDocumentVersion(prev, doc, {
+        by: doc.by || (typeof currentPersona === "function" ? currentPersona().name : "") || "",
+        at: doc.at || (/* @__PURE__ */ new Date()).toISOString()
+      });
+      if (moved.doc) next = moved.doc;
+      if (moved.kept && typeof addAudit === "function") {
+        addAudit({
+          action: "Document version kept",
+          subject: String(doc.id || ""),
+          outcome: `v${moved.keptVersion} kept as an earlier version \xB7 v${moved.version} filed \xB7 ${next.name || doc.id}${moved.trimmed ? ` \xB7 ${moved.trimmed} oldest version${moved.trimmed === 1 ? "" : "s"} trimmed` : ""}`
+        });
+      }
+    }
+    s2.roofing.documents = list.filter((d) => d.id !== doc.id);
+    s2.roofing.documents.unshift(next);
+    return next;
   };
   var invoiceText = (w, inv) => [
     "TIGER STRIPED",
@@ -2303,7 +2320,12 @@
     `Job: ${w.id} \xB7 ${w.address}, ${w.city}, AB`,
     `Work: ${invoiceDescription(w)}`,
     "",
-    `Labour paid: ${money(amount)}`,
+    `Labour paid by direct deposit: ${money(amount)}`,
+    ...Number(w.contractorToolDeliveryDeducted) > 0 ? [
+      `Contract labour total: ${money(Number(w.contractorPaidAmount) || amount)}`,
+      `Tool delivery deducted (${(w.contractorToolDeliveryIds || []).join(", ")}): ${money(Number(w.contractorToolDeliveryDeducted))}`,
+      `Cash before tool delivery deduction: ${money(Number(w.contractorPaidCashBeforeToolDelivery) || amount)}`
+    ] : [],
     "GST: not charged by Tiger Striped \u2014 labour is invoiced under the contractor's own GST registration.",
     ...Number(w.contractorHoldback) > 0 ? [
       `Holdback retained: ${money(Number(w.contractorHoldback))} \xB7 releases ${fmtDate(crewHoldbackReleaseDate(w))}`,
@@ -2437,6 +2459,7 @@
       quoteNo,
       acceptedBy: name,
       acceptedEmail: c?.email || e.signedEmail || "",
+      signature: signatureRecordFor({ name, at: stamp, role: get().role || "customer", email: c?.email || e.signedEmail || "", method: "In-app typed name \xB7 quote acceptance", agreed: "Quote terms accepted; agreement box ticked", text: body }),
       price: sub,
       gst,
       total,
@@ -2935,6 +2958,55 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       note: `${money(amount)} to ${c ? c.company || c.name : "winning contractor"} \xB7 direct deposit`
     });
   };
+  /* Receipt for the tool delivery charges a partner used, added together and
+     taken off their payout. Lists every ride and both dollar amounts. */
+  var toolDeliveryDeductionReceiptText = (w, c, charges, total, cashBefore, cashAfter, payoutId, at) => [
+    "TIGER STRIPED",
+    "========================================",
+    `TOOL DELIVERY DEDUCTION RECEIPT \u2014 ${w.id}`,
+    `Deducted: ${fmtDateTime(at)}`,
+    "",
+    `Partner: ${c ? c.company || c.name : "Partner"}${c ? ` (${c.name})` : ""}`,
+    `Job paid: ${w.id} \xB7 ${w.address}, ${w.city}, AB`,
+    `Payout: ${payoutId}`,
+    "",
+    ...charges.flatMap((r) => {
+      const q = r.rate || {};
+      return [
+        `Tool delivery ${r.id}${r.completedAt ? ` \xB7 completed ${fmtDate(r.completedAt)}` : ""}`,
+        `  ${r.pickupAddress || ""} \u2192 ${r.dropoffAddress || ""}`,
+        `  Driver payout ${money(Number(q.driverPay) || 0)} + Tiger Striped fee ${money(Number(q.tigerFee) || 0)} = ${money(Number(q.customerTotal) || 0)}`
+      ];
+    }),
+    "",
+    `Tool delivery charges added up (${charges.length}): ${money(total)}`,
+    `Partner payout before tool delivery: ${money(cashBefore)}`,
+    `Tool delivery deducted from payout: \u2212 ${money(total)}`,
+    `Paid to partner by direct deposit: ${money(cashAfter)}`,
+    "",
+    "The tool delivery charges were taken off what Tiger Striped owed the partner and paid to Tiger Striped. The driver payout and the Tiger Striped fee are posted to Tool Delivery on the books.",
+    "Receipt issued by Tiger Striped."
+  ].join("\n");
+  var fileToolDeliveryDeductionReceipt = (w, c, charges, total, cashBefore, cashAfter, payoutRec, at) => {
+    const id = `TDRCPT-${payoutRec.id}`;
+    const body = toolDeliveryDeductionReceiptText(w, c, charges, total, cashBefore, cashAfter, payoutRec.id, at);
+    return fileDoc({
+      id,
+      kind: "payout",
+      name: `${w.id} \u2014 tool delivery deduction receipt`,
+      fileName: `${w.id}-tool-delivery-deduction.txt`,
+      mime: "text/plain",
+      ...docFile(body),
+      typeLabel: "Tool delivery deduction",
+      woId: w.id,
+      job: `${w.address}, ${w.city}`,
+      customer: w.customer || "\u2014",
+      by: currentPersona().name || "Tiger Striped",
+      at,
+      status: "Deducted",
+      note: `${money(total)} tool delivery deducted from partner payout \xB7 ${charges.map((r) => r.id).join(", ")}`
+    });
+  };
   var bumpToday = (key, amount) => {
     const series = get().roofing.series?.[key];
     if (!Array.isArray(series) || !series.length) return;
@@ -3303,11 +3375,13 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
   var myContractor = () => contractorById(bidContractorId());
   var seatOk = (c) => Boolean(c) && (testPartner(c) || bidFreeActive() || seatIsPaid(c) || freeMonthActive(c) || trialActive(c));
   var seatBillFor = (c) => {
-    const seats = seatCountForContractor(c);
-    const each = partnerMonthlyFee(c);
-    const base = round2(seats * each);
+    const plan = partnerSeatPlanFor(c || {});
+    const main = Boolean(c?.mainPartner?.active);
+    const seats = main ? 1 : plan.seats;
+    const each = main ? MAIN_PARTNER_FEE : plan.fee;
+    const base = round2(each);
     const gst = gstOf2(base);
-    return { seats, each, base, gst, total: round2(base + gst), main: Boolean(c?.mainPartner?.active) };
+    return { seats, each, base, gst, total: round2(base + gst), main, plan };
   };
   var walletBalance = (c) => round2(Number(c?.walletBalance) || 0);
   var walletHistory = (c) => Array.isArray(c?.walletTxns) ? c.walletTxns : [];
@@ -3560,7 +3634,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
   var seatSubscriptionCard = () => {
     const c = myContractor();
     if (!c) return "";
-    const { seats, each, base, gst, total, main } = seatBillFor(c);
+    const { seats, each, base, gst, total, main, plan } = seatBillFor(c);
     const freeBid = bidFreeActive();
     const freeBidEnd = bidFreeEndsAt();
     const paid = seatOk(c);
@@ -3569,17 +3643,19 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const trial = !freeBid && trialActive(c) && !seatIsPaid(c) && !free;
     const trialEnd = freeBid ? freeBidEnd : trialEndsAt(c);
     const month = seatMonthLabel();
+    const inv = partnerSubscriptionInvoiceFor(c);
+    const seatReceipts = inv ? subscriptionReceipts().filter((r) => r.accountKey === inv.accountKey) : [];
     return `<div class="card mt18 ${paid ? "tint-viking" : "tint-tiger"}" id="subscription-seat">
     <div class="card-head"><h3>${icon("card")}${main ? "Main partner subscription" : "Partner subscription"}</h3><div class="right">${main ? badge("Main partner", "tiger") : ""}${badge(freeBid ? "Free bidding \xB7 2 weeks" : trial ? "2 weeks free" : paid ? `Paid \xB7 ${month}` : "Payment due", freeBid || trial || paid ? "ok" : "warn")}${free ? badge("Free month", "viking") : ""}</div></div>
     <div class="grid g4">
-      ${stat({ k: main ? "Main partner plan" : "Listed partner plan", v: freeBid ? "$0" : `${money(each)}/mo`, s: freeBid ? "waived during the free bidding window" : "plus GST \xB7 one per partner \xB7 paid from funds" })}
-      ${stat({ k: "Plan", v: main ? "Main partner" : "Listed partner", s: "one per contractor \xB7 one crew per partner seat" })}
+      ${stat({ k: main ? "Main partner plan" : "Crew seat plan", v: freeBid ? "$0" : `${money(each)}/mo`, s: freeBid ? "waived during the free bidding window" : main ? "plus GST \xB7 main partner appointment \xB7 paid from funds" : `plus GST \xB7 ${plan.tier} \xB7 ${plan.range} \xB7 paid from funds` })}
+      ${stat({ k: "Plan", v: main ? "Main partner" : plan.tier, s: main ? `crew of ${plan.workers} workers \xB7 ${plan.tier} crew plan` : `${plan.workers} workers \xB7 ${plan.range}` })}
       ${stat({ k: freeBid ? "Free bid window" : trial ? "Free this month" : paid ? "Paid this month" : "Due now", v: freeBid || trial ? "$0" : paid ? money(Number(c.seatPaidAmount) || total) : money(total), s: freeBid || trial ? `free until ${fmtDate(trialEnd)}` : `${month} ${(/* @__PURE__ */ new Date()).getFullYear()}`, tone: freeBid || trial ? "ok" : paid ? void 0 : "accent" })}
       ${stat({ k: "Bidding", v: paid ? "Open" : "Locked", s: freeBid ? "no subscription or card needed during the free window" : trial ? "your free 2 weeks include every live auction" : paid ? "every live auction is open to you" : "pay the subscription to bid" })}
     </div>
     <div class="receipt mt12">
       ${kv("Partner", `${esc(c.company || c.name)} \xB7 ${esc(c.id)}${main ? ` \xB7 <a href="#/main-partner/${esc(c.id)}">main partner page</a>` : ""}`)}
-      ${kv("Subscription", `one partner \xD7 ${money(each)}`)}
+      ${kv("Subscription", main ? `main partner \xD7 ${money(each)}` : `${plan.seats} seat${plan.seats === 1 ? "" : "s"} plan \xD7 ${money(each)}`)}
       ${kv("GST (5%)", money(gst))}
       ${kv("Total", money(total))}
       ${kv("Month", `${month} ${(/* @__PURE__ */ new Date()).getFullYear()}`)}
@@ -3587,20 +3663,24 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       ${kv("Funds balance", money(funds))}
       ${kv("Paid from", "Partner funds \xB7 card or e-Transfer top-up")}
       ${kv("Billing", freeBid ? `Subscription billing resumes ${fmtDate(freeBidEnd)} \xB7 then monthly` : trial ? `First subscription bill after ${fmtDate(trialEnd)} \xB7 then monthly` : "On the 1st of every month \xB7 paid from partner funds")}
+      ${kv("Invoice", inv && (inv.status === "due" || inv.status === "paid") ? `${esc(inv.id)} \xB7 ${inv.status === "due" ? `<span style="color:var(--tiger)">Due ${fmtDate(inv.due)} \xB7 ${money(inv.total)}</span>` : `<span style="color:var(--ok)">Paid ${inv.paidAt ? fmtDate(inv.paidAt) : ""}</span>`}` : `${esc(inv?.status || "included")} \xB7 no payment due`)}
     </div>
-    ${freeBid ? `<div class="note ok mt12">${icon("check")} Bidding is free for every contractor until <b>${fmtDate(freeBidEnd)}</b>. No ${money(each)} partner subscription and no card charge is needed to bid during this window.</div>` : trial ? `<div class="note ok mt12">${icon("check")} Your first 2 weeks are free until <b>${fmtDate(trialEnd)}</b>. Bidding is open now; after the trial the partner subscription is ${money(each)} a month.</div>` : paid ? `<div class="note ok mt12">${icon("check")} Your ${main ? "main partner" : "partner"} subscription is paid for ${esc(month)}. You can bid on every live auction until the month ends.</div>` : `<div class="note warn mt12">${icon("lock")} Bidding is locked until this month's subscription is paid. One partner subscription covers one crew at ${money(each)} a month plus GST.</div>
+    ${inv && (inv.status === "due" || inv.status === "paid") ? `<div class="btn-row mt12"><button class="btn ghost sm" type="button" data-action="subscription-invoice-pdf" data-id="${esc(inv.id)}">${icon("file")}${inv.status === "due" ? `Download due invoice PDF \xB7 ${money(inv.total)}` : `Download invoice PDF \xB7 ${esc(inv.id)}`}</button></div>` : ""}
+    ${seatReceipts.length ? `<div class="card-head mt14"><h3>${icon("file")}Subscription receipts</h3><div class="right">${badge(`${seatReceipts.length} on file`, "ok")}</div></div>${subscriptionReceiptsTable(inv.accountKey, 5)}` : ""}
+    ${freeBid ? `<div class="note ok mt12">${icon("check")} Bidding is free for every contractor until <b>${fmtDate(freeBidEnd)}</b>. No ${money(each)} partner plan and no card charge is needed to bid during this window.</div>` : trial ? `<div class="note ok mt12">${icon("check")} Your first 2 weeks are free until <b>${fmtDate(trialEnd)}</b>. Bidding is open now; after the trial the partner plan is ${money(each)} a month for ${plan.tier} (${plan.range}).</div>` : paid ? `<div class="note ok mt12">${icon("check")} Your ${main ? "main partner" : "partner"} plan is paid for ${esc(month)}. You can bid on every live auction until the month ends.</div>` : `<div class="note warn mt12">${icon("lock")} Bidding is locked until this month's partner plan is paid. Your crew of ${plan.workers} workers is on ${plan.tier} (${plan.range}) at ${money(each)} a month plus GST.</div>
         <div class="btn-row mt12"><button class="btn primary" data-action="seat-pay">${icon("wallet")}${funds >= total ? `Pay ${money(total)} from partner funds` : `Add funds & pay ${money(total)}`}</button><a class="btn ghost" href="#/auctions">${icon("gavel")}See the auctions</a></div>`}
   </div>`;
   };
   var openSeatDueModal = (w) => {
     const c = myContractor();
-    const { seats, each, base, gst, total } = seatBillFor(c || {});
+    const { seats, each, base, gst, total, main, plan } = seatBillFor(c || {});
     openModal({
       title: "Your subscription is unpaid",
       subtitle: `${seatMonthLabel()} subscription${w ? ` \xB7 bidding on ${w.address}` : ""}`,
-      body: `<div class="between"><div><div class="eyebrow">Tiger Striped</div><div style="font-weight:700;font-size:21.9px">${money(each)} per partner, per month + GST</div><div class="tiny dim">${esc(c?.company || c?.name || "Partner")} \xB7 ${esc(c?.id || "")}</div></div><div class="right">${badge("Bidding locked", "warn")}</div></div>
+      body: `<div class="between"><div><div class="eyebrow">Tiger Striped</div><div style="font-weight:700;font-size:21.9px">${money(each)} per partner plan, per month + GST</div><div class="tiny dim">${esc(c?.company || c?.name || "Partner")} \xB7 ${esc(c?.id || "")}</div></div><div class="right">${badge("Bidding locked", "warn")}</div></div>
       <div class="receipt mt14">
-        ${kv("Subscription", `one partner \xD7 ${money(each)}`)}
+        ${kv("Crew plan", main ? `main partner \xB7 crew of ${plan.workers}` : `${seats} seat${seats === 1 ? "" : "s"} \xB7 ${plan.tier} (${plan.range})`)}
+        ${kv("Subscription", main ? `main partner \xD7 ${money(each)}` : `${seats} seat${seats === 1 ? "" : "s"} plan (${plan.tier}) \xD7 ${money(each)}`)}
         ${kv("GST (5%)", money(gst))}
         ${kv("Due for", `${seatMonthLabel()} ${(/* @__PURE__ */ new Date()).getFullYear()}`)}
         ${kv("Total", `<b>${money(total)}</b>`)}
@@ -3626,8 +3706,10 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     c.seatSeats = seats;
     c.seatMethod = meta.method || "Stripe";
     s2.roofing.subscriptions = s2.roofing.subscriptions || {};
-    s2.roofing.subscriptions.seatPayments = (s2.roofing.subscriptions.seatPayments || []).concat([{
-      id: meta.paymentId || uid("SEAT"),
+    s2.roofing.subscriptions.seatPayments = Array.isArray(s2.roofing.subscriptions.seatPayments) ? s2.roofing.subscriptions.seatPayments : [];
+    const payId = meta.paymentId || uid("SEAT");
+    const seatPay = {
+      id: payId,
       at: c.seatPaidAt,
       amount: gross,
       base,
@@ -3635,17 +3717,25 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       contractorId: c.id,
       month: c.seatPaidMonth,
       seats,
+      method: c.seatMethod,
+      company: c.company || c.name || "Partner",
+      person: c.name || c.company || "Partner",
+      invoiceId: "",
       label: `${c.company || c.name} \xB7 partner subscription \xB7 ${c.seatPaidMonth}`
-    }]);
+    };
+    s2.roofing.subscriptions.seatPayments.push(seatPay);
+    const paidInvoice = upsertStoredSubscriptionInvoice(partnerSubscriptionInvoiceFor(c, { status: "paid", paidAt: c.seatPaidAt, method: c.seatMethod, paymentId: payId }));
+    if (paidInvoice) seatPay.invoiceId = paidInvoice.id;
     if (!meta.fromWallet) creditCompanyFunds(gross, `Subscription \xB7 ${c.company || c.name} \xB7 ${c.seatPaidMonth}`, { base, gst, kind: "charge" });
-    addAudit({ action: "Partner subscription paid", subject: c.id, outcome: `${money(gross)} (${money(gst)} GST) \xB7 one partner subscription \xB7 ${c.seatPaidMonth} \xB7 ${c.seatMethod}` });
+    const planText = partnerSeatPlanText(c);
+    addAudit({ action: "Partner subscription paid", subject: c.id, outcome: `${money(gross)} (${money(gst)} GST) \xB7 ${planText} \xB7 ${c.seatPaidMonth} \xB7 ${c.seatMethod}` });
     addAlert({ tone: "ok", title: "Partner subscription paid", body: `${c.company || c.name} paid ${money(gross)} including ${money(gst)} GST for ${c.seatPaidMonth}. Bidding unlocked.`, icon: "bill", link: "#/roofing" });
     save();
     return c;
   };
-  /* Sales seats: every sales associate record carries its own seat payment state.
-     A payment is always written against that sales account id and email, so the
-     office and the associate see the same $400 + GST seat linked to the person. */
+  /* Sales seats follow the team ladder: 1 salesman = 1 seat at $400; 2 salesmen
+     = 2 seats at $800; 3+ salesmen = 3 seats at the $2,500 package. The team
+     plan is paid once each month and covers every sales account on the roster. */
   var salesAssociateForEmail = (email) => {
     const want = String(email || "").trim().toLowerCase();
     if (!want) return null;
@@ -3660,71 +3750,102 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const list = (get().roofing.subscriptions || {}).seatPayments || [];
     if (!a) return [];
     const email = String(a.email || "").trim().toLowerCase();
-    return list.filter((p) => p && (p.role === "Sales" || p.salesId) && ((p.salesId && String(p.salesId) === String(a.id)) || (email && String(p.salesEmail || "").trim().toLowerCase() === email)));
+    return list.filter((p) => p && (p.salesTeam || ((p.role === "Sales" || p.salesId) && ((p.salesId && String(p.salesId) === String(a.id)) || (email && String(p.salesEmail || "").trim().toLowerCase() === email)))));
+  };
+  var salesSeatBillFor = () => {
+    const team = (get().roofing?.salesStaff || []).filter(Boolean);
+    const plan = salesTeamPlanFor(team.length);
+    const fee = withGst(plan.fee);
+    return { team, plan, seats: plan.seats, base: fee.base, gst: fee.gst, total: fee.total };
   };
   var markSalesSeatPaid = (a, amount, meta = {}) => {
-    if (!a) return null;
     const s2 = get();
+    const team = (s2.roofing.salesStaff || []).filter(Boolean);
+    if (!team.length) return null;
+    const lead = a && team.includes(a) ? a : team[0];
+    const plan = salesTeamPlanFor(team.length);
     const gross = round2(Number(amount) || 0);
     const gst = meta.gst != null ? round2(Number(meta.gst) || 0) : round2(gross * GST_RATE / (1 + GST_RATE));
     const base = meta.base != null ? round2(Number(meta.base) || 0) : round2(gross - gst);
     const month = meta.month || monthKey();
-    a.seatPaidMonth = month;
-    a.subscription = "active";
-    a.seatPaidAt = meta.at || (/* @__PURE__ */ new Date()).toISOString();
-    a.seatPaidAmount = gross;
-    a.seatSeats = 1;
-    a.seatMethod = meta.method || "Stripe";
+    const paidAt = meta.at || (/* @__PURE__ */ new Date()).toISOString();
+    team.forEach((x) => {
+      if (!x) return;
+      x.seatPaidMonth = month;
+      x.subscription = "active";
+      x.seatPaidAt = paidAt;
+      x.seatPaidAmount = gross;
+      x.seatSeats = plan.seats;
+      x.seatMethod = meta.method || "Stripe";
+    });
     s2.roofing.subscriptions = s2.roofing.subscriptions || {};
-    s2.roofing.subscriptions.seatPayments = (s2.roofing.subscriptions.seatPayments || []).concat([{
-      id: meta.paymentId || uid("SEATS"),
-      at: a.seatPaidAt,
+    s2.roofing.subscriptions.seatPayments = Array.isArray(s2.roofing.subscriptions.seatPayments) ? s2.roofing.subscriptions.seatPayments : [];
+    const payId = meta.paymentId || uid("SEATS");
+    const salesPay = {
+      id: payId,
+      at: paidAt,
       amount: gross,
       base,
       gst,
-      salesId: a.id,
-      salesEmail: a.email || "",
-      salesName: a.name || "",
+      salesId: lead.id,
+      salesEmail: lead.email || "",
+      salesName: `${team.length} salesmen \xB7 ${plan.tier}`,
+      salesTeam: true,
       role: "Sales",
       contractorId: null,
       month,
-      seats: 1,
-      label: `${a.name || a.email || a.id} \xB7 sales seat \xB7 ${month}`
-    }]);
-    if (!meta.skipFunds) creditCompanyFunds(gross, `Subscription \xB7 ${a.name || a.id} \xB7 sales seat \xB7 ${month}`, { base, gst, kind: "charge" });
+      seats: plan.seats,
+      method: meta.method || lead.seatMethod || "Stripe",
+      company: "Tiger Striped \xB7 sales desk",
+      person: `${team.length} salesmen`,
+      invoiceId: "",
+      label: `Sales team \xB7 ${team.length} salesman${team.length === 1 ? "" : "en"} \xB7 ${plan.tier} \xB7 ${month}`
+    };
+    s2.roofing.subscriptions.seatPayments.push(salesPay);
+    const paidSalesInvoice = upsertStoredSubscriptionInvoice(salesSubscriptionInvoiceFor(lead, { status: "paid", paidAt, method: salesPay.method, paymentId: payId, periodKey: month }));
+    if (paidSalesInvoice) salesPay.invoiceId = paidSalesInvoice.id;
+    if (!meta.skipFunds) creditCompanyFunds(gross, `Subscription \xB7 sales team \xB7 ${plan.tier} \xB7 ${month}`, { base, gst, kind: "charge" });
     syncSubscriptionTotals(s2);
-    addAudit({ actor: meta.actor || "Sales associate", action: "Sales seat paid", subject: a.id, outcome: `${a.name || a.id} (${a.email || "no email"}) paid ${money(gross)} (${money(gst)} GST) for the ${month} sales seat \xB7 linked to sales account ${a.id} \xB7 ${a.seatMethod}` });
-    addAlert({ tone: "ok", title: "Sales seat paid", body: `${a.name || a.email || a.id} paid ${money(gross)} including ${money(gst)} GST for the ${month} sales seat. Payment linked to sales account ${a.id}.`, icon: "bill", link: "#/roofing", roles: ["admin", "sales"], salesId: a.id, salesEmail: a.email || "" });
+    addAudit({ actor: meta.actor || "Sales associate", action: "Sales seat paid", subject: lead.id, outcome: `${team.length} salesmen \xB7 ${plan.tier} \xB7 paid ${money(gross)} (${money(gst)} GST) for ${month} \xB7 ${plan.seats} seats \xB7 linked to sales account ${lead.id} \xB7 ${meta.method || lead.seatMethod}` });
+    addAlert({ tone: "ok", title: "Sales seats paid", body: `${team.length} salesmen paid ${money(gross)} including ${money(gst)} GST for the ${month} ${plan.tier} sales plan (${plan.range}).`, icon: "bill", link: "#/roofing", roles: ["admin", "sales"], salesId: lead.id, salesEmail: lead.email || "" });
     save();
-    return a;
+    return lead;
   };
   var salesSeatCard = (a) => {
-    const fee = withGst(SALES_SEAT);
+    const { team, plan, seats } = salesSeatBillFor();
+    const fee = withGst(plan.fee);
     const month = seatMonthLabel();
-    const paid = Boolean(a && String(a.seatPaidMonth || "") === monthKey());
-    const trial = Boolean(a && !paid && trialActive(a));
+    const paid = Boolean(team.length && team.every((x) => x && String(x.seatPaidMonth || "") === monthKey()));
+    const trial = Boolean(team.length && !paid && team.every((x) => trialActive(x)));
     const trialEnd = a ? trialEndsAt(a) : null;
     const history = salesSeatPaymentsFor(a).slice(-5).reverse();
+    const inv = salesSubscriptionInvoiceFor(a);
     const badgeText = paid ? `Paid \xB7 ${month}` : trial ? "Free trial" : "Payment due";
-    return `<div class="card mt18 ${paid ? "tint-viking" : "tint-tiger"}" id="sales-seat" data-sales-seat="${esc(a?.id || "")}" data-sales-seat-paid="${paid ? "1" : "0"}">
-    <div class="card-head"><h3>${icon("card")}Sales seat</h3><div class="right">${a?.id ? badge(`Linked sales account ${a.id}`, "tiger") : badge("Sales account not linked", "warn")}${badge(badgeText, paid || trial ? "ok" : "warn")}</div></div>
+    return `<div class="card mt18 ${paid ? "tint-viking" : "tint-tiger"}" id="sales-seat" data-sales-seat="${esc(a?.id || "")}" data-sales-seat-paid="${paid ? "1" : "0"}" data-sales-plan-seats="${plan.seats}" data-sales-plan-fee="${plan.fee}">
+    <div class="card-head"><h3>${icon("card")}Sales seats \xB7 team plan</h3><div class="right">${a?.id ? badge(`Linked sales account ${a.id}`, "tiger") : badge("Sales account not linked", "warn")}${badge(badgeText, paid || trial ? "ok" : "warn")}</div></div>
     <div class="grid g3">
-      ${stat({ k: "Sales seat plan", v: `${money(SALES_SEAT)}/mo`, s: "plus 5% GST \xB7 one per sales associate" })}
-      ${stat({ k: "Total with GST", v: money(fee.total), s: `${money(fee.base)} seat + ${money(fee.gst)} GST` })}
-      ${stat({ k: paid ? "Paid this month" : trial ? "Free until" : "Due now", v: paid ? money(Number(a.seatPaidAmount) || fee.total) : trial ? "$0" : money(fee.total), s: paid ? `${month} \xB7 ${esc(a.seatMethod || "Stripe")}` : trial && trialEnd ? `trial ends ${fmtDate(trialEnd)}` : `${month} ${(/* @__PURE__ */ new Date()).getFullYear()}` })}
+      ${stat({ k: "Sales team plan", v: `${money(plan.fee)}/mo`, s: `plus 5% GST \xB7 ${plan.tier} \xB7 ${plan.range}` })}
+      ${stat({ k: "Total with GST", v: money(fee.total), s: `${money(fee.base)} team plan + ${money(fee.gst)} GST` })}
+      ${stat({ k: paid ? "Paid this month" : trial ? "Free until" : "Due now", v: paid ? money(Number(a?.seatPaidAmount) || fee.total) : trial ? "$0" : money(fee.total), s: paid ? `${month} \xB7 ${esc(a?.seatMethod || "Stripe")}` : trial && trialEnd ? `trial ends ${fmtDate(trialEnd)}` : `${month} ${(/* @__PURE__ */ new Date()).getFullYear()}` })}
     </div>
     <div class="receipt mt12">
       ${kv("Sales associate", `${esc(a?.name || currentPersona().name || "Sales associate")}${a?.email ? ` \xB7 ${esc(a.email)}` : ""}`)}
       ${kv("Linked sales account", a?.id ? `${esc(a.id)} \xB7 sales roster record` : "No roster record matches this sign-in email")}
-      ${kv("Subscription", `one sales seat \xD7 ${money(SALES_SEAT)}`)}
+      ${kv("Sales team", `${team.length} salesman${team.length === 1 ? "" : "en"} \xB7 ${plan.tier} (${plan.range})`)}
+      ${kv("Subscription", `${seats} seat${seats === 1 ? "" : "s"} \xD7 ${money(plan.fee)} team plan`)}
       ${kv("GST (5%)", money(fee.gst))}
       ${kv("Total", `<b>${money(fee.total)}</b>`)}
       ${kv("Month", `${month} ${(/* @__PURE__ */ new Date()).getFullYear()}`)}
-      ${kv("Status", paid ? `<span style="color:var(--ok)">Paid${a.seatPaidAt ? ` \xB7 ${fmtDate(a.seatPaidAt)}` : ""}${a.seatMethod ? ` \xB7 ${esc(a.seatMethod)}` : ""}</span>` : trial && trialEnd ? `<span style="color:var(--ok)">Free until ${fmtDate(trialEnd)}</span>` : `<span style="color:var(--tiger)">Due now</span>`)}
+      ${kv("Status", paid ? `<span style="color:var(--ok)">Paid${a?.seatPaidAt ? ` \xB7 ${fmtDate(a.seatPaidAt)}` : ""}${a?.seatMethod ? ` \xB7 ${esc(a.seatMethod)}` : ""}</span>` : trial && trialEnd ? `<span style="color:var(--ok)">Free until ${fmtDate(trialEnd)}</span>` : `<span style="color:var(--tiger)">Due now</span>`)}
       ${kv("Billing", trial && trialEnd ? `First bill after ${fmtDate(trialEnd)} \xB7 then monthly` : "Billed on the company monthly billing run \xB7 every month")}
+      ${kv("Invoice", inv && (inv.status === "due" || inv.status === "paid") ? `${esc(inv.id)} \xB7 ${inv.status === "due" ? `<span style="color:var(--tiger)">Due ${fmtDate(inv.due)} \xB7 ${money(inv.total)}</span>` : `<span style="color:var(--ok)">Paid ${inv.paidAt ? fmtDate(inv.paidAt) : ""}</span>`}` : `${esc(inv?.status || "included")} \xB7 no payment due`)}
     </div>
-    ${history.length ? `<div class="tbl-wrap mt12"><table class="tbl compact"><thead><tr><th>Sales seat payment</th><th>Linked account</th><th class="r">Paid</th><th>Date</th></tr></thead><tbody>${history.map((p) => `<tr><td class="small">${esc(p.label || p.id)}</td><td class="tiny">${esc(p.salesId || "")}${p.salesEmail ? ` \xB7 ${esc(p.salesEmail)}` : ""}</td><td class="r num">${money(p.amount)}<div class="tiny dim">${money(p.gst || 0)} GST</div></td><td class="small nowrap">${fmtDate(p.at)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-    ${paid ? `<div class="note ok mt12">${icon("check")} Your ${month} sales seat is paid and linked to your sales account <b>${esc(a?.id || "")}</b>.</div>` : trial && trialEnd ? `<div class="note ok mt12">${icon("check")} Your first 2 weeks are free until <b>${fmtDate(trialEnd)}</b>. After that the seat is ${money(fee.total)} a month including GST.</div>` : `<div class="note warn mt12">${icon("card")} Pay ${money(fee.total)} (${money(SALES_SEAT)} + ${money(fee.gst)} GST) to keep your sales seat and account active for ${month}.</div>`}
+    ${inv && (inv.status === "due" || inv.status === "paid") ? `<div class="btn-row mt12"><button class="btn ghost sm" type="button" data-action="subscription-invoice-pdf" data-id="${esc(inv.id)}">${icon("file")}${inv.status === "due" ? `Download due invoice PDF \xB7 ${money(inv.total)}` : `Download invoice PDF \xB7 ${esc(inv.id)}`}</button></div>` : ""}
+    ${history.length ? `<div class="tbl-wrap mt12"><table class="tbl compact"><thead><tr><th>Sales seat payment</th><th>Linked account</th><th class="r">Paid</th><th>Date</th><th></th></tr></thead><tbody>${history.map((p) => {
+      const rec = subscriptionReceipts().find((r) => String(r.paymentId) === String(p.id));
+      return `<tr><td class="small">${esc(p.label || p.id)}</td><td class="tiny">${esc(p.salesId || "")}${p.salesEmail ? ` \xB7 ${esc(p.salesEmail)}` : ""}</td><td class="r num">${money(p.amount)}<div class="tiny dim">${money(p.gst || 0)} GST</div></td><td class="small nowrap">${fmtDate(p.at)}</td><td class="r">${rec ? `<button class="btn xs ghost" type="button" data-action="subscription-receipt-pdf" data-id="${esc(rec.id)}">${icon("file")}PDF</button>` : ""}</td></tr>`;
+    }).join("")}</tbody></table></div>` : ""}
+    ${paid ? `<div class="note ok mt12">${icon("check")} The ${month} ${plan.tier} sales team plan is paid and linked to your sales account <b>${esc(a?.id || "")}</b>.</div>` : trial && trialEnd ? `<div class="note ok mt12">${icon("check")} Your first 2 weeks are free until <b>${fmtDate(trialEnd)}</b>. After that the ${plan.tier} sales team plan is ${money(fee.total)} a month including GST.</div>` : `<div class="note warn mt12">${icon("card")} Pay ${money(fee.total)} (${money(plan.fee)} team plan + ${money(fee.gst)} GST) to keep the ${plan.tier} sales plan active for ${month}.</div>`}
     ${!paid ? `<div class="btn-row mt12"><button class="btn primary" data-action="seat-pay">${icon("card")}Pay ${money(fee.total)} for ${esc(month)}</button></div>` : ""}
   </div>`;
   };
@@ -4063,22 +4184,54 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
   var mapShowDemand = Boolean(mapPrefs.demand);
   var mapUser = null;
   var mapAllPins = [];
+  var mapAllRoutes = [];
   var mapPlaceWired = false;
   var mapSearchWired = false;
   var saveMapPrefs = () => {
+    const prefs = {
+      filter: mapFilter,
+      q: mapQuery,
+      trade: mapTrade,
+      city: mapCity,
+      field: mapField,
+      done: mapShowDone,
+      demand: mapShowDemand
+    };
     try {
-      localStorage.setItem(MAP_PREFS_KEY, JSON.stringify({
-        filter: mapFilter,
-        q: mapQuery,
-        trade: mapTrade,
-        city: mapCity,
-        field: mapField,
-        done: mapShowDone,
-        demand: mapShowDemand
-      }));
+      localStorage.setItem(MAP_PREFS_KEY, JSON.stringify(prefs));
     } catch {
     }
+    if (typeof accountDataPut === "function") accountDataPut("map.view", prefs);
   };
+  function applyMapPrefsValue(value) {
+    if (!value || typeof value !== "object") return;
+    try { localStorage.setItem(MAP_PREFS_KEY, JSON.stringify(value)); } catch (err) { /* in-memory still works */ }
+    mapFilter = ["all", "today", "attention", "address", "auction", "progress"].includes(value.filter) ? value.filter : "all";
+    mapQuery = String(value.q || "");
+    mapTrade = String(value.trade || "all");
+    mapCity = String(value.city || "all");
+    mapField = Boolean(value.field);
+    mapShowDone = Boolean(value.done);
+    mapShowDemand = Boolean(value.demand);
+    if (document.querySelector('[data-action="map-filter"], #map-search')) {
+      try { window.dispatchEvent(new HashChangeEvent("hashchange")); } catch (err) { /* next draw will use it */ }
+    }
+  }
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("map.view", {
+      apply: applyMapPrefsValue,
+      read: () => {
+        try {
+          const raw = localStorage.getItem(MAP_PREFS_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === "object" ? parsed : null;
+        } catch (err) {
+          return null;
+        }
+      },
+    });
+  }
   var ticketsShowAll = false;
   var auctionFilter = "open";
   var auctionShowAll = false;
@@ -4251,6 +4404,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const isSales = s2.role === "sales";
     const isCrew = s2.role === "contractor";
     const salesMe = (roof.salesStaff || []).find((x) => x && String(x.email || "").toLowerCase() === String(persona.email || "").toLowerCase());
+    const planContractor = isCrew ? myContractor() : null;
     /* A partner session can arrive without the office's charts, staff list and
        subscription figures. The trade page still has to open. */
     const series = roof.series || {};
@@ -4358,7 +4512,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
           </div>
           <div class="card pad-sm" style="background:rgba(255,255,255,.025)">
             <div class="between"><div class="flex gap8"><span class="avatar ${isCrew ? "viking" : "tiger"}">${icon(isCrew ? "hammer" : isSales ? "user" : "shield")}</span><div><div style="font-weight:620;font-size:15.8px">${esc(persona.name)}</div><div class="tiny dim">${esc(persona.label)} \xB7 ${esc(persona.email)}</div></div></div>${isCrew ? badge(persona.contractorId ? `Partner ${persona.contractorId}` : "Partner", "viking") : isSales ? badge(salesMe?.id ? `Sales ${salesMe.id}` : "Sales associate", "tiger") : s2.role === "worker" ? badge(persona.crew || "Crew member", "viking") : badge("Admin", "tiger")}</div>
-            ${isCrew ? `<div class="tiny muted mt10">Your plan \xB7 ${money(SUB_PER_SEAT)}/mo \xB7 one partner subscription, no per-worker charge, paid monthly from partner funds \u2014 the panel below takes the payment.</div>` : isSales ? `<div class="tiny muted mt10">First 2 weeks free, then ${money(SALES_SEAT)}/mo \xB7 billed through Stripe \xB7 progress counts on every job</div>` : '<div class="tiny muted mt10">Admin: subscription revenue, invoices and bid fee controls</div>'}
+            ${isCrew ? `<div class="tiny muted mt10">Your plan \xB7 ${money(partnerMonthlyFee(planContractor))}/mo \xB7 ${partnerSeatPlanText(planContractor)} \xB7 paid monthly from partner funds \u2014 the panel below takes the payment.</div>` : isSales ? `<div class="tiny muted mt10">Sales team plan \xB7 ${money(salesSubscriptionFee((s2.roofing?.salesStaff || []).length))}/mo \xB7 ${salesSeatPlanText((s2.roofing?.salesStaff || []).length)} \xB7 progress counts on every job</div>` : '<div class="tiny muted mt10">Admin: subscription revenue, invoices and bid fee controls</div>'}
           </div>
         </div>
       </div>
@@ -4367,7 +4521,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         ${stat({ k: "Bundles today", v: numFmt(bt.day), s: "Across all contractors", tone: "accent" })}
         ${stat({ k: "Bundles this week", v: numFmt(bt.week), s: `${numFmt(bt.month)} this month \xB7 ${numFmt(bt.year)} this year` })}
         ${stat({ k: "Roofing sales", v: numFmt(st.month), s: `${numFmt(st.week)} this week \xB7 ${numFmt(st.year)} this year` })}
-        ${isAdmin ? stat({ k: "Subscription MRR", v: money(mrr), s: `${numFmt(roof.workerSeats)} partner subscriptions \xB7 ${numFmt(roof.salesSeats)} sales seats` }) : isCrew ? stat({ k: "Your plan", v: `${money(SUB_PER_SEAT)}/mo`, s: "one subscription \xB7 no per-worker charge" }) : stat({ k: "Your plan", v: `${money(SUB_PER_SEAT)}/mo`, s: "Free banking included" })}
+        ${isAdmin ? stat({ k: "Subscription MRR", v: money(mrr), s: `${numFmt(roof.workerSeats)} partner seats \xB7 ${numFmt(roof.salesSeats)} sales seats` }) : isCrew ? stat({ k: "Your plan", v: `${money(partnerMonthlyFee(planContractor))}/mo`, s: partnerSeatPlanText(planContractor) }) : stat({ k: "Your plan", v: `${money(salesSubscriptionFee((s2.roofing?.salesStaff || []).length))}/mo`, s: salesSeatPlanText((s2.roofing?.salesStaff || []).length) })}
       </div>
 
       <div class="card mt18" id="all-time-book">
@@ -4480,7 +4634,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       </div>
 
       <div class="card mt18">
-        <div class="card-head"><h3>Top 50 sales staff</h3><div class="right">${badge("Rated by customers", "tiger")}<span class="tiny dim">${numFmt(roof.salesSeats)} seats \xB7 ${money(SALES_SEAT)}/mo each</span></div></div>
+        <div class="card-head"><h3>Top 50 sales staff</h3><div class="right">${badge("Rated by customers", "tiger")}<span class="tiny dim">${numFmt(roof.salesSeats)} seats \xB7 ${salesSeatPlanText((roof.salesStaff || []).length)}</span></div></div>
         <div style="max-height:420px;overflow:auto">
           <table class="tbl compact">
             <thead><tr><th>#</th><th>Sales associate</th><th>Region</th><th>Rating</th><th class="r">Roofs this month</th><th class="r">Revenue</th><th>Plan</th></tr></thead>
@@ -4527,7 +4681,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
 
       ${isAdmin ? `<div class="card tint-tiger mt18">
         <div class="between">
-          <div><h3>Subscription revenue</h3><div class="small muted mt6">${money(SUB_PER_SEAT)} a month per contractor partner, no per-worker charge, plus ${money(SALES_SEAT)} per sales seat and ${money(OUTSIDE_PARTNER_FEE)} for an outside-the-trades advertising partner. Visible to administrators only.</div></div>
+          <div><h3>Subscription revenue</h3><div class="small muted mt6">Partner crews pay 1 seat $${SUB_PER_SEAT} (up to 4 workers), 2 seats $${PARTNER_TWO_SEAT_FEE} (up to 8 workers), or the 3+ seat package $${PARTNER_PACKAGE_FEE} (12+ workers). Sales: 1 salesman $${SALES_SEAT}, 2 salesmen $${SALES_TWO_SEAT_FEE}, 3+ salesmen $${SALES_PACKAGE_FEE}. Outside-the-trades advertising is $${OUTSIDE_PARTNER_FEE}. Visible to administrators only.</div></div>
           <a class="btn primary" href="#/subscriptions">${icon("lock")}Open admin portal</a>
         </div>
       </div>` : ""}
@@ -4882,8 +5036,11 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const addressPins = satPins.filter((p) => p.woId);
     const addressReview = addressPins.filter((p) => p.approx).length;
     const addressExact = addressPins.length - addressReview;
+    const trackMap = typeof tdTrackOfficeMap === "function" ? tdTrackOfficeMap(s2) : { pins: [], routes: [] };
+    (trackMap.pins || []).forEach((p) => satPins.push(p));
     mapAllPins = satPins;
-    setSatelliteData({ pins: satPins, places: ALBERTA_PLACES, user: mapUser });
+    mapAllRoutes = trackMap.routes || [];
+    setSatelliteData({ pins: satPins, routes: mapAllRoutes, places: ALBERTA_PLACES, user: mapUser });
     wireSatelliteMap();
     if (!mapPlaceWired) {
       mapPlaceWired = true;
@@ -4904,7 +5061,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       document.addEventListener("sat-pin-select", (e) => {
         const selected = mapAllPins.find((p) => p.id === (e.detail && e.detail.id));
         const input = document.getElementById("map-search");
-        if (!selected || !input) return;
+        if (!selected || !input || selected.pinKind === "driver") return;
         const address = String(selected.address || selected.label || "").split(" \xB7 ")[0].trim();
         if (!address) return;
         mapQuery = address;
@@ -4991,6 +5148,8 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         ${stat({ k: "Exact pins", v: `${addressExact}/${addressPins.length}`, s: addressReview ? `${addressReview} need a pin check` : "Every address verified", tone: addressReview ? "accent" : void 0 })}
       </div>
 
+      ${typeof tdTrackMapCardHtml === "function" ? tdTrackMapCardHtml(s2) : ""}
+
       <div class="card mb18">
         <div class="card-head">
           <div><h3>Overhead satellite</h3><div class="tiny dim">Tap a pin for the next step \xB7 clusters zoom in \xB7 drag to pan \xB7 double click to zoom</div></div>
@@ -5038,6 +5197,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
           <span><i class="map-key progress"></i>In progress</span>
           <span><i class="map-key done"></i>Completed</span>
           <span><i class="map-key demand"></i>Quote demand</span>
+          <span><i class="map-key driver"></i>Tool Delivery driver latest point + trail</span>
           <span><i class="map-key approx"></i>Dashed pin = address needs a check</span>
         </div>
         <div class="note mt14">${shown.length ? `${shown.length} job${shown.length === 1 ? "" : "s"} shown out of ${scopedJobs.length} in this view.` : "No jobs match that view right now."} Solid active-job pins have a verified house-number and street match. Dashed pins are street or city fallbacks \u2014 open one and choose <b>Place pin</b> to put it on the exact roof. ${isField ? "Field mode shows only jobs awarded to your company, plus any photo pins you add." : "Today mode follows check-ins, recent installs, auctions closing in 24 hours and overdue invoices."}</div>
@@ -5085,14 +5245,15 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     if (!document.querySelector("[data-sat-map]")) return;
     const q = mapQuery.trim().toLowerCase();
     const textOf = (p) => `${p.id || ""} ${p.label || ""} ${p.city || ""} ${p.attention || ""} ${p.next || ""} ${p.crew || ""}`.toLowerCase();
-    const pins2 = q ? mapAllPins.filter((p) => textOf(p).includes(q)) : mapAllPins;
-    setSatelliteData({ pins: pins2 });
+    const pins2 = q ? mapAllPins.filter((p) => textOf(p).includes(q) || (p.pinKind === "driver" && `${p.label || ""} ${p.attention || ""}`.toLowerCase().includes(q))) : mapAllPins;
+    const routes2 = (typeof mapAllRoutes !== "undefined" ? mapAllRoutes : []).filter((r) => pins2.some((p) => p.id === r.id));
+    setSatelliteData({ pins: pins2, routes: routes2 });
     paintSatelliteMap();
     document.querySelectorAll("[data-map-row],[data-map-run]").forEach((row2) => {
       row2.hidden = Boolean(q) && !String(row2.getAttribute("data-search") || "").includes(q);
     });
     const count = document.getElementById("map-shown-count");
-    if (count) count.textContent = String(pins2.filter((p) => !p.photo).length);
+    if (count) count.textContent = String(pins2.filter((p) => !p.photo && p.pinKind !== "driver").length);
   }
   document.addEventListener("input", (e) => {
     if (e.target.id !== "map-search") return;
@@ -5102,13 +5263,57 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
   });
   var portalTrade = "all";
   var partnerCostKey = (w) => `tsf-bid-cost:${w.trade || "roofing"}`;
+  var readLocalBidCosts = () => {
+    const out = {};
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith("tsf-bid-cost:")) continue;
+        const trade = key.slice("tsf-bid-cost:".length);
+        const n = Number(JSON.parse(localStorage.getItem(key) || "0")) || 0;
+        if (trade && Number.isFinite(n) && n >= 0) out[trade] = n;
+      }
+    } catch (err) { /* local fallback stays empty */ }
+    return out;
+  };
+  var partnerBidCosts = readLocalBidCosts();
   var partnerCostFor = (w) => {
+    const trade = w.trade || "roofing";
+    if (Object.prototype.hasOwnProperty.call(partnerBidCosts, trade)) return Number(partnerBidCosts[trade]) || 0;
     try {
       return Number(JSON.parse(localStorage.getItem(partnerCostKey(w)) || "0")) || 0;
     } catch {
       return 0;
     }
   };
+  function applyBidCostsValue(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    try {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith("tsf-bid-cost:")) keys.push(key);
+      }
+      keys.forEach((key) => localStorage.removeItem(key));
+    } catch (err) { /* in-memory still works */ }
+    const clean = {};
+    Object.keys(value).slice(0, 40).forEach((trade) => {
+      const n = Number(value[trade]);
+      if (!trade || !Number.isFinite(n) || n < 0) return;
+      clean[trade] = n;
+      try { localStorage.setItem(`tsf-bid-cost:${trade}`, String(n)); } catch (err) { /* in-memory still works */ }
+    });
+    partnerBidCosts = clean;
+  }
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("partner.bidCosts", {
+      apply: applyBidCostsValue,
+      read: () => {
+        const local = readLocalBidCosts();
+        return Object.keys(local).length ? local : null;
+      },
+    });
+  }
   function wireBidCalculator(w) {
     const amount = document.getElementById("bid-amount");
     const cost = document.getElementById("bid-cost");
@@ -5125,10 +5330,13 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       const gross = round2(total - costTotal - fee);
       const marginPct = total > 0 ? gross / total * 100 : 0;
       const holdback = round2(total * 0.1);
+      const tradeNow = w.trade || "roofing";
       try {
         localStorage.setItem(partnerCostKey(w), String(mine));
       } catch {
       }
+      partnerBidCosts[tradeNow] = mine;
+      if (typeof accountDataPut === "function") accountDataPut("partner.bidCosts", { ...partnerBidCosts });
       out.innerHTML = `
       <div class="between small"><span class="muted">Contract value</span><b class="num">${money(total)}</b></div>
       <div class="between small"><span class="muted">Your crew cost</span><b class="num">${money(costTotal)}</b></div>
@@ -5431,9 +5639,10 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
           </div>
           <div class="card">
             <div class="card-head"><h3>${icon("file")}Your subscription</h3></div>
-            <div class="between small"><span class="muted">Partner plan</span><b>${money(SUB_PER_SEAT)} / month</b></div>
+            <div class="between small"><span class="muted">Partner plan</span><b>${money(partnerMonthlyFee(c))} / month</b></div>
+            <div class="between small mt6"><span class="muted">Crew seats</span><span>${esc(partnerSeatPlanText(c))}</span></div>
             <div class="between small mt6"><span class="muted">Status</span>${badge(seatIsPaid(c) ? "Paid this month" : "Payment due", seatIsPaid(c) ? "ok" : "warn")}</div>
-            <div class="tiny dim mt8">One subscription per partner, no charge per worker. Bid fees are separate and come out of partner funds.</div>
+            <div class="tiny dim mt8">Crew seats follow crew size: up to 4 workers is 1 seat, up to 8 workers is 2 seats, and 9 or more workers is the 3+ seat package. Bid fees are separate and come out of partner funds.</div>
           </div>
           <div class="card">
             <div class="card-head"><h3>${icon("file")}Your payment papers</h3><div class="right">${badge(payoutDocs.length ? `${payoutDocs.length} file${payoutDocs.length === 1 ? "" : "s"}` : "None yet", "muted")}</div></div>
@@ -5555,7 +5764,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
 
           <div class="card" id="bid-rules-market">
             <div class="card-head"><h3>${icon("money")}Tiger Market auctions</h3><div class="right">${badge("Highest dollar wins", "tiger")}</div></div>
-            <div class="small muted">The Tiger Market is its own auction board for tools, gear and parts, and it runs the other way round: <b>the highest dollar wins</b>. Every listing runs ${typeof MARKET_AUCTION_HOURS === "number" ? MARKET_AUCTION_HOURS : 24} hours, bids are unlimited, and a bid in the last ${typeof MARKET_AUCTION_EXTEND_MINUTES === "number" ? MARKET_AUCTION_EXTEND_MINUTES : 2} minutes adds ${typeof MARKET_AUCTION_EXTEND_MINUTES === "number" ? MARKET_AUCTION_EXTEND_MINUTES : 2} minutes. Each bid fee is paid with XP (lowest tier, ${numFmt(MARKET_BID_TIERS[0].cost)} XP), Super XP (middle tier, ${numFmt(MARKET_BID_TIERS[1].cost)} Super XP) or a super token (top tier, 1 token = ${numFmt(SUPER_TOKEN_XP)} Super XP). At the same dollar a token bid beats a Super XP bid, and a Super XP bid beats an XP bid. Every bid pays the bidder a reward at once (${MARKET_BID_TIERS[0].rewardXp} XP, ${MARKET_BID_TIERS[1].rewardSuperXp} Super XP or ${MARKET_BID_TIERS[2].rewardSuperXp} Super XP) and keeps a profit for Tiger Striped (${MARKET_BID_TIERS[0].profitLabel}, ${MARKET_BID_TIERS[1].profitLabel} or ${MARKET_BID_TIERS[2].profitLabel}). Before the first bid a buyer can still use Buy now at the starting price. The seller or the office can close the auction early once a bid is in.</div>
+            <div class="small muted">The Tiger Market is its own auction board for tools, gear and parts, and it runs the other way round: <b>the highest dollar wins</b>. Every listing runs ${typeof MARKET_AUCTION_HOURS === "number" ? MARKET_AUCTION_HOURS : 24} hours, bids are unlimited, and a bid in the last ${typeof MARKET_AUCTION_EXTEND_MINUTES === "number" ? MARKET_AUCTION_EXTEND_MINUTES : 2} minutes adds ${typeof MARKET_AUCTION_EXTEND_MINUTES === "number" ? MARKET_AUCTION_EXTEND_MINUTES : 2} minutes. Each bid fee is paid with XP (lowest tier, ${numFmt(MARKET_BID_TIERS[0].cost)} XP), Super XP (middle tier, ${numFmt(MARKET_BID_TIERS[1].cost)} Super XP), a super token (high tier, 1 token = ${numFmt(SUPER_TOKEN_XP)} Super XP) or money (top tier, ${MARKET_BID_TIERS[3].costLabel} including GST by Interac e-Transfer or Stripe card). At the same dollar a money bid beats a token bid, a token bid beats a Super XP bid, and a Super XP bid beats an XP bid. Every XP bid pays the bidder a reward at once (${MARKET_BID_TIERS[0].rewardXp} XP, ${MARKET_BID_TIERS[1].rewardSuperXp} Super XP or ${MARKET_BID_TIERS[2].rewardSuperXp} Super XP); a money bid pays no XP reward. Tiger Striped keeps a profit on every tier (${MARKET_BID_TIERS[0].profitLabel}, ${MARKET_BID_TIERS[1].profitLabel}, ${MARKET_BID_TIERS[2].profitLabel} or ${MARKET_BID_TIERS[3].profitLabel}). Before the first bid a buyer can still use Buy now at the starting price. The seller or the office can close the auction early once a bid is in.</div>
             <div class="btn-row mt10"><a class="btn ghost sm" href="#/market">${icon("gavel")}Open Tiger Market</a></div>
           </div>
         </div>
@@ -5622,8 +5831,8 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         if (!c || seatOk(c) || freeBidding(c)) return "";
         const bill = seatBillFor(c);
         return `<div class="card tint-tiger mb18"><div class="between wrap" style="gap:12px">
-          <div><div style="font-weight:650;font-size:18.6px">${icon("lock")} Bidding is locked \u2014 ${esc(seatMonthLabel())} subscription unpaid</div>
-          <div class="tiny muted">Live auctions are visible, but bids only go in while this month's subscription is paid. One partner subscription at ${money(bill.each)} a month.</div></div>
+          <div><div style="font-weight:650;font-size:18.6px">${icon("lock")} Bidding is locked \u2014 ${esc(seatMonthLabel())} partner plan unpaid</div>
+          <div class="tiny muted">Live auctions are visible, but bids only go in while this month's partner plan is paid. Your crew of ${bill.plan.workers} workers is on ${bill.plan.tier} (${bill.plan.range}) at ${money(bill.each)} a month.</div></div>
           <button class="btn primary" data-action="seat-pay">${icon("wallet")}${walletBalance(c) >= bill.total ? `Pay ${money(bill.total)} from partner funds` : `Add funds & pay ${money(bill.total)}`}</button>
         </div></div>`;
       })()}
@@ -5641,10 +5850,10 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
             ${stat({ k: "Your rating", v: (Number(me3.rating) || 0).toFixed(2), s: `${numFmt(me3.reviews || 0)} reviews` })}
             ${stat({ k: "Recent reviews", v: recent.toFixed(2), s: "last five jobs" })}
             ${stat({ k: "Improvement", v: `${pct3 >= 0 ? "+" : ""}${pct3.toFixed(1)}%`, s: `from ${entry.toFixed(2)}` })}
-            ${stat({ k: free ? "Next month" : "Reward", v: free ? "$0" : money(freeMonthValue(me3)), s: free ? "one subscription waived" : "one month, one partner subscription" })}
+            ${stat({ k: free ? "Next month" : "Reward", v: free ? "$0" : money(freeMonthValue(me3)), s: free ? "one month of your crew plan waived" : `one month of your ${seatCountForContractor(me3)}-seat crew plan` })}
           </div>
           <div class="mt12">${bar(Math.max(0, Math.min(100, pct3 / 15 * 100)), 100, free ? "ok" : "viking", false)}</div>
-          <div class="small muted mt8">${free ? `You lifted your reviews ${Number(me3.freeMonth?.pct || 0).toFixed(1)}% and earned ${money(Number(me3.freeMonth?.value) || 0)} off next month. The next 15% is measured from your new rating.` : "Lift your last-five review average 15% above the rating you started with and next month costs you nothing \u2014 the partner subscription waived."}</div>
+          <div class="small muted mt8">${free ? `You lifted your reviews ${Number(me3.freeMonth?.pct || 0).toFixed(1)}% and earned ${money(Number(me3.freeMonth?.value) || 0)} off next month. The next 15% is measured from your new rating.` : "Lift your last-five review average 15% above the rating you started with and next month costs you nothing \u2014 your partner crew plan is waived."}</div>
         </div>`;
       })()}
 
@@ -6475,6 +6684,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       </div>
 
       ${jobPriceBreakdownCard(w)}
+      ${cfJobCard(s2, w)}
       ${jobSiteHeaderHtml(w)}
       ${noServiceCardHtml()}
       ${["admin", "contractor"].includes(s2.role) ? crewStartCard(w) : ""}
@@ -6512,7 +6722,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       <div class="grid g-2-1">
         <div class="col gap16">
           <div class="card">
-            <div class="card-head"><h3>Job specification</h3><div class="right">${badge("Sales estimate", "tiger")}${w.quoteTyped ? badge("Typed price", "accent") : ""}${s2.role === "sales" || s2.role === "admin" ? `<button class="btn xs ghost" data-action="wo-edit-address" data-id="${w.id}">Edit address</button>` : ""}</div></div>
+            <div class="card-head"><h3>Job specification</h3><div class="right">${badge("Sales estimate", "tiger")}${w.quoteTyped ? badge("Typed price", "accent") : ""}${officeView ? `<button class="btn xs ghost est-edit-btn" type="button" data-action="wo-job-edit-figure" data-id="${w.id}" data-kind="rate" aria-label="Edit base rate">${icon("edit")}Base rate</button><button class="btn xs ghost est-edit-btn" type="button" data-action="wo-job-edit-figure" data-id="${w.id}" data-kind="takeoff" aria-label="Edit measured dimensions">${icon("edit")}Dimensions</button>` : ""}${s2.role === "sales" || s2.role === "admin" ? `<button class="btn xs ghost" data-action="wo-edit-address" data-id="${w.id}">Edit address</button>` : ""}</div></div>
             <div class="grid g3 spec-grid">
               <div><div class="tiny dim">Address</div><div style="font-weight:600">${esc(w.address)}</div><div class="tiny dim">${esc(w.city)}, AB${w.postal ? ` \xB7 ${esc(w.postal)}` : ""}</div></div>
               <div><div class="tiny dim">Customer</div><div style="font-weight:600">${esc(w.customer)}</div><div class="tiny ${customerEmail ? "" : "dim"}" data-job-customer-email>${customerEmail ? esc(customerEmail) : "No email on file"}</div></div>
@@ -6527,14 +6737,14 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
               <div><div class="tiny dim">${(w.trade || "roofing") === "roofing" ? "Roof type" : "Waste allowance"}</div><div style="font-weight:600;text-transform:capitalize">${(w.trade || "roofing") === "roofing" ? esc(w.roofType || w.roof?.type || "gable") : `${w.wastePct ?? 5}%`}</div></div>
               <div><div class="tiny dim">Reported complete</div><div class="num" style="font-weight:650">${w.reportedPct != null ? `${w.reportedPct}%` : "\u2014"}</div></div>
               ${s2.role !== "contractor" ? cityLabour == null ? `<div><div class="tiny dim">Labour / ${unit}</div><div class="num" style="font-weight:650">${money(econ.perBundle)}</div></div>` : `<div><div class="tiny dim">City labour / ${unit} \xB7 ${esc(w.city)}</div><div class="num" style="font-weight:650">${money(cityLabour)}</div></div>` : ""}
-              <div><div class="tiny dim">${s2.role === "contractor" ? "Your auction" : "Before auction"} / ${unit}</div><div class="num" style="font-weight:650">${money(listedPB)}</div></div>
+              <div><div class="tiny dim">${s2.role === "contractor" ? "Your auction" : "Before auction"} / ${unit}</div><div class="flex gap6 wrap" style="align-items:center"><span class="num" style="font-weight:650">${money(listedPB)}</span>${officeView ? `<button class="btn xs ghost est-edit-btn" type="button" data-action="wo-job-edit-figure" data-id="${w.id}" data-kind="listed" aria-label="Edit highest rate">${icon("edit")}Edit</button>` : ""}</div></div>
               ${winningBid ? `<div><div class="tiny dim">After auction / ${unit}</div><div class="num" style="font-weight:650">${money(bidPerBundle(w, winningBid))}</div></div>
               ${partnerPayVisible(s2) ? `<div><div class="tiny dim">Pay to contractor</div><div class="num" style="font-weight:650">${money(crewPaymentFor(w).contract)}</div></div>` : ""}${s2.role !== "contractor" ? `<div><div class="tiny dim">Customer savings</div><div class="num" style="font-weight:650;color:var(--ok)">${money(auctionSavingFor(w))}</div></div>` : ""}` : ""}
-              ${showReserve(s2) ? `<div><div class="tiny dim">Reserve / ${unit}</div><div class="num" style="font-weight:650">${money(reservePB)}</div></div>` : ""}
-              ${showSold ? `<div><div class="tiny dim">Sold price</div><div class="num" style="font-weight:650">${money(econ.sold)}</div></div>` : ""}
+              ${showReserve(s2) ? `<div><div class="tiny dim">Reserve / ${unit}</div><div class="flex gap6 wrap" style="align-items:center"><span class="num" style="font-weight:650">${money(reservePB)}</span>${officeView ? `<button class="btn xs ghost est-edit-btn" type="button" data-action="wo-job-edit-figure" data-id="${w.id}" data-kind="reserve" aria-label="Edit lowest rate">${icon("edit")}Edit</button>` : ""}</div></div>` : ""}
+              ${officeView ? `<div><div class="tiny dim">Sold price</div><div class="flex gap6 wrap" style="align-items:center"><span class="num" style="font-weight:650">${money(econ.sold)}</span><button class="btn xs ghost est-edit-btn" type="button" data-action="wo-job-edit-figure" data-id="${w.id}" data-kind="sold" aria-label="Edit sold price">${icon("edit")}Edit</button></div></div>` : ""}
             </div>
             ${String(w.workScope || "").trim() ? `<div class="note mt14"><b>Scope of work</b><div class="small mt6" style="white-space:pre-wrap">${esc(w.workScope)}</div></div>` : ""}
-            ${w.status !== "open" ? `<div class="mt14"><div class="between"><span class="small">${units.charAt(0).toUpperCase() + units.slice(1)} installed</span><span class="small num">${numFmt(progress2.done)} / ${numFmt(progress2.total)}</span></div><div class="mt6">${bar(jobLivePct(w), 100, "viking", true)}</div><div class="tiny dim mt6">${jobLivePct(w)}% complete \xB7 updated from contractor crew logs</div>${latestPhotoReport ? `<div class="progress-photos mt10">${latestPhotoReport.photosData.map((src, i) => `<a href="${src}" target="_blank" rel="noopener" title="Open full size \xB7 ${esc((latestPhotoReport.photos || [])[i] || "Progress photo")}"><img src="${src}" alt="Latest progress photo ${i + 1}" loading="lazy"></a>`).join("")}</div><div class="tiny dim">Latest photos sent to ${esc(w.customer || "the customer")} \xB7 ${fmtDateTime(latestPhotoReport.at)}</div>` : ""}</div>` : ""}
+            ${w.status !== "open" ? `<div class="mt14"><div class="between"><span class="small">${units.charAt(0).toUpperCase() + units.slice(1)} installed</span><span class="small num">${numFmt(progress2.done)} / ${numFmt(progress2.total)}</span></div><div class="mt6">${bar(jobLivePct(w), 100, "viking", true)}</div><div class="tiny dim mt6">${jobLivePct(w)}% complete \xB7 updated from contractor crew logs</div>${latestPhotoReport ? `<div class="progress-photos mt10">${latestPhotoReport.photosData.map((src, i) => `<a href="${src}" target="_blank" rel="noopener" title="Open full size \xB7 ${esc((latestPhotoReport.photos || [])[i] || "Progress photo")}"><img src="${src}" alt="Latest progress photo ${i + 1}" loading="lazy" decoding="async"></a>`).join("")}</div><div class="tiny dim">Latest photos sent to ${esc(w.customer || "the customer")} \xB7 ${fmtDateTime(latestPhotoReport.at)}</div>` : ""}</div>` : ""}
             ${showSold ? `<div class="note mt14">${esc(w.notes)}</div>` : ""}
           </div>
 
@@ -6608,7 +6818,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
               ${w.measurePhotos.map((p, i) => {
         const shot = w.estimatePhotos?.[i]?.data;
         return `<div class="card pad-sm" style="background:rgba(255,255,255,.03);text-align:center">
-                  ${shot ? `<img src="${esc(shot)}" alt="${esc(p)}" style="width:100%;height:120px;object-fit:cover;border-radius:8px" loading="lazy">` : `<div style="font-size:27px;color:var(--tiger)">${icon("file")}</div>`}
+                  ${shot ? `<img src="${esc(shot)}" alt="${esc(p)}" style="width:100%;height:120px;object-fit:cover;border-radius:8px" loading="lazy" decoding="async">` : `<div style="font-size:27px;color:var(--tiger)">${icon("file")}</div>`}
                   <div class="tiny muted mt6" style="word-break:break-word">${esc(p)}</div>
                 </div>`;
       }).join("")}
@@ -6636,12 +6846,13 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
           <details class="card fold">
             <summary><h3>Material estimate</h3><span class="right">${badge(`${mats.length} products`, "muted")}${officeView ? `<span class="tiny dim">${money(matTotalVal)}</span>` : ""}</span></summary>
             <div class="fold-body">
+            ${officeView ? `<div class="between wrap gap8 mb8"><span class="tiny dim">Office: edit any material price or quantity. The material math updates when saved.</span><button class="btn xs ghost est-edit-btn" type="button" data-action="wo-job-edit-figure" data-id="${w.id}" data-kind="materials" aria-label="Edit work order material prices">${icon("edit")}Edit material prices</button></div>` : ""}
             <div class="tbl-wrap">
               <table class="tbl">
-                <thead><tr><th>Product</th><th>Unit</th><th class="r">Qty</th>${officeView ? `<th class="r">Unit cost</th><th class="r">Line</th>` : ""}</tr></thead>
-                <tbody>${mats.map((m) => `<tr><td>${esc(m.label)}${m.basis ? `<div class="tiny dim">${esc(m.basis)}</div>` : ""}</td><td class="small dim">${esc(m.unit)}</td><td class="r num">${numFmt(m.qty)}</td>${officeView ? `<td class="r num">${money(m.cost)}</td><td class="r num">${money(m.qty * m.cost)}</td>` : ""}</tr>`).join("")}</tbody>
-                ${officeView ? `<tfoot><tr><td colspan="4" class="r small dim">Materials subtotal</td><td class="r num" style="font-weight:650">${money(matTotalVal)}</td></tr>
-                ${showSold ? `<tr><td colspan="4" class="r small dim">Estimate less materials (labour &amp; margin)</td><td class="r num" style="font-weight:650">${money(w.estimate - matTotalVal)}</td></tr>` : ""}</tfoot>` : ""}
+                <thead><tr><th>Product</th><th>Unit</th><th class="r">Qty</th>${officeView ? `<th class="r">Unit cost</th><th class="r">Line</th><th></th>` : ""}</tr></thead>
+                <tbody>${mats.map((m) => `<tr><td>${esc(m.label)}${m.basis ? `<div class="tiny dim">${esc(m.basis)}</div>` : ""}</td><td class="small dim">${esc(m.unit)}</td><td class="r num">${numFmt(m.qty)}</td>${officeView ? `<td class="r num">${money(m.cost)}</td><td class="r num">${money(m.qty * m.cost)}</td><td class="r"><button class="btn xs ghost est-edit-btn" type="button" data-action="wo-job-edit-mat" data-id="${esc(w.id)}|${esc(m.id)}" aria-label="Edit ${esc(m.label)} material price">${icon("edit")}Edit</button></td>` : ""}</tr>`).join("")}</tbody>
+                ${officeView ? `<tfoot><tr><td colspan="5" class="r small dim">Materials subtotal</td><td class="r num" style="font-weight:650">${money(matTotalVal)}</td></tr>
+                ${showSold ? `<tr><td colspan="5" class="r small dim">Estimate less materials (labour &amp; margin)</td><td class="r num" style="font-weight:650">${money(w.estimate - matTotalVal)}</td></tr>` : ""}</tfoot>` : ""}
               </table>
             </div>
             <div class="note" style="margin-top:14px">${icon("ruler")} ${measuredTakeoffNote(w)}</div>
@@ -6692,7 +6903,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
             return `<div class="card" id="job-message">
             <div class="card-head"><h3>${icon("chat")}Message the customer</h3><div class="right">${badge(chat.length ? `${chat.length} message${chat.length === 1 ? "" : "s"}` : "Start the conversation", chat.length ? "ok" : "muted")}</div></div>
             <div class="small muted">Type below and send \u2014 it is a real conversation, not a one-way update. ${esc(w.customer || "The homeowner")} sees it on their customer portal and gets the same words by email.</div>
-            ${chat.length ? `<div class="chat mt12">${chat.slice(-4).map((m) => `<div class="msg ${m.from === "contractor" ? "me" : ""}"><div><div class="who">${esc(m.author || (m.from === "customer" ? w.customer : "Your crew"))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${esc(m.body)}${m.photoData ? `<div style="margin-top:8px"><a href="${m.photoData}" target="_blank" rel="noopener"><img src="${m.photoData}" alt="Picture in the message" style="max-width:240px;width:100%;border-radius:10px;border:1px solid var(--line)" loading="lazy"></a></div>` : ""}</div></div></div>`).join("")}</div>` : `<div class="note mt12">No messages yet. Say hello and confirm what you need on site.</div>`}
+            ${chat.length ? `<div class="chat mt12">${chat.slice(-4).map((m) => `<div class="msg ${m.from === "contractor" ? "me" : ""}"><div><div class="who">${esc(m.author || (m.from === "customer" ? w.customer : "Your crew"))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${esc(m.body)}${m.photoData ? `<div style="margin-top:8px"><a href="${m.photoData}" target="_blank" rel="noopener"><img src="${m.photoData}" alt="Picture in the message" style="max-width:240px;width:100%;border-radius:10px;border:1px solid var(--line)" loading="lazy" decoding="async"></a></div>` : ""}</div></div></div>`).join("")}</div>` : `<div class="note mt12">No messages yet. Say hello and confirm what you need on site.</div>`}
             <form data-action="job-message-send" class="mt14">
               <input type="hidden" id="jm-wo" value="${w.id}">
               <div class="field"><label for="jm-body">Your message</label><textarea id="jm-body" rows="3" placeholder="Type to ${esc(who)} about the job\u2026"></textarea></div>
@@ -6807,7 +7018,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
             ${s2.role === "contractor" ? `<div class="note">${icon("camera")} Use <b>Update customer</b> in Crew tools: the bar, the pictures and your written update land here, on the work order file and in the homeowner's portal at the same time.</div>` : `<div class="note">${icon("camera")} Crew progress photos show up here as soon as they are submitted. Admin and sales staff can open any picture full size.</div>`}
             ${reports.length ? `<div class="mt14">${reports.slice(0, 6).map((r) => {
         const crew = contractorById(r.contractorId);
-        const tiles = (r.photosData || []).map((src, i) => `<a href="${src}" target="_blank" rel="noopener" title="Open full size \xB7 ${esc((r.photos || [])[i] || "Progress photo")}"><img src="${src}" alt="Progress photo ${i + 1} for ${esc(w.id)}" loading="lazy"></a>`).join("");
+        const tiles = (r.photosData || []).map((src, i) => `<a href="${src}" target="_blank" rel="noopener" title="Open full size \xB7 ${esc((r.photos || [])[i] || "Progress photo")}"><img src="${src}" alt="Progress photo ${i + 1} for ${esc(w.id)}" loading="lazy" decoding="async"></a>`).join("");
         return `<div class="progress-report">
                 <div class="between"><div style="font-weight:600;font-size:15.2px">Day report${crew ? ` <span class="tiny dim">\xB7 ${esc(crew.company || crew.name)}</span>` : ""}</div><div class="tiny dim"><b class="num" style="color:var(--text)">${Math.max(0, Math.min(100, Number(r.pct) || 0))}%</b> \xB7 ${fmtDateTime(r.at)}</div></div>
                 <div class="bar lg mt10" role="progressbar" aria-valuenow="${Math.max(0, Math.min(100, Number(r.pct) || 0))}" aria-valuemin="0" aria-valuemax="100" aria-label="End-of-day completion"><span style="width:${Math.max(0, Math.min(100, Number(r.pct) || 0))}%"></span></div>
@@ -6944,7 +7155,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
               ${partnerPayVisible(get()) ? kv("Contract labour value", winningBid ? money(bidTotalValue(w, winningBid)) : "\u2014") : ""}
               ${partnerPayVisible(get()) ? kv("TSF account", `\u2022\u2022\u2022\u2022 ${esc(winner.last4)}`) : ""}
               ${partnerPayVisible(get()) ? kv("Crew payout", "Free \xB7 same day") : ""}
-              ${kv("Crew", partnerPayVisible(get()) ? `${winner.crew} workers \xB7 ${money(SUB_PER_SEAT)}/mo partner subscription` : `${winner.crew} workers`)}
+              ${kv("Crew", partnerPayVisible(get()) ? `${winner.crew} workers \xB7 ${money(partnerMonthlyFee(winner))}/mo partner crew plan` : `${winner.crew} workers`)}
               ${kv("Crew on the job", crewOnJob(w) ? esc(crewOnJob(w)) : "Not named")}
             </div>
             ${can("payouts") ? `<button class="btn viking block mt10" data-action="pay-crew">${icon("send")}Release a crew payment</button>` : ""}
@@ -7229,7 +7440,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         <div class="card">
           <div class="card-head"><h3>${icon("chat")}Conversation</h3><div class="right">${badge(`${messages.length} message${messages.length === 1 ? "" : "s"}`, "muted")}</div></div>
           <div class="chat">
-            ${messages.length ? messages.map((m) => `<div class="msg ${m.from === mySide ? "me" : ""}"><div><div class="who">${esc(m.author || (m.from === "customer" ? contact.name : winner.company || winner.name))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${esc(m.body)}${m.photoData ? `<div style="margin-top:8px"><a href="${m.photoData}" target="_blank" rel="noopener"><img src="${m.photoData}" alt="Picture in the message" style="max-width:240px;width:100%;border-radius:10px;border:1px solid var(--line)" loading="lazy"></a></div>` : ""}</div></div></div>`).join("") : `<div class="small muted">No messages yet. Say hello and confirm the first site visit.</div>`}
+            ${messages.length ? messages.map((m) => `<div class="msg ${m.from === mySide ? "me" : ""}"><div><div class="who">${esc(m.author || (m.from === "customer" ? contact.name : winner.company || winner.name))} \xB7 ${timeAgo(m.at)}</div><div class="bubble">${esc(m.body)}${m.photoData ? `<div style="margin-top:8px"><a href="${m.photoData}" target="_blank" rel="noopener"><img src="${m.photoData}" alt="Picture in the message" style="max-width:240px;width:100%;border-radius:10px;border:1px solid var(--line)" loading="lazy" decoding="async"></a></div>` : ""}</div></div></div>`).join("") : `<div class="small muted">No messages yet. Say hello and confirm the first site visit.</div>`}
           </div>
           ${isCustomer || isCrewSide ? `<form data-action="crew-chat-send" class="mt14">
             <input type="hidden" id="cc-wo" value="${esc(w.id)}">
@@ -7292,8 +7503,8 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       const selected = materialById(t.id, (w.lineChoice || w.matChoice || {})[m.id]) || m;
       return {
         ...m,
-        label: selected.label,
-        unit: selected.unit,
+        label: w.matLabel?.[m.id] || selected.label,
+        unit: w.matUnit?.[m.id] || selected.unit,
         cost: w.matCost?.[m.id] ?? selected.cost,
         qty: Math.max(0, w.matQty?.[m.id] ?? 0)
       };
@@ -7434,8 +7645,8 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
   };
   var measureJobRoofOnMap = async (w) => {
     /* tb870: measurements and materials change only from a picture taken by hand
-       in the work order builder and the Blueprint and 3D drawings are good button. */
-    toast("Use the roof camera", "Measurements and materials change only from a roof picture you take by hand. Open the work order builder, take the top view picture, press Use this photo, then press Blueprint and 3D drawings are good.", "warn");
+       in the work order builder and the Blueprint is good button. */
+    toast("Use the roof camera", "Measurements and materials change only from a roof picture you take by hand. Open the work order builder, take the top view picture, press Use this photo, then press Blueprint is good.", "warn");
   };
   var satelliteSaid = (m, trade, solarShare = 0.5) => {
     if (trade === "siding") return { title: "Siding measured from the satellite", sub: `${m.typeLabel} picked \xB7 ${numFmt(m.wallSqFt)} sq ft of wall \xB7 ${numFmt(m.perimeterFt)} ft around the building at ${m.wallHeightFt} ft high` };
@@ -7448,7 +7659,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const pitchNote = m.pitchSource === "calgary-3d" ? " (measured from the City 3D roof model)" : "";
     return { title: "Roof measured from the satellite", sub: `${m.typeLabel} picked \xB7 ${numFmt(m.footprintSqFt)} sq ft footprint \xB7 ${numFmt(m.roofSqFt)} sq ft roof at ${m.pitch}/12${pitchNote}` };
   };
-  var applySatelliteToDraft = (d, option, result) => {
+  var applySatelliteToDraft = (d, option, result, opts = {}) => {
     const trade = d.trade || "roofing";
     /* A fresh measurement is a fresh building, so any garage from the last house goes. */
     d.garage = null;
@@ -7467,7 +7678,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       at: (/* @__PURE__ */ new Date()).toISOString()
     };
     if (trade === "roofing") {
-      applyRoofChoice(d, option);
+      applyRoofChoice(d, option, opts);
       return;
     }
     d.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, Number(option.pitch) || d.pitch || 6));
@@ -7519,7 +7730,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     d._takeoffKey = `${trade}|${area}|${d.style || "lap"}|${d.product}`;
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
-  var applyRoofChoice = (d, option) => {
+  var applyRoofChoice = (d, option, opts = {}) => {
     const panel = panelFromLookup(option);
     d.roofPanels = [panel];
     d.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, Number(option.pitch) || d.pitch || 6));
@@ -7547,6 +7758,15 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     d.matCost = roofingMaterialCosts(d.product, finA.id);
     d._takeoffArea = t.roof.areaSqft;
     d._takeoffType = t.roof.type;
+    if (!opts.keepRate) {
+      /* A satellite measure autofills the starting rate for the city: $500 a square
+         in Medicine Hat and $600 in Calgary. The office can change it afterwards. */
+      d.rate = roofSatelliteStartRate(d.city, finA.id);
+      d.quoteTyped = false;
+      d.estimate = draftRoofEstimate(d);
+    } else if (!d.quoteTyped) {
+      d.estimate = draftRoofEstimate(d);
+    }
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
   var acceptWorkOrderTopView = (data, meta = {}) => {
@@ -7556,10 +7776,10 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     d.sitePhotos = { ...(d.sitePhotos || {}), top: { ...(meta || {}), data, at: meta.at || (/* @__PURE__ */ new Date()).toISOString(), good: false } };
     save();
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-    toast("Top view saved", "The picture is now the top view of the house on this work order. Check the blueprint and 3D drawings, then press Blueprint and 3D drawings are good to update the measurements and materials.", "ok");
+    toast("Top view saved", "The picture is now the top view of the house on this work order. Check the blueprint, then press Blueprint is good to update the measurements and materials.", "ok");
   };
   var applyWorkOrderBlueprint = (bp, meta = {}) => {
-    /* tb870: runs only when "Blueprint and 3D drawings are good" is pressed. */
+    /* tb870: runs only when "Blueprint is good" is pressed. */
     if (!bp || !Array.isArray(bp.ring) || bp.ring.length < 3) return false;
     captureDraft();
     const d = currentDraft();
@@ -7593,7 +7813,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     d.sitePhotos = { ...(d.sitePhotos || {}), top: { ...(meta || {}), blueprint: bp, good: true, goodAt, at: (meta && meta.at) || goodAt } };
     applySatelliteToDraft(d, option, { chosenId: option.id, trade, options: [option], addressLabel: option.addressLabel });
     save();
-    toast("Blueprint and 3D drawings are good", `Measurements and materials updated \xB7 ${numFmt(d.areaSqft)} sq ft${trade === "roofing" ? ` \xB7 ${numFmt(d.squares)} squares \xB7 ${numFmt(d.bundles)} bundles` : ""}`, "ok");
+    toast("Blueprint is good", `Measurements and materials updated \xB7 ${numFmt(d.areaSqft)} sq ft${trade === "roofing" ? ` \xB7 ${numFmt(d.squares)} squares \xB7 ${numFmt(d.bundles)} bundles` : ""}`, "ok");
     return true;
   };
   var newDraft = () => {
@@ -7604,6 +7824,9 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const econ = jobEconomics(estimate, base.bundles);
     return {
       trade: "roofing",
+      packageTier: "better",
+      packageCustom: false,
+      packagePlan: null,
       roofPanels: [],
       roofLookup: null,
       satellite: null,
@@ -7972,7 +8195,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         d._productKey = d.product;
         d._finishKey = finNow.id;
       }
-      d.estimate = pitchEstimate(d.bundles, d.rate, d.pitch);
+      d.estimate = draftRoofEstimate(d);
     } else {
       const key = `${trade}|${d.areaSqft}|${d.style || "lap"}|${d.product}`;
       if (key !== d._takeoffKey) {
@@ -8001,11 +8224,11 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const avgPrice = cityLabour ?? econ.perBundle;
     const autoOpen = auctionCeilingPrice(avgPrice);
     const listedField = getV("wo-listed") != null ? Number(getV("wo-listed")) : null;
-    const listedTyped = Boolean(document.getElementById("wo-listed")?.dataset?.priceTyped === "1");
+    const listedTyped = Boolean(document.getElementById("wo-listed")?.dataset?.priceTyped === "1") || d._labourAutoListed === null;
     d.listedPerBundle = listedTyped && listedField != null ? Math.max(0, listedField || 0) : autoOpen;
     d._labourAutoListed = listedTyped ? null : autoOpen;
     const reserveField = getV("wo-reserve") != null ? Number(getV("wo-reserve")) : null;
-    const reserveTyped = Boolean(document.getElementById("wo-reserve")?.dataset?.priceTyped === "1");
+    const reserveTyped = Boolean(document.getElementById("wo-reserve")?.dataset?.priceTyped === "1") || d._labourAutoReserve === null;
     const reserveDefault = auctionMinimumPrice(avgPrice);
     d.reservePerBundle = reserveTyped && reserveField != null ? Math.max(0, reserveField || 0) : reserveDefault;
     d._labourAutoReserve = reserveTyped ? null : reserveDefault;
@@ -8029,6 +8252,30 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     d.estimate = round2(calculated);
     return d.estimate;
   };
+  var draftPackageTier = (d) => typeof packageTierKey === "function" ? packageTierKey(d && d.packageTier) : "better";
+  /* The work order sold price follows the package ratio on the base rate. When the
+     final price is typed, quoteTyped holds that number instead. */
+  var draftPackageRatio = (d) => {
+    if (typeof quotePackagePlan !== "function" || typeof roofFinishOfJob !== "function") return 1;
+    const plan = quotePackagePlan("roofing", roofFinishOfJob(d).id, d.packagePlan);
+    const selected = plan.find((pk) => pk.key === draftPackageTier(d)) || plan[1];
+    return selected && selected.ratio ? selected.ratio : 1;
+  };
+  var draftRoofEstimate = (d) => {
+    const base = pitchEstimate(d.bundles, d.rate, d.pitch);
+    if (typeof quotePackagePlan !== "function" || typeof roofFinishOfJob !== "function") return base;
+    return round2(base * draftPackageRatio(d));
+  };
+  var draftPackagesFor = (d) => {
+    const trade = d.trade || "roofing";
+    if (trade !== "roofing" || typeof quotePackagesForEstimate !== "function") return null;
+    const fin = roofFinishOfJob(d);
+    const tier = draftPackageTier(d);
+    const matTotal = materialTotalOf(d.matQty || {}, d.matCost || {});
+    const fees = quoteFeesFor(matTotal);
+    const packages = quotePackagesForEstimate({ trade, finish: fin.id, packageTier: tier, estimate: d.estimate, packagePlan: d.packagePlan }, d.estimate, fees.procurement, fees.office);
+    return { plan: quotePackagePlan(trade, fin.id, d.packagePlan), packages, tier };
+  };
   var paintQuoteEconomics = (d) => {
     const trade = d.trade || "roofing";
     const t = tradeOf(trade);
@@ -8038,15 +8285,15 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     d.labourPerUnit = cityLabour ?? (trade === "solar" ? econ.perBundle : null);
     const listedField = document.getElementById("wo-listed");
     const reserveField = document.getElementById("wo-reserve");
-    const keepListed = Boolean(listedField?.dataset?.priceTyped === "1");
-    const keepReserve = Boolean(reserveField?.dataset?.priceTyped === "1");
-    if (!keepListed) {
+    const keepListed = Boolean(listedField?.dataset?.priceTyped === "1") || d._labourAutoListed === null;
+    const keepReserve = Boolean(reserveField?.dataset?.priceTyped === "1") || d._labourAutoReserve === null;
+    if (!keepListed && d._labourAutoListed !== null) {
       const auto = round2(auctionStartPrice(avgPrice, trade));
       d.listedPerBundle = auto;
       d._labourAutoListed = auto;
       if (listedField) listedField.value = String(auto);
     }
-    if (!keepReserve) {
+    if (!keepReserve && d._labourAutoReserve !== null) {
       const auto = round2(auctionReservePrice(avgPrice, trade, d.id || ""));
       d.reservePerBundle = auto;
       d._labourAutoReserve = auto;
@@ -8065,8 +8312,350 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     paint2("[data-wo-listing]", `${money(d.listedPerBundle)} / ${t.unit}`);
     paint2("[data-wo-reserve]", `${money(d.reservePerBundle)} / ${t.unit}`);
     paint2("[data-wo-sold]", money(d.estimate));
+    if (trade === "roofing") {
+      paint2("[data-wo-rate]", `${money(d.rate)} / square`);
+      paint2("[data-wo-effective]", `${money(effectiveRate(d.rate, d.pitch))} / square`);
+      paint2("[data-wo-pitchpremium]", `${pitchPremiumPct(d.pitch)}% \xB7 ${d.pitch}/12`);
+    }
     return { pool: econ.labor, avgPrice, listed: d.listedPerBundle, reserve: d.reservePerBundle };
   };
+  var woEditBtn = (attrs, label) => `<button type="button" class="btn xs ghost est-edit-btn" ${attrs} aria-label="Edit ${esc(String(label || "figure"))}">${icon("edit")}Edit</button>`;
+  var woFigField = (label, id, value, opts = {}) => `<label class="field"><span>${esc(label)}</span><input id="${id}" type="${opts.type || "number"}"${opts.type === "text" ? "" : ` min="${opts.min ?? 0}"${opts.max != null ? ` max="${opts.max}"` : ""} step="${opts.step ?? "0.01"}"`} value="${esc(String(value ?? ""))}"${opts.placeholder ? ` placeholder="${esc(opts.placeholder)}"` : ""}></label>`;
+  var wireWoFigureModal = (handler) => {
+    const form = document.querySelector("#modal-root [data-modal-form]");
+    if (!form) return;
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      handler();
+    });
+    form.addEventListener("click", (ev) => {
+      const useMath = ev.target.closest("[data-wo-fig-use-math]");
+      if (!useMath || typeof handler !== "function") return;
+      ev.preventDefault();
+      form.dataset.useMath = "1";
+      form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    });
+  };
+  var woDraftLines = (d) => {
+    const tr = tradeOf(d.trade || "roofing");
+    const finish = roofFinishOfJob(d);
+    const draftJob = { id: "DRAFT", title: d.title, areaSqft: d.areaSqft, roofType: d.roofType, pitch: d.pitch, product: d.product, finish: finish.id, wastePct: d.wastePct, roof: withRuns(d.roof, d.runs) };
+    const finishLines = tr.id === "roofing" ? takeoff(draftJob).lines : null;
+    const finishLineById = finishLines ? Object.fromEntries(finishLines.map((l) => [l.id, l])) : {};
+    const baseMaterials = tr.id === "roofing" ? MATERIALS.map((m) => finishLineById[m.id] ? { ...m, ...finishLineById[m.id] } : m) : tradeMaterials(tr.id);
+    return baseMaterials.map((m) => {
+      const override = d.matChoice?.[m.id];
+      const selected = (override ? materialById(tr.id, override) : null) || finishLineById[m.id] || m;
+      return {
+        ...m,
+        baseId: m.id,
+        catalogId: selected.id || m.id,
+        label: d.matLabel?.[m.id] || selected.label,
+        unit: d.matUnit?.[m.id] || selected.unit,
+        cost: d.matCost?.[m.id] ?? selected.cost,
+        qty: d.matQty?.[m.id] ?? 0
+      };
+    });
+  };
+  var recalcWoDraftTakeoff = (d) => {
+    d._manualTakeoff = true;
+    if ((d.trade || "roofing") === "roofing") {
+      const finD = roofFinishOfJob(d);
+      const t = takeoff({ id: "DRAFT", title: d.title, areaSqft: d.areaSqft, roofType: d.roofType, pitch: d.pitch, product: d.product, finish: finD.id });
+      d.roof = t.roof;
+      d.areaSqft = t.roof.areaSqft;
+      d.roofType = t.roof.type;
+      d.bundles = t.bundles;
+      d.squares = t.squares;
+      d.wastePct = Math.round(t.waste * 100);
+      d.matQty = t.matQty;
+      d.matCost = roofingMaterialCosts(d.product, finD.id);
+      d.matChoice = {};
+      d._takeoffArea = t.roof.areaSqft;
+      d._takeoffType = t.roof.type;
+      holdQuotePrice(d, draftRoofEstimate(d));
+    } else {
+      const tk = tradeEstimate({ trade: d.trade, areaSqft: d.areaSqft, product: d.product, style: d.style || "lap" });
+      d.bundles = tk.units;
+      d.squares = tk.squares;
+      d.wastePct = tk.wastePct;
+      d.matQty = Object.fromEntries(tk.materials.map((m) => [m.id, m.qty]));
+      d.matCost = Object.fromEntries(tk.materials.map((m) => [m.id, m.cost]));
+      holdQuotePrice(d, round2((d.trade === "siding" ? d.squares : d.bundles) * d.rate));
+      d._takeoffKey = `${d.trade}|${d.areaSqft}|${d.style || "lap"}|${d.product}`;
+    }
+  };
+  var woApplyMathEdit = (source, detail) => {
+    if (typeof closeModal === "function") {
+      try { closeModal(); } catch (err) {}
+    }
+    const d = currentDraft();
+    const econ = draftEcon(d);
+    const matTotal = materialTotalOf(d.matQty || {}, d.matCost || {});
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    toast(source || "Figures updated", `${detail ? `${detail} \xB7 ` : ""}AI math updated: materials ${money(matTotal)} \xB7 sold ${money(d.estimate)} \xB7 labour pool ${money(econ.labor)}`, "ok");
+  };
+  var woOpenFigureEditor = (kind, id = "") => {
+    if (typeof openModal !== "function") return;
+    const s2 = get();
+    if (!["sales", "admin"].includes(s2.role)) return toast("Office only", "Sales or an administrator edits work order figures.", "warn");
+    captureDraft();
+    const d = currentDraft();
+    const trId = d.trade || "roofing";
+    const tr = tradeOf(trId);
+    const titleFor = {
+      line: "Edit material price",
+      materials: "Edit material prices",
+      rate: `Edit base price / ${tr.unit}`,
+      takeoff: "Edit measured dimensions",
+      sold: "Edit sold price",
+      listed: `Edit highest rate / ${tr.unit}`,
+      reserve: `Edit lowest rate / ${tr.unit}`
+    };
+    const title = titleFor[kind] || "Edit figure";
+    const subtitle = "AI math recalculates every figure the moment you save.";
+    if (kind === "line") {
+      const line = woDraftLines(d).find((m) => m.baseId === id || m.id === id);
+      if (!line) return;
+      const baseId = line.baseId || line.id;
+      const chosenId = d.matChoice?.[baseId] || baseId;
+      const known = typeof catalogueFor === "function" && catalogueFor(tr.id).some((m) => m && m.id === chosenId);
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `<div class="grid g2">
+          ${woFigField("Material / line name", "wo-fig-name", line.label, { type: "text" })}
+          ${woFigField("Unit", "wo-fig-unit", line.unit, { type: "text" })}
+          ${woFigField("Quantity", "wo-fig-qty", line.qty, { min: 0, step: 1 })}
+          ${woFigField("Unit cost (CAD)", "wo-fig-cost", line.cost, { min: 0, step: 0.01 })}
+          ${woFigField("Line total (CAD)", "wo-fig-total", round2(num2(line.qty) * num2(line.cost)), { min: 0, step: 0.01 })}
+        </div>
+        <div class="tiny dim mt6">Change unit cost or change line total \u2014 the other one and the work order figures update together.</div>
+        ${known ? `<label class="checkline mt10"><input type="checkbox" id="wo-fig-save-supplier"> <span>Save this unit cost for <b>${esc(line.label)}</b> everywhere this material is priced (supplier prices, new estimates and work orders).</span></label>` : ""}
+        <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      const form = document.querySelector("#modal-root [data-modal-form]");
+      if (form) form.addEventListener("input", (ev) => {
+        const t = ev.target;
+        if (!t || !t.id) return;
+        const q = Math.max(0, num2(document.getElementById("wo-fig-qty")?.value, 0));
+        const c = Math.max(0, num2(document.getElementById("wo-fig-cost")?.value, 0));
+        if (t.id === "wo-fig-total") {
+          const tot = Math.max(0, num2(t.value, 0));
+          const cEl = document.getElementById("wo-fig-cost");
+          if (cEl && q > 0) cEl.value = String(round2(tot / q));
+        } else if (t.id === "wo-fig-qty" || t.id === "wo-fig-cost") {
+          const totEl = document.getElementById("wo-fig-total");
+          if (totEl) totEl.value = String(round2(q * c));
+        }
+      });
+      wireWoFigureModal(() => {
+        captureDraft();
+        const cur = currentDraft();
+        const name = String(document.getElementById("wo-fig-name")?.value || "").trim();
+        const unit = String(document.getElementById("wo-fig-unit")?.value || "").trim();
+        const qty = Math.max(0, num2(document.getElementById("wo-fig-qty")?.value, line.qty));
+        let cost = Math.max(0, num2(document.getElementById("wo-fig-cost")?.value, line.cost));
+        const totalRaw = String(document.getElementById("wo-fig-total")?.value ?? "").trim();
+        const initTotal = round2(num2(line.qty) * num2(line.cost));
+        if (totalRaw !== "" && Math.abs(num2(totalRaw, initTotal) - initTotal) > 0.004) cost = qty > 0 ? round2(Math.max(0, num2(totalRaw, 0)) / qty) : 0;
+        cur.matQty = cur.matQty || {};
+        cur.matCost = cur.matCost || {};
+        cur.matQty[baseId] = qty;
+        cur.matCost[baseId] = round2(cost);
+        cur.matLabel = cur.matLabel || {};
+        cur.matUnit = cur.matUnit || {};
+        if (name) cur.matLabel[baseId] = name; else delete cur.matLabel[baseId];
+        if (unit) cur.matUnit[baseId] = unit; else delete cur.matUnit[baseId];
+        cur._manualTakeoff = true;
+        const saveEverywhere = Boolean(document.getElementById("wo-fig-save-supplier")?.checked) && known && typeof setSupplierPrice === "function";
+        if (saveEverywhere) {
+          const owner = typeof supplierLineOwner === "function" ? supplierLineOwner(tr.id, chosenId) : "Other suppliers";
+          setSupplierPrice(tr.id, owner, chosenId, round2(cost));
+        }
+        woApplyMathEdit("Material line updated", `${name || line.label} \xB7 ${numFmt(qty)} \xD7 ${money(cost)} = ${money(round2(qty * cost))}${saveEverywhere ? " \xB7 saved for this material" : ""}`);
+      });
+      return;
+    }
+    if (kind === "materials") {
+      const lines = woDraftLines(d);
+      openModal({
+        title,
+        subtitle: "Change any material quantity or unit cost. All lines and totals update together.",
+        action: "",
+        wide: true,
+        body: `<div class="tbl-wrap"><table class="tbl compact"><thead><tr><th>Material</th><th class="r">Qty</th><th class="r">Unit cost (CAD)</th><th class="r">Line total</th></tr></thead><tbody>
+          ${lines.map((l) => `<tr data-wo-mat-row="${esc(l.baseId)}"><td><b>${esc(l.label)}</b><div class="tiny dim">${esc(l.unit)}</div></td><td class="r"><input data-wo-mat-qty="${esc(l.baseId)}" type="number" min="0" step="1" value="${l.qty}" style="width:82px;text-align:right" aria-label="${esc(`${l.label} quantity`)}"></td><td class="r"><input data-wo-mat-cost="${esc(l.baseId)}" type="number" min="0" step="0.01" value="${l.cost}" style="width:96px;text-align:right" aria-label="${esc(`${l.label} unit cost`)}"></td><td class="r num" data-wo-mat-line-total="${esc(l.baseId)}">${money(round2(l.qty * l.cost))}</td></tr>`).join("")}
+        </tbody></table></div>
+        <div class="between small mt8"><span class="muted">Materials subtotal</span><b data-wo-mat-modal-total>${money(materialTotalOf(Object.fromEntries(lines.map((l) => [l.baseId, l.qty])), Object.fromEntries(lines.map((l) => [l.baseId, l.cost]))))}</b></div>
+        <div class="tiny dim mt6">Line totals follow quantity \xD7 unit cost as you type. For a name, unit, line total or to save a supplier price, use Edit on that material line.</div>
+        <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save all &amp; update math</button></div>`
+      });
+      const modalForm = document.querySelector("#modal-root [data-modal-form]");
+      if (modalForm) modalForm.addEventListener("input", (ev) => {
+        const input = ev.target.closest("[data-wo-mat-qty],[data-wo-mat-cost]");
+        if (!input) return;
+        const rowId = input.getAttribute("data-wo-mat-qty") || input.getAttribute("data-wo-mat-cost");
+        let sum = 0;
+        lines.forEach((l) => {
+          const row = modalForm.querySelector(`[data-wo-mat-row="${CSS.escape(l.baseId)}"]`);
+          if (!row) return;
+          const q = Math.max(0, num2(row.querySelector("[data-wo-mat-qty]")?.value, 0));
+          const c = Math.max(0, num2(row.querySelector("[data-wo-mat-cost]")?.value, 0));
+          sum += q * c;
+          const cell = row.querySelector("[data-wo-mat-line-total]");
+          if (cell) cell.textContent = money(round2(q * c));
+        });
+        const tot = modalForm.querySelector("[data-wo-mat-modal-total]");
+        if (tot) tot.textContent = money(round2(sum));
+      });
+      wireWoFigureModal(() => {
+        captureDraft();
+        const cur = currentDraft();
+        cur.matQty = cur.matQty || {};
+        cur.matCost = cur.matCost || {};
+        let changed = 0;
+        lines.forEach((l) => {
+          const qEl = document.querySelector(`[data-wo-mat-qty="${CSS.escape(l.baseId)}"]`);
+          const cEl = document.querySelector(`[data-wo-mat-cost="${CSS.escape(l.baseId)}"]`);
+          if (!qEl || !cEl) return;
+          const qNow = Math.max(0, num2(qEl.value, l.qty));
+          const cNow = Math.max(0, num2(cEl.value, l.cost));
+          if (Math.abs(qNow - l.qty) > 0.0001 || Math.abs(cNow - l.cost) > 0.0001) changed += 1;
+          cur.matQty[l.baseId] = qNow;
+          cur.matCost[l.baseId] = round2(cNow);
+        });
+        cur._manualTakeoff = true;
+        woApplyMathEdit("Material figures updated", `${changed} line${changed === 1 ? "" : "s"} changed`);
+      });
+      return;
+    }
+    if (kind === "rate") {
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `${woFigField(tr.id === "roofing" ? "Installed base rate per square (CAD)" : `${tr.rateLabel} (CAD)`, "wo-fig-rate", d.rate, { min: 0, step: 0.01 })}
+          <div class="tiny dim mt6">The sold price, package prices, labour pool and auction defaults recalculate immediately.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      wireWoFigureModal(() => {
+        captureDraft();
+        const cur = currentDraft();
+        const n = Math.max(0, round2(num2(document.getElementById("wo-fig-rate")?.value, cur.rate)));
+        cur.rate = n;
+        cur._manualTakeoff = true;
+        if ((cur.trade || "roofing") === "roofing") {
+          cur.quoteTyped = false;
+          cur.estimate = draftRoofEstimate(cur);
+        } else {
+          cur.estimate = round2((cur.trade === "siding" ? cur.squares : cur.bundles) * cur.rate);
+        }
+        woApplyMathEdit("Base price updated", `${money(n)} / ${tr.unit}`);
+      });
+      return;
+    }
+    if (kind === "takeoff") {
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `<div class="grid g2">
+          ${woFigField(`Measured ${tr.titleLabel || tr.label.toLowerCase()} area (sq ft)`, "wo-fig-area", d.areaSqft, { min: trId === "roofing" ? 100 : measureMinimum(trId), step: 1 })}
+          ${trId === "roofing" ? woFigField("Roof pitch (rise per 12)", "wo-fig-pitch", num2(d.pitch, 6), { min: PITCH_MIN, max: PITCH_MAX, step: 0.1 }) : ""}
+          ${trId === "roofing" ? `<label class="field"><span>Roof type</span><select id="wo-fig-rooftype">${ROOF_TYPES.map((t) => `<option value="${esc(t.id)}"${String(d.roofType || "gable") === t.id ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select></label>` : ""}
+        </div>
+        <div class="tiny dim mt6">Material quantities, squares, bundles, labour pool and totals recalculate immediately. Custom material prices on this takeoff are rebuilt from the supplier list.</div>
+        <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      wireWoFigureModal(() => {
+        captureDraft();
+        const cur = currentDraft();
+        const minArea = trId === "roofing" ? 100 : measureMinimum(trId);
+        cur.areaSqft = Math.max(minArea, Math.round(num2(document.getElementById("wo-fig-area")?.value, cur.areaSqft || minArea)));
+        if (trId === "roofing") {
+          cur.pitch = clamp(round2(num2(document.getElementById("wo-fig-pitch")?.value, cur.pitch || 6)), PITCH_MIN, PITCH_MAX);
+          cur.roofType = String(document.getElementById("wo-fig-rooftype")?.value || cur.roofType || "gable");
+        }
+        const pitchOut = (cur.trade || "roofing") === "roofing" ? ` \xB7 ${cur.pitch}/12 \xB7 ${cur.roofType}` : "";
+        recalcWoDraftTakeoff(cur);
+        woApplyMathEdit("Measured dimensions updated", `${numFmt(cur.areaSqft)} sq ft${pitchOut}`);
+      });
+      return;
+    }
+    if (kind === "sold") {
+      const autoSold = tr.id === "roofing" ? draftRoofEstimate(d) : round2((d.trade === "siding" ? d.squares : d.bundles) * d.rate);
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `${woFigField("Final sold price before GST (CAD)", "wo-fig-sold", d.estimate, { min: 0, step: 1, placeholder: money(autoSold) })}
+          <div class="tiny dim mt6">Type a sold price to hold it, or use the takeoff math. Tiger Striped, sales commission, materials share, labour pool and auction defaults recalculate immediately.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button><button class="btn ghost" type="button" data-wo-fig-use-math="sold">${icon("settings")}Use takeoff math</button></div>`
+      });
+      wireWoFigureModal(() => {
+        captureDraft();
+        const cur = currentDraft();
+        const form = document.querySelector("#modal-root [data-modal-form]");
+        if (form?.dataset.useMath === "1") {
+          cur.quoteTyped = false;
+          cur.estimate = (cur.trade || "roofing") === "roofing" ? draftRoofEstimate(cur) : round2((cur.trade === "siding" ? cur.squares : cur.bundles) * cur.rate);
+          woApplyMathEdit("Sold price back on the takeoff math", `${money(cur.estimate)} before GST`);
+          return;
+        }
+        const n = Math.max(0, round2(num2(document.getElementById("wo-fig-sold")?.value, cur.estimate)));
+        cur.quoteTyped = true;
+        cur.estimate = n;
+        if ((cur.trade || "roofing") === "roofing") {
+          const sq = squaresFor(cur.bundles);
+          const mult = pitchMultiplier(cur.pitch);
+          const pkgRatio = draftPackageRatio(cur);
+          if (sq > 0 && mult > 0) cur.rate = round2(cur.estimate / (sq * mult * (pkgRatio || 1)));
+        }
+        woApplyMathEdit("Sold price updated", `${money(n)} before GST`);
+      });
+      return;
+    }
+    if (kind === "listed" || kind === "reserve") {
+      const econ = draftEcon(d);
+      const current = kind === "listed" ? (Number(d.listedPerBundle) || econ.perBundle) : (Number(d.reservePerBundle) || auctionReservePrice(econ.perBundle, trId));
+      openModal({
+        title,
+        subtitle,
+        action: "",
+        body: `${woFigField(kind === "listed" ? `Highest rate / ${tr.unit} (CAD)` : `Lowest rate / ${tr.unit} (CAD)`, "wo-fig-auction", current, { min: 0, step: 0.01 })}
+          <div class="tiny dim mt6">${kind === "listed" ? "Published on the auction feed as the highest rate." : "Hidden from partners. A bid under this floor loses."} The work order figures update immediately.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      wireWoFigureModal(() => {
+        captureDraft();
+        const cur = currentDraft();
+        const n = Math.max(0, round2(num2(document.getElementById("wo-fig-auction")?.value, current)));
+        if (kind === "listed") {
+          cur.listedPerBundle = n;
+          cur._labourAutoListed = null;
+          const el = document.getElementById("wo-listed");
+          if (el) el.dataset.priceTyped = "1";
+          woApplyMathEdit("Highest rate updated", `${money(n)} / ${tr.unit}`);
+        } else {
+          cur.reservePerBundle = n;
+          cur._labourAutoReserve = null;
+          const el = document.getElementById("wo-reserve");
+          if (el) el.dataset.priceTyped = "1";
+          woApplyMathEdit("Lowest rate updated", `${money(n)} / ${tr.unit}`);
+        }
+      });
+      return;
+    }
+  };
+  document.addEventListener("click", (e) => {
+    const editBtn = e.target && e.target.closest ? e.target.closest("[data-wo-edit-mat],[data-wo-edit-figure]") : null;
+    if (!editBtn || !document.querySelector("[data-wo-materials]")) return;
+    if (editBtn.hasAttribute("data-wo-edit-mat")) woOpenFigureEditor("line", editBtn.getAttribute("data-wo-edit-mat"));
+    else woOpenFigureEditor(editBtn.getAttribute("data-wo-edit-figure"));
+  });
   var draftPhotoRecords = (d) => (d.measurePhotosData || []).map((data, i) => ({ name: (d.measurePhotos || [])[i] || `Site photo ${i + 1}`, data })).filter((p) => p.data);
   /* The two pictures that go on the sheet and on the auction: the front of the house, and
      the roof from above. Either one can come off a phone camera or the photo library. */
@@ -8114,21 +8703,19 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const plan = woRoofDrawPlan(w);
     return plan ? roofDrawImages(plan) : null;
   };
-  /* The three pictures of the roof for the auction and the job page: the satellite view
-     is the main picture, with the dimensioned blueprint and the 3D drawing beside it. */
+  /* The two pictures of the roof for the auction and the job page: the satellite view
+     is the main picture, with the dimensioned blueprint beside it. */
   var auctionPicturesHtml = (w, opts = {}) => {
     const top = sitePhotoSrc(w.sitePhotos, "top");
     const street = sitePhotoSrc(w.sitePhotos, "street");
     const draw = woRoofDrawImages(w);
     const bp = draw && draw.plan ? draw.plan.data || "" : "";
-    const three = draw && draw.roof3d ? draw.roof3d.data || "" : "";
-    const mainSrc = top || bp || three || street;
+    const mainSrc = top || bp || street;
     if (!mainSrc) return "";
-    const mainLabel = top ? "Satellite view of the roof" : bp ? "Roof blueprint" : three ? "3D roof drawing" : "Street front";
+    const mainLabel = top ? "Satellite view of the roof" : bp ? "Roof blueprint" : "Street front";
     const thumbs = [];
     if (top && top !== mainSrc) thumbs.push({ src: top, label: "Satellite view" });
     if (bp && bp !== mainSrc) thumbs.push({ src: bp, label: "Roof blueprint" });
-    if (three && three !== mainSrc) thumbs.push({ src: three, label: "3D roof drawing" });
     if (!thumbs.length && mainSrc === top) {
       /* Jobs that only carry the satellite top view keep the single main picture. */
       const img = `<img src="${mainSrc}" alt="Top view of the house at ${esc(w.address)}" loading="lazy" decoding="async"><span class="tiny dim">Top view of house</span>`;
@@ -8139,16 +8726,14 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       ${thumbs.length ? `<div class="auction-thumbs">${thumbs.map((t) => `<figure><img src="${t.src}" alt="${esc(t.label)} at ${esc(w.address || "the property")}" loading="lazy" decoding="async"><figcaption>${esc(t.label)}</figcaption></figure>`).join("")}</div>` : ""}
     </div>`;
   };
-  /* The dimensioned blueprint and the 3D roof drawing under the job's site photos. */
+  /* The dimensioned blueprint under the job's site photos. */
   var woDrawingsHtml = (w) => {
     const draw = woRoofDrawImages(w);
     const bp = draw && draw.plan ? draw.plan.data || "" : "";
-    const three = draw && draw.roof3d ? draw.roof3d.data || "" : "";
-    if (!bp && !three) return "";
+    if (!bp) return typeof atlasWoCardHtml === "function" ? atlasWoCardHtml(w) : "";
     const pitch = pitchLabel(w);
     return `<div class="site-drawings">
-      ${bp ? `<figure><img src="${bp}" alt="Roof blueprint with dimensions for ${esc(w.address || "the job")}" loading="lazy" decoding="async"><figcaption><b>Roof blueprint</b> \xB7 ${esc(pitch)} pitch \xB7 every side dimensioned in ft-in</figcaption></figure>` : ""}
-      ${three ? `<figure><img src="${three}" alt="3D roof drawing for ${esc(w.address || "the job")}" loading="lazy" decoding="async"><figcaption><b>3D roof drawing</b> \xB7 ${esc(pitch)} pitch \xB7 drawn from the measured roof</figcaption></figure>` : ""}
+      <figure><img src="${bp}" alt="Roof blueprint with dimensions for ${esc(w.address || "the job")}" loading="lazy" decoding="async"><figcaption><b>Roof blueprint</b> \xB7 ${esc(pitch)} pitch \xB7 every side dimensioned in ft-in</figcaption></figure>
     </div>${typeof atlasWoCardHtml === "function" ? atlasWoCardHtml(w) : ""}`;
   };
   var sitePhotoSlotHtml = (kind, label, sitePhotos = {}, woId = "", variant = "wo") => {
@@ -8808,17 +9393,107 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       e.target.dataset.priceTyped = "1";
       return;
     }
+    if (e.target.matches("#wo-rate")) {
+      if (!document.querySelector("[data-wo-materials]")) return;
+      const d = currentDraft();
+      if ((d.trade || "roofing") !== "roofing") return;
+      const n4 = Number(e.target.value);
+      if (Number.isFinite(n4) && n4 >= 0) d.rate = round2(n4);
+      d.quoteTyped = false;
+      d.estimate = draftRoofEstimate(d);
+      const estInput = document.getElementById("wo-estimate");
+      if (estInput) {
+        estInput.value = String(d.estimate);
+        delete estInput.dataset.quoteTyped;
+      }
+      document.querySelectorAll("[data-wo-sold]").forEach((el) => {
+        el.textContent = money(d.estimate);
+      });
+      paintQuoteEconomics(d);
+      return;
+    }
     if (!e.target.matches("#wo-estimate")) return;
     if (!document.querySelector("[data-wo-materials]")) return;
     const d = currentDraft();
     const n4 = Number(e.target.value);
     d.quoteTyped = true;
     e.target.dataset.quoteTyped = "1";
-    if (Number.isFinite(n4) && n4 >= 0) d.estimate = round2(n4);
+    if (Number.isFinite(n4) && n4 >= 0) {
+      d.estimate = round2(n4);
+      if ((d.trade || "roofing") === "roofing") {
+        const sq = squaresFor(d.bundles);
+        const mult = pitchMultiplier(d.pitch);
+        const pkgRatio = draftPackageRatio(d);
+        if (sq > 0 && mult > 0) d.rate = round2(d.estimate / (sq * mult * (pkgRatio || 1)));
+        const rateInput = document.getElementById("wo-rate");
+        if (rateInput) rateInput.value = String(d.rate);
+      }
+    }
     document.querySelectorAll("[data-wo-sold]").forEach((el) => {
       el.textContent = money(d.estimate);
     });
     paintQuoteEconomics(d);
+  });
+  document.addEventListener("click", (e) => {
+    if (!document.querySelector("[data-wo-materials]")) return;
+    const pkgBtn = e.target.closest("[data-wo-package]");
+    const toggleBtn = e.target.closest("[data-wo-pkg-toggle]");
+    if (!pkgBtn && !toggleBtn) return;
+    captureDraft();
+    const d = currentDraft();
+    const fin = roofFinishOfJob(d);
+    if (toggleBtn) {
+      if (d.packageCustom) {
+        d.packageCustom = false;
+        d.packagePlan = null;
+      } else {
+        const defaultPlan = quotePackagePlan("roofing", fin.id);
+        d.packageCustom = true;
+        d.packagePlan = Object.fromEntries(defaultPlan.map((pk) => [pk.key, pk.product]));
+        const current = defaultPlan.find((pk) => pk.key === draftPackageTier(d)) || defaultPlan[1];
+        if (current && current.product) {
+          d.product = current.product;
+          d.colour = defaultColour("roofing", d.product);
+          d.matCost = roofingMaterialCosts(d.product, fin.id);
+        }
+      }
+      if (!d.quoteTyped) d.estimate = draftRoofEstimate(d);
+    } else if (pkgBtn) {
+      const key = packageTierKey(pkgBtn.getAttribute("data-wo-package"));
+      const plan = quotePackagePlan("roofing", fin.id, d.packagePlan);
+      const chosen = plan.find((pk) => pk.key === key);
+      if (!chosen) return;
+      d.packageTier = key;
+      if (chosen.product) {
+        d.product = chosen.product;
+        d.colour = defaultColour("roofing", d.product);
+        d.matCost = roofingMaterialCosts(d.product, fin.id);
+      }
+      d.quoteTyped = false;
+      const estEl = document.getElementById("wo-estimate");
+      if (estEl) delete estEl.dataset.quoteTyped;
+      d.estimate = draftRoofEstimate(d);
+    }
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  document.addEventListener("change", (e) => {
+    const pkgSel = e.target.closest("[data-wo-pkg-brand]");
+    if (!pkgSel || !document.querySelector("[data-wo-materials]")) return;
+    captureDraft();
+    const d = currentDraft();
+    const fin = roofFinishOfJob(d);
+    const tierKey = packageTierKey(pkgSel.getAttribute("data-wo-pkg-brand"));
+    const defaultPlan = quotePackagePlan("roofing", fin.id);
+    const seeded = normalizePackagePlan(d.packagePlan) || Object.fromEntries(defaultPlan.map((pk) => [pk.key, pk.product]));
+    d.packageCustom = true;
+    d.packagePlan = { ...seeded, [tierKey]: pkgSel.value };
+    if (draftPackageTier(d) === tierKey) {
+      d.product = pkgSel.value;
+      d.colour = defaultColour("roofing", d.product);
+      d.matCost = roofingMaterialCosts(d.product, fin.id);
+    }
+    if (!d.quoteTyped) d.estimate = draftRoofEstimate(d);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   document.addEventListener("change", (e) => {
     const root = e.target.closest("[data-spick]");
@@ -8831,7 +9506,10 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       d.finish = fin.id;
       d.product = roofFinishDefaultBrand(fin.id);
       d.colour = defaultColour(d.trade, d.product);
-      d.rate = Math.round(cityBaseRate(d.city || "Calgary") * roofFinishRateFactor(fin.id) * 100) / 100;
+      d.packageTier = "better";
+      d.packageCustom = false;
+      d.packagePlan = null;
+      d.rate = d.satellite ? roofSatelliteStartRate(d.city, fin.id) : Math.round(cityBaseRate(d.city || "Calgary") * roofFinishRateFactor(fin.id) * 100) / 100;
       const t = takeoff({ id: "DRAFT", title: d.title, areaSqft: d.areaSqft, roofType: d.roofType, pitch: d.pitch, product: d.product, finish: fin.id });
       d.bundles = t.bundles;
       d.squares = t.squares;
@@ -8843,7 +9521,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       d._takeoffType = t.roof.type;
       d._finishKey = fin.id;
       d._productKey = d.product;
-      holdQuotePrice(d, pitchEstimate(d.bundles, d.rate, d.pitch));
+      holdQuotePrice(d, draftRoofEstimate(d));
       window.dispatchEvent(new HashChangeEvent("hashchange"));
       return;
     }
@@ -8854,7 +9532,12 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       d.finish = fin.id;
       if (!roofFinishBrandList(fin.id).some((b) => b.value === d.product)) d.product = roofFinishDefaultBrand(fin.id);
       d.colour = defaultColour(d.trade, d.product);
-      if ((d.trade || "roofing") === "roofing") d.matCost = roofingMaterialCosts(d.product, fin.id);
+      if ((d.trade || "roofing") === "roofing") {
+        d.matCost = roofingMaterialCosts(d.product, fin.id);
+        d.packageTier = typeof quotePackageTierForProduct === "function" ? quotePackageTierForProduct("roofing", fin.id, d.product) : "better";
+        if (d.packageCustom && d.packagePlan) d.packagePlan = { ...(normalizePackagePlan(d.packagePlan) || {}), [d.packageTier]: d.product };
+        if (!d.quoteTyped) d.estimate = draftRoofEstimate(d);
+      }
       window.dispatchEvent(new HashChangeEvent("hashchange"));
       return;
     }
@@ -9429,13 +10112,14 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       fileName: `${String(app.company || app.contact).toLowerCase().replace(/[^a-z0-9]+/g, "-")}-sales-associate-agreement.pdf`,
       ...pdf,
       typeLabel: "Sales associate agreement",
+      ...(signedAt && signature ? { signature: signatureRecordFor({ name: signature, at: signedAt, role: (typeof get === "function" && get().role) || "office", email: (typeof currentPersona === "function" && currentPersona().email) || "", method: onBehalf2 ? "In-app typed name \xB7 office on behalf" : "In-app typed name \xB7 office", agreed: "Agreement terms read; agreement box ticked", onBehalf: onBehalf2 || void 0, text: body }) } : {}),
       woId: "",
       job: "",
       customer: app.company || app.contact,
       by: signature || "Awaiting signature",
       at: signedAt || (/* @__PURE__ */ new Date()).toISOString(),
       status: signedAt ? "Active" : "Awaiting signature",
-      note: signedAt ? `Signed by ${signature} on ${fmtDateTime(signedAt)} \xB7 ${money(SALES_SEAT)}/mo seat \xB7 8% commission${onBehalf2 ? ` \xB7 on behalf by ${onBehalf2.by}` : ""}` : `Awaiting signature \xB7 ${money(SALES_SEAT)}/mo seat \xB7 8% commission`
+      note: signedAt ? `Signed by ${signature} on ${fmtDateTime(signedAt)} \xB7 sales team seat plan \xB7 8% commission${onBehalf2 ? ` \xB7 on behalf by ${onBehalf2.by}` : ""}` : `Awaiting signature \xB7 sales team seat plan \xB7 8% commission`
     };
   };
   var foremanContractText = (app, ref, signature, signedAt, onBehalf2 = null) => foremanAgreementText(app, ref, signature, signedAt, onBehalf2);
@@ -9449,13 +10133,14 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       fileName: `${String(app.company || app.contact).toLowerCase().replace(/[^a-z0-9]+/g, "-")}-foreman-contractor-agreement.pdf`,
       ...pdf,
       typeLabel: "Partner subcontractor agreement",
+      ...(signedAt && signature ? { signature: signatureRecordFor({ name: signature, at: signedAt, role: (typeof get === "function" && get().role) || "office", email: (typeof currentPersona === "function" && currentPersona().email) || "", method: onBehalf2 ? "In-app typed name \xB7 office on behalf" : "In-app typed name \xB7 office", agreed: "Agreement terms read; agreement box ticked", onBehalf: onBehalf2 || void 0, text: body }) } : {}),
       woId: "",
       job: "",
       customer: app.company || app.contact,
       by: signature || "Awaiting signature",
       at: signedAt || (/* @__PURE__ */ new Date()).toISOString(),
       status: signedAt ? "Active" : "Awaiting signature",
-      note: signedAt ? `Signed by ${signature} on ${fmtDateTime(signedAt)} \xB7 ${app.company || ""} \xB7 ${money(SUB_PER_SEAT)}/mo partner subscription${onBehalf2 ? ` \xB7 on behalf by ${onBehalf2.by}` : ""}` : `Awaiting signature \xB7 ${app.company || ""} \xB7 ${money(SUB_PER_SEAT)}/mo partner subscription`
+      note: signedAt ? `Signed by ${signature} on ${fmtDateTime(signedAt)} \xB7 ${app.company || ""} \xB7 ${partnerSeatPlanText({ crew: app.crew })}${onBehalf2 ? ` \xB7 on behalf by ${onBehalf2.by}` : ""}` : `Awaiting signature \xB7 ${app.company || ""} \xB7 ${partnerSeatPlanText({ crew: app.crew })}`
     };
   };
   function contractorAgreement(param) {
@@ -10085,8 +10770,8 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         ...m,
         baseId: m.id,
         catalogId: selected.id || m.id,
-        label: selected.label,
-        unit: selected.unit,
+        label: d.matLabel?.[m.id] || selected.label,
+        unit: d.matUnit?.[m.id] || selected.unit,
         cost: d.matCost?.[m.id] ?? selected.cost,
         qty
       };
@@ -10230,13 +10915,13 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
                 <div class="tiny dim" style="margin-top:5px">Rise over 12 inches of run \xB7 <span data-wo-pitchhint>${pitchPremiumPct(d.pitch)}% pitch premium</span></div>
               </div>` : ""}
               ${tr.id === "siding" ? field({ label: "Siding style", id: "wo-style", type: "select", buttons: true, options: SIDING_STYLES.map((x) => ({ value: x.id, label: `${x.label} \xB7 ${Math.round(x.waste * 100)}% waste`, selected: x.id === (d.style || "lap") })), hint: "Shake and board & batten waste more than straight lap" }) : ""}
-              ${field({ label: tr.id === "roofing" ? "Installed rate per square (CAD)" : tr.rateLabel, id: "wo-rate", type: "number", value: String(d.rate), min: String(rateMin), max: String(rateMax), step: "any", hint: tr.id === "roofing" ? `${finish.label} (#${finish.rank}, ${finish.score.toFixed(1)}/10) \xB7 ${cityRateInfo(d.city).fallback ? "Calgary baseline" : `${esc(d.city)} 2026 rate`} scaled \xD7${roofFinishRateFactor(finish.id)} for this finish \xB7 typical range ${money(finish.pricing.low)}\u2013${money(finish.pricing.high)} per square` : `${esc(d.city)} installed ${money(cityTradeRate(tr.id, d.city, d.product))} per ${tr.unit} \xB7 crew labour ${money(labourForDraft(tr.id, d.city, d.product, d.estimate, d.bundles, materialTotalOf(d.matQty, d.matCost)))} \u2014 resets when you change city or ${tr.id === "stone" ? "stone type" : tr.id === "solar" ? "panel line" : tr.id === "hvac" ? "system line" : tr.id === "electrical" ? "service line" : tr.id === "plumbing" ? "pipe and heater line" : tr.id === "steam" ? "hydronic line" : tr.id === "carpentry" ? "framing scope" : tr.id === "drywall" ? "board type and finish level" : tr.id === "welding" ? "process and material" : "siding line"}` })}
-              ${field({ label: "Final quote price (CAD)", id: "wo-estimate", type: "number", value: String(d.estimate), min: "0", step: "any", attrs: d.quoteTyped ? 'data-quote-typed="1"' : "", hint: d.quoteTyped ? "Typed by hand - this is the price on the quote, contract and invoice" : "Editable - following the takeoff; type a price to quote a different number" })}
+              ${field({ label: tr.id === "roofing" ? "Installed rate per square (CAD)" : tr.rateLabel, id: "wo-rate", type: "number", value: String(d.rate), min: String(rateMin), max: String(rateMax), step: "any", hint: tr.id === "roofing" ? `${finish.label} (#${finish.rank}, ${finish.score.toFixed(1)}/10) \xB7 ${d.satellite ? `satellite starting rate ${money(roofSatelliteStartRate(d.city, finish.id))}/square in ${esc(d.city)} \xB7 editable` : `${cityRateInfo(d.city).fallback ? "Calgary baseline" : `${esc(d.city)} 2026 rate`} scaled \xD7${roofFinishRateFactor(finish.id)} for this finish`} \xB7 typical range ${money(finish.pricing.low)}\u2013${money(finish.pricing.high)} per square` : `${esc(d.city)} installed ${money(cityTradeRate(tr.id, d.city, d.product))} per ${tr.unit} \xB7 crew labour ${money(labourForDraft(tr.id, d.city, d.product, d.estimate, d.bundles, materialTotalOf(d.matQty, d.matCost)))} \u2014 resets when you change city or ${tr.id === "stone" ? "stone type" : tr.id === "solar" ? "panel line" : tr.id === "hvac" ? "system line" : tr.id === "electrical" ? "service line" : tr.id === "plumbing" ? "pipe and heater line" : tr.id === "steam" ? "hydronic line" : tr.id === "carpentry" ? "framing scope" : tr.id === "drywall" ? "board type and finish level" : tr.id === "welding" ? "process and material" : "siding line"}` })}
+              ${field({ label: "Final quote price before GST (CAD)", id: "wo-estimate", type: "number", value: String(d.estimate), min: "0", step: "any", attrs: d.quoteTyped ? 'data-quote-typed="1"' : "", hint: d.quoteTyped ? "Typed by hand - this is the price before GST on the quote, contract and invoice" : "Editable - following the takeoff; type the price before GST and the rate per square works back from it" })}
               ${d.quoteTyped ? `<div class="field"><span>Quote price</span><div class="flex gap8" style="height:42px;align-items:center"><button class="btn xs subtle" type="button" data-action="wo-quote-reset">Back to the calculated price</button></div></div>` : ""}
               ${field({ label: `Highest rate / ${tr.unit} (CAD)`, id: "wo-listed", type: "number", value: String(listed), min: "0", step: "any", hint: tr.id === "roofing" ? `Highest rate per ${tr.unit} \u2014 calculated from overhead, editable` : tr.id === "solar" ? "Highest rate per kW \u2014 the labour pool this array can pay, editable" : tr.id === "drywall" ? `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} board and finishing crew rate for this scope, editable` : tr.id === "welding" ? `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} welding crew rate for this process, editable` : tr.id === "carpentry" ? `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} framing crew rate for this scope, editable` : tr.id === "steam" ? `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} pipefitting crew rate for this line, editable` : tr.id === "plumbing" ? `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} plumbing crew rate for this line, editable` : tr.id === "electrical" ? `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} electrical crew rate for this line, editable` : tr.id === "hvac" ? `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} mechanical crew rate for this line, editable` : `Highest rate per ${tr.unit} \u2014 the ${esc(d.city)} crew rate for this line, editable` })}
               ${field({ label: `Lowest rate / ${tr.unit} (CAD)`, id: "wo-reserve", type: "number", value: String(reserve), min: "0", step: "any", hint: `Hidden from partners \u2014 the office floor for this job. A bid under it loses; the lowest bid at or above it wins. Defaults to 80% of the highest rate.` })}
               <div class="field"><span>Auction defaults</span><div class="flex gap8" style="height:42px;align-items:center"><button class="btn xs subtle" type="button" data-action="wo-auction-reset">Reset to labour price</button></div></div>
-              <div class="field"><span>Derived</span><div class="flex gap8" style="height:42px;align-items:center"><button class="btn xs subtle" type="button" data-action="wo-derive">${icon("settings")}Recalculate materials</button></div></div>
+              <div class="field"><span>Derived</span><div class="flex gap8 wrap" style="min-height:42px;align-items:center"><button class="btn xs subtle" type="button" data-action="wo-derive">${icon("settings")}Recalculate materials</button><button class="btn xs ghost" type="button" data-action="wo-ai-refresh" data-wo-ai-refresh>${icon("spark")}AI math refresh</button></div></div>
               <div class="field">
                 <span>${tr.id === "roofing" ? "Roof measurement photos" : "Measurement photos"}</span>
                 <div class="btn-row">
@@ -10270,7 +10955,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
                   <input id="mat-${m.baseId}" value="${m.qty}" inputmode="numeric" aria-label="${esc(m.label)} quantity">
                   <button type="button" data-action="mat-inc" data-id="${m.baseId}" aria-label="Increase ${esc(m.label)}">+</button>
                 </div>
-                <div class="m-cost">${money(m.cost)}</div>
+                <div class="m-cost"><span>${money(m.cost)}</span>${woEditBtn(`data-wo-edit-mat="${esc(m.baseId)}"`, `${m.label} material price`)}</div>
                 <div class="m-total">${money(m.qty * m.cost)}</div>
               </div>`;
       }).join("")}
@@ -10282,27 +10967,49 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
             ${(d.equipment || []).length ? `<div class="spick-chips">${d.equipment.map((name, i) => `<span class="spick-chip">${esc(name)}<button type="button" data-wo-equip-remove="${i}" aria-label="Remove ${esc(name)}">\xD7</button></span>`).join("")}</div>` : ""}
 
             <div class="receipt mt14">
-              <div class="kv"><span class="k">Materials subtotal</span><span class="v" data-wo-mattotal>${money(matTotal)}</span></div>
-              <div class="kv"><span class="k">Base price / ${tr.id === "roofing" ? "square" : tr.unit}</span><span class="v" data-wo-rate>${money(d.rate)} / ${tr.id === "roofing" ? "square" : tr.unit}</span></div>
-              ${tr.id === "roofing" ? `<div class="kv"><span class="k">Pitch premium</span><span class="v" data-wo-pitchpremium>${pitchPremiumPct(d.pitch)}% \xB7 ${d.pitch}/12</span></div>
-              <div class="kv"><span class="k">Effective price / square</span><span class="v" data-wo-effective>${money(effectiveRate(d.rate, d.pitch))} / square</span></div>` : ""}
-              <div class="kv"><span class="k">${tr.id === "hvac" ? "Conditioned floor area (sq ft)" : tr.id === "steam" ? "Heated floor area (sq ft)" : tr.id === "carpentry" ? "Floor area framed (sq ft)" : tr.id === "drywall" ? "Drywall area (sq ft)" : tr.id === "welding" ? "Weld length (inches)" : tr.id === "electrical" || tr.id === "plumbing" ? "Finished floor area (sq ft)" : tr.id === "roofing" ? "Measured roof area" : tr.id === "siding" ? "Siding area (sq ft)" : tr.id === "solar" ? "Usable roof area (sq ft)" : "Stone area (sq ft)"}</span><span class="v" data-wo-area>${numFmt(d.areaSqft)} sq ft</span></div>
-              <div class="kv"><span class="k">${tr.id === "hvac" || tr.id === "electrical" || tr.id === "plumbing" || tr.id === "steam" || tr.id === "carpentry" || tr.id === "drywall" || tr.id === "welding" ? "System size" : tr.id === "roofing" ? "Roof squares with waste" : tr.id === "siding" ? "Squares with waste" : tr.id === "solar" ? "Array size" : "Stone area with waste"}</span><span class="v" data-wo-squares>${tr.id === "stone" ? `${numFmt(d.bundles)} sq ft` : tr.id === "solar" ? `${(Number(d.bundles) || 0).toFixed(1)} kW DC \xB7 ${numFmt(d.matQty?.solarPanel || Math.round(d.bundles * 1e3 / 450))} panels` : tr.id === "hvac" ? `${(Number(d.bundles) || 0).toFixed(1)} tons \xB7 ${numFmt(hvacFurnaceBtu(d.areaSqft) / 1e3)}k BTU \xB7 ${numFmt(d.matQty?.hvacRegister || Math.round((d.areaSqft || 2e3) / 165))} supply runs` : tr.id === "steam" ? `${numFmt(d.bundles)} zones \xB7 ${String(d.product || "").split(" \xB7 ")[0] || "hydronic"}` : tr.id === "carpentry" ? `${numFmt(d.areaSqft)} sq ft framed \xB7 ${String(d.product || "").split(" \xB7 ")[0] || "framing"}` : tr.id === "drywall" ? `${numFmt(d.areaSqft)} sq ft of board \xB7 ${(String(d.product || "").match(/Level \d/) || ["Level 4"])[0]}` : tr.id === "welding" ? `${numFmt(d.areaSqft)} weld in \xB7 ${String(d.product || "").split(" \xB7 ")[1] || "structural"}` : tr.id === "plumbing" ? `${numFmt(d.bundles)} fixtures \xB7 ${String(d.product || "").split(" \xB7 ")[1] || "water heater"}` : tr.id === "electrical" ? `${numFmt(d.bundles)} circuits \xB7 ${(String(d.product || "").match(/(\d{3}) A/) || [])[1] || "200"} A service` : numFmt(d.squares || squaresFor(d.bundles))} \xB7 ${d.wastePct ?? 0}% waste</span></div>
-              <div class="kv"><span class="k">Sold price</span><span class="v" data-wo-estimate data-wo-sold>${money(d.estimate)}</span></div>
+              <div class="kv"><span class="k">Materials subtotal</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-mattotal>${money(matTotal)}</span>${woEditBtn('data-wo-edit-figure="materials"', "material prices")}</span></div>
+              <div class="kv"><span class="k">Base price / ${tr.id === "roofing" ? "square" : tr.unit}</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-rate>${money(d.rate)} / ${tr.id === "roofing" ? "square" : tr.unit}</span>${woEditBtn('data-wo-edit-figure="rate"', "base price")}</span></div>
+              ${tr.id === "roofing" ? `<div class="kv"><span class="k">Pitch premium</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-pitchpremium>${pitchPremiumPct(d.pitch)}% \xB7 ${d.pitch}/12</span>${woEditBtn('data-wo-edit-figure="takeoff"', "roof pitch and dimensions")}</span></div>
+              <div class="kv"><span class="k">Effective price / square</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-effective>${money(effectiveRate(d.rate, d.pitch))} / square</span>${woEditBtn('data-wo-edit-figure="rate"', "effective price")}</span></div>` : ""}
+              <div class="kv"><span class="k">${tr.id === "hvac" ? "Conditioned floor area (sq ft)" : tr.id === "steam" ? "Heated floor area (sq ft)" : tr.id === "carpentry" ? "Floor area framed (sq ft)" : tr.id === "drywall" ? "Drywall area (sq ft)" : tr.id === "welding" ? "Weld length (inches)" : tr.id === "electrical" || tr.id === "plumbing" ? "Finished floor area (sq ft)" : tr.id === "roofing" ? "Measured roof area" : tr.id === "siding" ? "Siding area (sq ft)" : tr.id === "solar" ? "Usable roof area (sq ft)" : "Stone area (sq ft)"}</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-area>${numFmt(d.areaSqft)} sq ft</span>${woEditBtn('data-wo-edit-figure="takeoff"', "measured area")}</span></div>
+              <div class="kv"><span class="k">${tr.id === "hvac" || tr.id === "electrical" || tr.id === "plumbing" || tr.id === "steam" || tr.id === "carpentry" || tr.id === "drywall" || tr.id === "welding" ? "System size" : tr.id === "roofing" ? "Roof squares with waste" : tr.id === "siding" ? "Squares with waste" : tr.id === "solar" ? "Array size" : "Stone area with waste"}</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-squares>${tr.id === "stone" ? `${numFmt(d.bundles)} sq ft` : tr.id === "solar" ? `${(Number(d.bundles) || 0).toFixed(1)} kW DC \xB7 ${numFmt(d.matQty?.solarPanel || Math.round(d.bundles * 1e3 / 450))} panels` : tr.id === "hvac" ? `${(Number(d.bundles) || 0).toFixed(1)} tons \xB7 ${numFmt(hvacFurnaceBtu(d.areaSqft) / 1e3)}k BTU \xB7 ${numFmt(d.matQty?.hvacRegister || Math.round((d.areaSqft || 2e3) / 165))} supply runs` : tr.id === "steam" ? `${numFmt(d.bundles)} zones \xB7 ${String(d.product || "").split(" \xB7 ")[0] || "hydronic"}` : tr.id === "carpentry" ? `${numFmt(d.areaSqft)} sq ft framed \xB7 ${String(d.product || "").split(" \xB7 ")[0] || "framing"}` : tr.id === "drywall" ? `${numFmt(d.areaSqft)} sq ft of board \xB7 ${(String(d.product || "").match(/Level \d/) || ["Level 4"])[0]}` : tr.id === "welding" ? `${numFmt(d.areaSqft)} weld in \xB7 ${String(d.product || "").split(" \xB7 ")[1] || "structural"}` : tr.id === "plumbing" ? `${numFmt(d.bundles)} fixtures \xB7 ${String(d.product || "").split(" \xB7 ")[1] || "water heater"}` : tr.id === "electrical" ? `${numFmt(d.bundles)} circuits \xB7 ${(String(d.product || "").match(/(\d{3}) A/) || [])[1] || "200"} A service` : numFmt(d.squares || squaresFor(d.bundles))} \xB7 ${d.wastePct ?? 0}% waste</span>${woEditBtn('data-wo-edit-figure="takeoff"', "squares and waste")}</span></div>
+              <div class="kv"><span class="k">Sold price</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-estimate data-wo-sold>${money(d.estimate)}</span>${woEditBtn('data-wo-edit-figure="sold"', "sold price")}</span></div>
+              ${tr.id === "roofing" && d.satellite ? `<div class="kv" data-wo-startrate><span class="k">Starting at / square \xB7 ${esc(d.city)}</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span>${money(roofSatelliteStartRate(d.city, finish.id))} / square</span>${woEditBtn('data-wo-edit-figure="rate"', "starting rate")}</span></div>` : ""}
               <div class="kv"><span class="k">Tiger Striped \xB7 ${Math.round(econ.tigerPct * 1e3) / 10}%</span><span class="v" data-wo-tiger>${money(econ.tiger)}</span></div>
               <div class="kv"><span class="k">Sales staff \xB7 8%</span><span class="v" data-wo-sales>${money(econ.sales)}</span></div>
-              <div class="kv"><span class="k">${tr.label} materials \xB7 <span data-wo-matpct>${econ.matPct}%</span></span><span class="v" data-wo-matcost>${money(econ.materials)}</span></div>
+              <div class="kv"><span class="k">${tr.label} materials \xB7 <span data-wo-matpct>${econ.matPct}%</span></span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-matcost>${money(econ.materials)}</span>${woEditBtn('data-wo-edit-figure="materials"', "materials total")}</span></div>
               <div class="kv"><span class="k">Waste \xB7 5% of materials</span><span class="v" data-wo-waste>${money(econ.waste)}</span></div>
               <div class="kv"><span class="k">Contractor labour pool</span><span class="v" data-wo-labour>${money(econ.labor)}</span></div>
               <div class="kv"><span class="k">Labour / ${tr.unit}</span><span class="v" data-wo-perbundle>${money(econ.perBundle)} (${money(econ.rawPerBundle)} exact)</span></div>
               ${tr.id !== "roofing" ? `<div class="kv"><span class="k">${tr.id === "solar" ? "Labour pool" : "City labour"} / ${tr.unit} \xB7 ${esc(d.city)}</span><span class="v" data-wo-citylabour>${money(labourForDraft(tr.id, d.city, d.product, d.estimate, d.bundles, materialTotalOf(d.matQty, d.matCost)))}</span></div>` : ""}
-              <div class="kv"><span class="k">Auction / ${tr.unit}</span><span class="v" data-wo-listing>${money(listed)} / ${tr.unit}</span></div>
-              <div class="kv"><span class="k">Lowest rate / ${tr.unit}</span><span class="v" data-wo-reserve>${money(reserve)} / ${tr.unit}</span></div>
-              ${tr.id === "roofing" ? `<div class="kv"><span class="k">Roof pitch</span><span class="v">${d.pitch}/12</span></div>` : ""}
+              <div class="kv"><span class="k">Auction / ${tr.unit}</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-listing>${money(listed)} / ${tr.unit}</span>${woEditBtn('data-wo-edit-figure="listed"', "highest rate")}</span></div>
+              <div class="kv"><span class="k">Lowest rate / ${tr.unit}</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span data-wo-reserve>${money(reserve)} / ${tr.unit}</span>${woEditBtn('data-wo-edit-figure="reserve"', "lowest rate")}</span></div>
+              ${tr.id === "roofing" ? `<div class="kv"><span class="k">Roof pitch</span><span class="v flex gap6 wrap" style="align-items:center;justify-content:flex-end"><span>${d.pitch}/12</span>${woEditBtn('data-wo-edit-figure="takeoff"', "roof pitch")}</span></div>` : ""}
               <div hidden data-wo-materials="${matTotal}"></div>
               ${kv("Bids from", money(withGst(s2.roofing.bidFee).total))}
               <div class="kv"><span class="k">${tr.id === "hvac" ? "Tons (calculated)" : tr.id === "electrical" ? "Circuits (calculated)" : tr.id === "steam" ? "Zones (calculated)" : tr.id === "carpentry" ? "Sq ft framed" : tr.id === "drywall" ? "Sq ft of board" : tr.id === "welding" ? "Weld inches" : tr.id === "plumbing" ? "Fixtures (calculated)" : tr.id === "roofing" ? "Bundles (calculated)" : tr.id === "siding" ? "Squares (calculated)" : tr.id === "solar" ? "Array (calculated)" : "Sq ft (calculated)"}</span><span class="v" data-wo-bundlecount>${numFmt(d.bundles)}</span></div>
             </div>
+            <div class="note ok mt12" data-wo-auto-math>${icon("spark")} <b>AI math auto-updates.</b> Every work order material price or figure edit recalculates materials, sold price, commission, labour pool and auction defaults immediately. Press <b>AI math refresh</b> to recalculate the sold price and totals from the current prices and quantities without wiping manual edits. The math is the built-in estimator calculator and does not call an outside AI service.</div>
+
+            ${tr.id === "roofing" ? (() => {
+              const dp = draftPackagesFor(d);
+              if (!dp || !dp.packages.length) return "";
+              const chosen = dp.packages.find((pk) => pk.key === dp.tier) || dp.packages[1];
+              const brands = roofFinishBrandList(roofFinishOfJob(d).id);
+              const seeded = normalizePackagePlan(d.packagePlan) || Object.fromEntries(dp.plan.map((pk) => [pk.key, pk.product]));
+              return `<div class="mt16" data-wo-packages>
+                <div class="between wrap gap8 mb6"><h4>Good \xB7 Better \xB7 Best</h4>${badge(`Quoted: ${chosen ? chosen.label : "Better"}`, "viking")}</div>
+                <div class="tiny dim mb8">Pick the shingle package for this job. The customer sees the same three choices on the quote and contract.</div>
+                <div class="col gap8">${dp.packages.map((pk) => {
+                  const on = pk.key === dp.tier;
+                  return `<button type="button" data-wo-package="${esc(pk.key)}" class="card pad-sm" aria-pressed="${on ? "true" : "false"}" style="width:100%;text-align:left;cursor:pointer;color:inherit;font:inherit;border:1px solid ${on ? "var(--tiger)" : "var(--line)"};background:${on ? "rgba(255,138,31,.12)" : "transparent"}">
+                    <div class="between gap10" style="align-items:flex-start"><div style="min-width:0"><div class="flex gap8 wrap" style="align-items:center"><b style="font-size:17px">${esc(pk.label)}</b>${on ? badge("Quoted", "ok") : badge(pk.tag, "muted")}</div><div class="tiny mt6" style="font-weight:600">${esc(pk.productLabel)}</div><div class="tiny dim mt4">${esc(pk.blurb)}</div></div><div class="right" style="flex-shrink:0"><div class="num" style="font-weight:750;font-size:20px;white-space:nowrap">${money(pk.price)}</div><div class="tiny dim" style="white-space:nowrap">Before GST \xB7 ${money(pk.total)} incl GST</div></div></div>
+                  </button>`;
+                }).join("")}</div>
+                <div class="between wrap gap8 mt10"><span class="tiny dim">Office option: change the shingle brand and class for Good, Better or Best.</span><button type="button" class="btn xs ${d.packageCustom ? "primary" : "ghost"}" data-wo-pkg-toggle aria-pressed="${d.packageCustom ? "true" : "false"}">${icon("settings")}${d.packageCustom ? "Custom brands on" : "Customize brands & classes"}</button></div>
+                ${d.packageCustom ? `<div class="grid g3 mt10" data-wo-pkg-brands>${PACKAGE_TIERS.map((t) => `<label class="field"><span>${esc(t.label)} brand &amp; class</span><select data-wo-pkg-brand="${esc(t.key)}" aria-label="${esc(t.label)} shingle brand and class">${brands.map((br) => `<option value="${esc(br.value)}" ${br.value === (seeded[t.key] || "") ? "selected" : ""}>${esc(br.label)}</option>`).join("")}</select></label>`).join("")}</div>` : ""}
+              </div>`;
+            })() : ""}
 
             <div class="btn-row mt14">
               <button class="btn ghost" type="button" data-action="wo-quote-view" title="The customer's quote as a PDF, before the auction goes live">${icon("file")}View quote PDF</button>
@@ -11159,6 +11866,11 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         at: d.at,
         size: d.size || "\u2014",
         typeLabel: d.typeLabel || "Upload",
+        version: Number(d.version) || 1,
+        versions: Array.isArray(d.versions) ? d.versions : [],
+        signature: d.signature || null,
+        source: d.source || "",
+        stored: true,
         quoteNo: d.quoteNo || "",
         addressFrom: d.addressFrom || "",
         addressMovedAt: d.addressMovedAt || "",
@@ -11560,6 +12272,11 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
   document.addEventListener("change", (e) => {
     if (e.target.id === "doc-customer") filterDocRows();
   });
+  var docSignatureNote = (sig) => {
+    if (!sig || typeof sig !== "object") return "";
+    const behalf = sig.onBehalf ? ` \xB7 on behalf by ${esc(sig.onBehalf.by || "")}${sig.onBehalf.how ? ` (${esc(sig.onBehalf.how)})` : ""}` : "";
+    return `<div class="note ok mt8" data-doc-signature>${icon("check")} <b>Signed in the app</b> by ${esc(sig.typedName || "\u2014")} on ${esc(fmtDateTime(sig.signedAt))} \xB7 ${esc(sig.method || "In-app typed name")}${behalf}${sig.signerRole ? ` \xB7 ${esc(sig.signerRole)}` : ""}${sig.signerEmail ? ` \xB7 ${esc(sig.signerEmail)}` : ""}.<div class="tiny dim mt4">${esc(sig.agreed || "")} \xB7 text fingerprint <span class="num">${esc(sig.fingerprint || "\u2014")}</span> \xB7 ${esc(sig.fingerprintNote || "")} ${esc(sig.note || "")}</div></div>`;
+  };
   var openDocPeek = (rows, index19) => {
     const r = rows[index19];
     if (!r) return;
@@ -11569,8 +12286,9 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       <div class="tiny dim nowrap">${fmtDate(r.at)}</div>
     </div>
     <div class="flex wrap gap6 mt10">
-      ${r.woId ? badge(r.woId, "muted") : ""}${r.size ? badge(r.size, "muted") : ""}${r.by ? badge(r.by, "muted") : ""}${r.addressMovedAt ? badge("Moved with the address", "warn") : ""}${r.status ? badge(r.status, "ok") : ""}
+      ${r.woId ? badge(r.woId, "muted") : ""}${r.size ? badge(r.size, "muted") : ""}${r.by ? badge(r.by, "muted") : ""}${r.addressMovedAt ? badge("Moved with the address", "warn") : ""}${r.status ? badge(r.status, "ok") : ""}${r.version > 1 ? badge(`v${r.version} \xB7 ${(r.versions || []).length} earlier`, "muted") : ""}${r.signature ? badge("Signed in the app", "ok") : ""}
     </div>
+    ${r.signature ? docSignatureNote(r.signature) : ""}
     ${r.job ? `<div class="tiny muted mt8">${esc(r.job)}</div>` : ""}
     ${r.addressMovedAt ? `<div class="note warn mt8">${icon("home")} <b>This record moved with the property.</b> ${esc(r.addressFrom || "Its earlier address")} \u2192 ${esc(r.job || "\u2014")} on ${esc(fmtDateTime(r.addressMovedAt))}${r.addressMovedBy ? ` by ${esc(r.addressMovedBy)}` : ""}. The filed copy was rewritten with the new job address.</div>` : ""}
     ${(() => {
@@ -11593,6 +12311,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     </div>
     <div class="btn-row mt10">
       ${r.dataUrl ? `<button type="button" class="btn subtle sm" data-action="doc-open" data-id="${esc(r.id)}">${icon("eye")}Open file</button>` : ""}
+      ${(r.version > 1 || (r.versions || []).length || r.signature) && (get().role === "admin" || r.kind !== "invoice") ? `<button type="button" class="btn ghost sm" data-action="doc-versions" data-id="${esc(r.id)}">${icon("archive")}Versions</button>` : ""}
       ${r.woId && workOrderById(r.woId) ? `<a class="btn ghost sm" href="#/job/${esc(r.woId)}">Open job</a>` : ""}
     </div>`;
     openModal({ title: "Quick look", subtitle: "Saved documents, one at a time", body, action: "" });
@@ -11656,7 +12375,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       const haystack = [r.name, detail2, r.woId, r.job, r.addressFrom, r.customer, r.by, r.typeLabel, t.label, r.status, r.fileName].filter(Boolean).join(" ").toLowerCase();
       return `<tr data-haystack="${esc(haystack)}" data-customer="${esc(r.customer || "")}">
       <td data-label="Document"><div style="font-weight:560">${esc(r.name)}</div><div class="tiny dim">${esc(detail2 || "")}</div>${r.addressMovedAt ? `<div class="tiny mt4">${icon("home")}Moved from ${esc(r.addressFrom || "an earlier address")} on ${esc(fmtDate(r.addressMovedAt))}${r.addressMovedBy ? ` by ${esc(r.addressMovedBy)}` : ""}</div>` : ""}</td>
-      <td data-label="Type">${badge(r.typeLabel || t.label, t.tone)}${r.addressMovedAt ? badge("Moved", "warn") : ""}${r.status ? `<div class="tiny dim mt6">${esc(r.status)}</div>` : ""}</td>
+      <td data-label="Type">${badge(r.typeLabel || t.label, t.tone)}${r.version > 1 ? badge(`v${r.version}`, "muted") : ""}${r.signature ? badge("Signed in app", "ok") : ""}${r.addressMovedAt ? badge("Moved", "warn") : ""}${r.status ? `<div class="tiny dim mt6">${esc(r.status)}</div>` : ""}</td>
       <td class="small" data-label="Customer">${esc(r.customer || "\u2014")}</td>
       <td class="small muted" data-label="Job">${r.woId ? (workOrderById(r.woId) ? `<a href="#/job/${esc(r.woId)}">${esc(r.woId)}</a>` : `<span class="dim">${esc(r.woId)} \xB7 job not on file</span>`) : "\u2014"}${r.job ? `<div class="tiny dim">${esc(r.job)}</div>` : ""}</td>
       <td class="small" data-label="Added by">${esc(r.by || "\u2014")}</td>
@@ -11668,6 +12387,8 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         ${r.pending || r.kind === "invoice" && !isAdmin ? "" : `<button class="btn xs ghost" data-action="doc-download" data-id="${esc(r.id)}">${icon("file")}${r.mime === "application/pdf" ? "Download PDF" : "Download"}</button>`}
         ${r.woId && workOrderById(r.woId) ? `<button class="btn xs ghost" data-action="doc-folder" data-id="${esc(r.woId)}">${icon("archive")}Job folder</button>` : ""}
         ${r.pending && isAdmin ? `<button class="btn xs subtle" data-action="job-invoice" data-id="${esc(r.woId)}">Create invoice</button>` : ""}
+        ${(r.version > 1 || (r.versions || []).length || r.signature) && (isAdmin || r.kind !== "invoice") ? `<button class="btn xs ghost" data-action="doc-versions" data-id="${esc(r.id)}">${icon("archive")}Versions</button>` : ""}
+        ${r.kind === "upload" && r.stored ? `<button class="btn xs ghost" data-action="doc-new-version-open" data-id="${esc(r.id)}">${icon("plus")}New version</button>` : ""}
         ${r.woId && workOrderById(r.woId) ? `<a class="btn xs ghost" href="#/job/${esc(r.woId)}">Open job</a>` : ""}
         ${r.kind === "upload" ? `<button class="btn xs danger" data-action="doc-delete" data-id="${esc(r.id)}">Remove</button>` : ""}
       </td>
@@ -11706,7 +12427,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         return {
           action: "doc-peek",
           id: r.id,
-          tags: `${badge(r.typeLabel || t.label, t.tone)}${r.status ? badge(r.status, "muted") : ""}`,
+          tags: `${badge(r.typeLabel || t.label, t.tone)}${r.version > 1 ? badge(`v${r.version}`, "muted") : ""}${r.signature ? badge("Signed in app", "ok") : ""}${r.status ? badge(r.status, "muted") : ""}`,
           title: esc(r.name),
           sub: esc(detail2 || r.customer || "No customer named"),
           value: esc(r.size || ""),
@@ -11757,7 +12478,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       ${signinHero()}
       ${trialBanner()}
       <div class="page-head">
-        <div><h1>Become a Tiger Striped partner</h1><div class="lede">Trades people in all sixteen lines of work \u2014 roofing, siding, masonry stone, solar, heating &amp; cooling, electrical, plumbing, steamfitting, carpentry, drywall, welding, windows &amp; doors, eavestrough, painting, insulation &amp; air sealing and concrete flatwork \u2014 and sales people can apply here for a sales seat. Every application is screened on work photos or your sales record, past customer reviews, a meeting and at least 10 years of experience. When the office approves you and your subscription starts, you become a Tiger Striped partner. Your first 2 weeks are free \u2014 then a ${money(SUB_PER_SEAT)} partner subscription per month keeps your portal and bidding open, for one crew.</div></div>
+        <div><h1>Become a Tiger Striped partner</h1><div class="lede">Trades people in all sixteen lines of work \u2014 roofing, siding, masonry stone, solar, heating &amp; cooling, electrical, plumbing, steamfitting, carpentry, drywall, welding, windows &amp; doors, eavestrough, painting, insulation &amp; air sealing and concrete flatwork \u2014 and sales people can apply here for a sales seat. Every application is screened on work photos or your sales record, past customer reviews, a meeting and at least 10 years of experience. When the office approves you and your subscription starts, you become a Tiger Striped partner. Your first 2 weeks are free \u2014 then the partner crew plan keeps your portal and bidding open: 1 seat $${SUB_PER_SEAT} for up to 4 workers, 2 seats $${PARTNER_TWO_SEAT_FEE} for up to 8 workers, or the 3+ seat package at $${PARTNER_PACKAGE_FEE} for 12+ workers.</div></div>
         <div class="actions"><span class="pill tiger">${icon("shield")}Screened partners</span>${["sales", "admin"].includes(s2.role) ? `<a class="btn primary" href="#/contractor-applications">${icon("inbox")}Review applications</a>` : ""}${s2.role === "customer" ? "" : `<a class="btn ghost" href="#/roofing">Roofing portal</a>`}</div>
       </div>
 
@@ -11793,7 +12514,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
               ${field({ label: "City", id: "ct-city", type: "select", options: CITY_LIST.map((c) => ({ value: c, label: c })) })}
               ${field({ label: "Years as a foreman or in sales", id: "ct-years", type: "number", value: "10", min: "0", step: "1", hint: "Minimum 10 years" })}
               ${field({ label: "Applying for", id: "ct-trade", type: "select", options: [["sales", "Sales seat"], ["roofing", "Roofing"], ["siding", "Siding"], ["stone", "Masonry stone"], ["solar", "Solar PV"], ["hvac", "Heating & cooling"], ["electrical", "Electrical"], ["plumbing", "Plumbing"], ["steam", "Steamfitting"], ["carpentry", "Carpentry"], ["drywall", "Drywall"], ["welding", "Welding"], ["windows", "Windows & doors"], ["eavestrough", "Eavestrough"], ["painting", "Painting"], ["insulation", "Insulation & air sealing"], ["concrete", "Concrete flatwork"]].map(([v, l]) => ({ value: v, label: l })), hint: "The trade you will bid in, or the sales desk" })}
-              ${field({ label: "Crew size (workers you bring)", id: "ct-crew", type: "number", value: "0", min: "0", max: "30", step: "1", hint: `Your first 2 weeks are free, then the partner subscription is ${money(SUB_PER_SEAT)} a month. One crew per partner seat. Leave 0 if you work alone.` })}
+              ${field({ label: "Crew size (workers you bring)", id: "ct-crew", type: "number", value: "0", min: "0", max: "30", step: "1", hint: `Your first 2 weeks are free, then crew seats follow crew size: up to 4 workers is 1 seat at $${SUB_PER_SEAT}/mo, up to 8 workers is 2 seats at $${PARTNER_TWO_SEAT_FEE}/mo, and 9 or more workers is the 3+ seat package at $${PARTNER_PACKAGE_FEE}/mo. Leave 0 if you work alone.` })}
               ${field({ label: "Portal password", id: "ct-password", type: "password", placeholder: "At least 12 characters", hint: "At least 12 characters, with a letter and a number. You will use it after you are hired", attrs: 'autocomplete="new-password"' })}
             </div>
 
@@ -11928,24 +12649,29 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const people = [];
     const addCharge = (row2) => {
       const amount = round2(Number(row2.amount) || 0);
+      const seats = Math.max(1, Number(row2.seats) || 1);
       const gst = row2.free ? 0 : gstOf2(amount);
-      people.push({ ...row2, amount, gst, total: row2.free ? 0 : round2(amount + gst) });
+      people.push({ ...row2, seats, amount, gst, total: row2.free ? 0 : round2(amount + gst) });
     };
-    (r.contractors || []).forEach((c, ci) => {
+    (r.contractors || []).forEach((c) => {
       const freeMonth = freeMonthActive(c);
       const trial = trialActive(c) && !seatIsPaid(c);
-      addCharge({ id: `SEAT-${c.id}`, name: c.name, role: c.mainPartner?.active ? "Main partner" : "Listed partner", company: c.company, contractorId: c.id, amount: partnerMonthlyFee(c), main: Boolean(c.mainPartner?.active), free: freeBid || freeMonth || trial, freeBid, trial, freeMonth });
+      const plan = partnerSeatPlanFor(c);
+      addCharge({ id: `SEAT-${c.id}`, name: c.name, role: c.mainPartner?.active ? "Main partner" : "Listed partner", company: c.company, contractorId: c.id, seats: plan.seats, amount: partnerMonthlyFee(c), main: Boolean(c.mainPartner?.active), plane: c.mainPartner?.active ? "Main partner" : `${plan.tier} (${plan.range})`, free: freeBid || freeMonth || trial, freeBid, trial, freeMonth });
     });
-    (r.salesStaff || []).forEach((a) => {
-      const trial = trialActive(a);
-      addCharge({ id: `SEAT-${a.id}`, name: a.name, role: "Sales", company: "Tiger Striped \xB7 sales desk", contractorId: null, salesId: a.id, email: a.email || "", amount: SALES_SEAT, free: freeBid || trial, freeBid, trial, freeMonth: false });
-    });
+    const salesTeam = (r.salesStaff || []).filter(Boolean);
+    if (salesTeam.length) {
+      const plan = salesTeamPlanFor(salesTeam.length);
+      const monthPaid = salesTeam.every((a) => String(a.seatPaidMonth || "") === monthKey());
+      const trial = !monthPaid && salesTeam.every((a) => trialActive(a));
+      addCharge({ id: "SEAT-SALESTEAM", name: `${salesTeam.length} salesman${salesTeam.length === 1 ? "" : "en"}`, role: "Sales", company: "Tiger Striped \xB7 sales desk", contractorId: null, salesId: salesTeam[0].id, email: salesTeam[0].email || "", salesTeam: true, seats: plan.seats, plane: `${plan.tier} (${plan.range})`, amount: plan.fee, free: freeBid || trial, freeBid, trial, freeMonth: false });
+    }
     (r.outsidePartners || []).filter((p) => p && p.active).forEach((p) => {
       addCharge({ id: `SEAT-${p.id}`, name: p.contact || p.business, role: "Outside partner", company: p.business, contractorId: null, outsidePartnerId: p.id, amount: OUTSIDE_PARTNER_FEE, main: false, free: false, freeBid: false, trial: false, freeMonth: false });
     });
     return people;
   };
-  var freeMonthValue = (c) => round2(seatCountForContractor(c) * partnerMonthlyFee(c));
+  var freeMonthValue = (c) => round2(partnerMonthlyFee(c));
   var grantFreeMonth = (c) => {
     const seats = seatCountForContractor(c);
     const value = freeMonthValue(c);
@@ -12146,7 +12872,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       ${section("Contractor applicants", "contractor")}
       ${section("Sales applicants", "sales")}
       ${apps.length ? "" : `<div class="card">${emptyState("No applications yet", "Applications land here for review.", { icon: "users", href: "#/contractor-apply", label: "Open the application form" })}</div>`}
-      <div class="note mt18">You grade every candidate yourself \u2014 nothing is decided by chance. Hired contractors join the roster with their crew and one ${money(SUB_PER_SEAT)}-a-month partner subscription; hired sales staff join the sales team on a ${money(SALES_SEAT)}-a-month seat. A pass keeps the file on record and sends a warm note.</div>
+      <div class="note mt18">You grade every candidate yourself \u2014 nothing is decided by chance. Hired contractors join the roster with their crew on the partner crew plan: 1 seat $${SUB_PER_SEAT} for up to 4 workers, 2 seats $${PARTNER_TWO_SEAT_FEE} for up to 8 workers, or the 3+ seat package at $${PARTNER_PACKAGE_FEE} for 12+ workers. Hired sales staff join the sales team: 1 salesman $${SALES_SEAT}, 2 salesmen $${SALES_TWO_SEAT_FEE}, 3+ salesmen $${SALES_PACKAGE_FEE}. A pass keeps the file on record and sends a warm note.</div>
       <div class="note mt10">Contractors stay on the roster while their customer rating is above ${ROSTER_MIN_RATING.toFixed(1)} stars. At ${ROSTER_MIN_RATING.toFixed(1)} or below they are removed automatically and their partner subscription is cancelled.</div>
     `
     };
@@ -12193,12 +12919,12 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         html: `
         <div class="page-head"><div><div class="flex gap8 mb6">${badge("Hired", "ok")}${badge(role === "sales" ? "Sales seat" : "Partner roster", "tiger")}</div>
           <h1>${title}</h1>
-          <div class="lede">You graded this one a hire. ${role === "sales" ? `${esc(app.contact)} is on the sales team with a ${money(SALES_SEAT)} a month seat.` : `${esc(app.company)} is a Tiger Striped partner on the partner roster with ${app.crew} workers, billed one ${money(SUB_PER_SEAT)} monthly partner subscription for one crew.`}</div></div>${back}</div>
+          <div class="lede">You graded this one a hire. ${role === "sales" ? `${esc(app.contact)} is on the sales team. The sales team plan is 1 salesman = 1 seat $${SALES_SEAT}, 2 salesmen = 2 seats $${SALES_TWO_SEAT_FEE}, 3+ salesmen = 3 seats $${SALES_PACKAGE_FEE}.` : `${esc(app.company)} is a Tiger Striped partner on the partner roster with ${app.crew} workers, on ${partnerSeatPlanText(ref || { crew: app.crew })}.`}</div></div>${back}</div>
         <div class="grid g-2-1">
           <div class="card tint-tiger">
             <div class="card-head"><h3>What happens now</h3><div class="right">${badge("Active", "ok")}</div></div>
             <div class="col gap10">
-              ${(role === "sales" ? ["Sales portal access and the quote inbox switched on.", `First 2 weeks free, then a ${money(SALES_SEAT)}-a-month seat billed through Stripe.`, "Hiring letter filed in Documents.", "Quote requests and the sales desk are ready to use."] : ["Partner portal access and auction feed switched on.", `First 2 weeks free, then a ${money(SUB_PER_SEAT)}-a-month partner subscription for one crew.`, "Partner subcontractor agreement and hiring letter filed in Documents.", `Bids open straight away during the free 2 weeks; the ${money(SUB_PER_SEAT)} subscription keeps them open after that.`]).map((t) => `<div class="flex gap10"><span class="avatar tiger" style="width:26px;height:26px;font-size:13.5px">${icon("check")}</span><div class="small">${esc(t)}</div></div>`).join("")}
+              ${(role === "sales" ? ["Sales portal access and the quote inbox switched on.", `First 2 weeks free, then the sales team plan applies: 1 salesman $${SALES_SEAT}, 2 salesmen $${SALES_TWO_SEAT_FEE}, 3+ salesmen $${SALES_PACKAGE_FEE} a month.`, "Hiring letter filed in Documents.", "Quote requests and the sales desk are ready to use."] : ["Partner portal access and auction feed switched on.", `First 2 weeks free, then the partner crew plan applies: ${partnerSeatPlanText(ref || { crew: app.crew })}.`, "Partner subcontractor agreement and hiring letter filed in Documents.", "Bids open straight away during the free 2 weeks; the crew seat plan keeps them open after that."]).map((t) => `<div class="flex gap10"><span class="avatar tiger" style="width:26px;height:26px;font-size:13.5px">${icon("check")}</span><div class="small">${esc(t)}</div></div>`).join("")}
             </div>
             <div class="btn-row mt14"><a class="btn primary" href="#/contractor-applications">${icon("inbox")}Back to applications</a><a class="btn ghost" href="#/roofing-documents">${icon("file")}Documents</a></div>
           </div>
@@ -12209,14 +12935,14 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
                 ${kv("Agreement", `EMP-${app.id}`)}
                 ${kv("Sales associate", esc(app.contact))}
                 ${kv("Region", `${esc(app.city)}, AB`)}
-                ${kv("Seat", `${money(SALES_SEAT)} a month`)}
+                ${kv("Sales team plan", salesSeatPlanText((get().roofing.salesStaff || []).length))}
                 ${kv("Commission", "8% of the sold price")}
                 ${app.employmentContract?.signedAt ? `${kv("Signed by", `<span class="sig-name">${esc(app.employmentContract.signedBy)}</span>`)}${kv("Signed on", fmtDateTime(app.employmentContract.signedAt))}` : kv("Signature", "Needed before the first sale")}
               </div>
               <div class="btn-row mt10">
                 ${app.employmentContract?.signedAt ? `<a class="btn ghost sm" href="#/roofing-documents">${icon("file")}Open in documents</a><button class="btn subtle sm" data-action="doc-open" data-id="EMP-${esc(app.id)}">${icon("eye")}Open PDF</button><button class="btn subtle sm" data-action="doc-download" data-id="EMP-${esc(app.id)}">${icon("download")}Download PDF</button>` : `<button class="btn primary sm" data-action="sales-contract-sign-open" data-id="${esc(app.id)}">${icon("check")}Sign agreement</button>`}
               </div>
-              <div class="note mt10">Terms: 8% commission on every job sold, ${money(SALES_SEAT)} a month for the sales seat, ${esc(app.city)} region, month to month with 14 days notice. Filed in Documents &amp; invoices.</div>
+              <div class="note mt10">Terms: 8% commission on every job sold, sales team seats follow 1 salesman $${SALES_SEAT} / 2 salesmen $${SALES_TWO_SEAT_FEE} / 3+ salesmen $${SALES_PACKAGE_FEE}, ${esc(app.city)} region, month to month with 14 days notice. Filed in Documents &amp; invoices.</div>
             </div>` : ""}
             ${role === "sales" ? "" : `<div class="card">
               <div class="card-head"><h3>Partner subcontractor &amp; subscription agreement</h3><div class="right">${badge(app.foremanContract?.signedAt ? "Signed" : "Awaiting signature", app.foremanContract?.signedAt ? "ok" : "warn")}</div></div>
@@ -12225,19 +12951,19 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
                 ${kv("Contractor", `${esc(app.contact)} \xB7 ${esc(app.company)}`)}
                 ${kv("Region", `${esc(app.city)}, AB`)}
                 ${kv("Crew", `${app.foremanContract?.crew ?? app.crew} workers`)}
-                ${kv("Subscription", `${money(SUB_PER_SEAT)}/mo \xB7 one per partner`)}
+                ${kv("Crew seat plan", partnerSeatPlanText({ crew: app.foremanContract?.crew ?? app.crew }))}
                 ${app.foremanContract?.signedAt ? `${kv("Signed by", `<span class="sig-name">${esc(app.foremanContract.signedBy)}</span>`)}${kv("Signed on", fmtDateTime(app.foremanContract.signedAt))}` : kv("Signature", "Needed before the first bid")}
               </div>
               <div class="btn-row mt10">
                 ${app.foremanContract?.signedAt ? `<a class="btn ghost sm" href="#/roofing-documents">${icon("file")}Open in documents</a><button class="btn subtle sm" data-action="doc-open" data-id="AGR-${esc(app.id)}">${icon("eye")}Open PDF</button><button class="btn subtle sm" data-action="doc-download" data-id="AGR-${esc(app.id)}">${icon("download")}Download PDF</button>` : `<button class="btn primary sm" data-action="foreman-contract-sign-open" data-id="${esc(app.id)}">${icon("check")}Sign agreement</button>`}
               </div>
-              <div class="note mt10">Terms: sealed bids at the posted price, one partner subscription at ${money(SUB_PER_SEAT)} a month for one crew, direct deposit with a 10% holdback, daily safety sign-off, the 30-year workmanship warranty and the ${ROSTER_MIN_RATING.toFixed(1)}-star standard. Filed in Documents &amp; invoices.</div>
+              <div class="note mt10">Terms: sealed bids at the posted price, partner crew seats at 1 seat $${SUB_PER_SEAT} (up to 4 workers), 2 seats $${PARTNER_TWO_SEAT_FEE} (up to 8 workers), or the 3+ seat package $${PARTNER_PACKAGE_FEE} (12+ workers), direct deposit with a 10% holdback, daily safety sign-off, the 30-year workmanship warranty and the ${ROSTER_MIN_RATING.toFixed(1)}-star standard. Filed in Documents &amp; invoices.</div>
             </div>`}
             <div class="card"><div class="card-head"><h3>${role === "sales" ? "New sales seat" : "New contractor"}</h3></div>
               ${kv(role === "sales" ? "Name" : "Company", esc(role === "sales" ? ref?.name || app.contact : ref?.company || app.company))}
               ${kv(role === "sales" ? "Region" : "Contact", esc(role === "sales" ? ref?.region || app.city : ref?.name || app.contact))}
-              ${role === "sales" ? kv("Seats", `1 at ${money(SALES_SEAT)}/mo`) : kv("Crew", `${ref?.crew ?? app.crew} workers`)}
-              ${role === "sales" ? "" : kv("Subscription", `${money(SUB_PER_SEAT)}/mo \xB7 one per partner`)}
+              ${role === "sales" ? kv("Sales team plan", salesSeatPlanText((get().roofing.salesStaff || []).length)) : kv("Crew", `${ref?.crew ?? app.crew} workers`)}
+              ${role === "sales" ? "" : kv("Crew seat plan", partnerSeatPlanText(ref || { crew: app.crew }))}
               ${kv(role === "sales" ? "Staff ID" : "Contractor ID", esc(ref?.id || app.contractorId || "\u2014"))}
             </div>
             ${sidebar}
@@ -12332,6 +13058,258 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       </div>`
     };
   }
+  /* Subscription invoices and receipts. A due invoice is created for every
+     unpaid seat plan, and the same invoice is kept on file with a receipt when
+     the plan is paid by card, e-Transfer, partner funds or the billing run. */
+  var SUB_MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  var subPeriodKey = (value = monthKey()) => String(value || monthKey()).slice(0, 7);
+  var subPeriodLabel = (key = monthKey()) => {
+    const m = subPeriodKey(key);
+    const [year, month] = m.split("-").map(Number);
+    const name = SUB_MONTH_NAMES[Math.max(0, Math.min(11, (month || 1) - 1))];
+    return `${name} ${year || (/* @__PURE__ */ new Date()).getFullYear()}`;
+  };
+  var subscriptionAccountKey = (row = {}) => {
+    if (row.salesTeam || row.role === "Sales" || (row.salesId && !row.contractorId && !row.outsidePartnerId)) return "SALES-TEAM";
+    if (row.outsidePartnerId) return `OUT-${row.outsidePartnerId}`;
+    if (row.contractorId) return `P-${row.contractorId}`;
+    return `ACC-${row.id || "unknown"}`;
+  };
+  var subscriptionPeriodKeyOf = (inv = {}) => {
+    if (inv.periodKey) return subPeriodKey(inv.periodKey);
+    const text = String(inv.period || "");
+    const idx = SUB_MONTH_NAMES.findIndex((name) => text.toLowerCase().startsWith(name.toLowerCase()));
+    const year = (text.match(/\d{4}/) || [])[0];
+    if (idx >= 0 && year) return `${year}-${String(idx + 1).padStart(2, "0")}`;
+    if (inv.month) return subPeriodKey(inv.month);
+    if (inv.issued) return subPeriodKey(inv.issued);
+    return monthKey();
+  };
+  var subscriptionInvoiceNumber = (periodKey, accountKey) => `INV-${periodKey.slice(0, 4)}-${periodKey.slice(5, 7)}${String(accountKey || "SEAT").replace(/[^A-Za-z0-9]/g, "").slice(0, 10)}`;
+  var subscriptionPaymentForAccount = (accountKey, periodKey = monthKey()) => {
+    const list = (get().roofing?.subscriptions || {}).seatPayments || [];
+    return list.find((p) => p && subscriptionAccountKey(p) === accountKey && subPeriodKey(p.month || p.at || "") === subPeriodKey(periodKey)) || null;
+  };
+  var partnerSubscriptionInvoiceFor = (c, meta = {}) => {
+    if (!c) return null;
+    const periodKey = subPeriodKey(meta.periodKey || monthKey());
+    const bill = seatBillFor(c);
+    const pay = subscriptionPaymentForAccount(`P-${c.id}`, periodKey);
+    const paid = Boolean(String(c.seatPaidMonth || "") === periodKey || pay);
+    const freeBid = bidFreeActive();
+    const trial = trialActive(c);
+    const freeMonth = freeMonthActive(c);
+    const status = meta.status || (paid ? "paid" : freeBid ? "waived" : trial ? "free trial" : freeMonth ? "free month" : "due");
+    const free = /free|trial|waived/i.test(status);
+    const planLabel = bill.main ? "Main partner plan" : `${bill.plan.tier} partner crew plan`;
+    const periodLabel = subPeriodLabel(periodKey);
+    const paidAt = meta.paidAt || (paid ? pay?.at || c.seatPaidAt || "" : "");
+    return {
+      id: subscriptionInvoiceNumber(periodKey, `P-${c.id}`),
+      accountKey: `P-${c.id}`,
+      periodKey, period: periodLabel, periodLabel,
+      contractorId: c.id, outsidePartnerId: null, salesId: null, salesTeam: false,
+      company: c.company || c.name || "Partner", person: c.name || c.company || "Partner",
+      email: c.email || "", role: bill.main ? "Main partner" : "Listed partner",
+      seats: bill.seats, amount: free ? 0 : bill.base, gst: free ? 0 : bill.gst, total: free ? 0 : bill.total,
+      listAmount: bill.base, plan: `${planLabel} \xB7 ${bill.seats} seat${bill.seats === 1 ? "" : "s"} \xB7 ${bill.plan.range}`,
+      status, note: free ? (status === "free trial" ? "First 2 weeks free \u2014 no payment due" : status === "free month" ? "Rating reward month \u2014 no payment due" : "Free bidding window \u2014 no payment due") : `${planLabel} \xB7 ${periodLabel}${bill.main ? "" : ` \xB7 ${bill.seats} seat${bill.seats === 1 ? "" : "s"}`}`,
+      issued: paidAt ? String(paidAt).slice(0, 10) : (periodKey === monthKey() ? todayISO() : `${periodKey}-01`),
+      due: meta.due || `${periodKey}-01`,
+      paidAt, method: meta.method || (paid ? pay?.method || c.seatMethod || "Partner funds" : ""),
+      paymentId: meta.paymentId || pay?.id || ""
+    };
+  };
+  var salesSubscriptionInvoiceFor = (a = null, meta = {}) => {
+    const periodKey = subPeriodKey(meta.periodKey || monthKey());
+    const { team, plan, seats, base, gst, total } = salesSeatBillFor();
+    const lead = a || team[0] || null;
+    const pay = subscriptionPaymentForAccount("SALES-TEAM", periodKey);
+    const paid = Boolean(team.length && team.every((x) => String(x.seatPaidMonth || "") === periodKey) || pay);
+    const freeBid = bidFreeActive();
+    const trial = Boolean(team.length && team.every((x) => trialActive(x)));
+    const status = meta.status || (paid ? "paid" : freeBid ? "waived" : trial ? "free trial" : "due");
+    const free = /free|trial|waived/i.test(status);
+    const periodLabel = subPeriodLabel(periodKey);
+    const paidAt = meta.paidAt || (paid ? pay?.at || lead?.seatPaidAt || "" : "");
+    const teamLabel = `${team.length} salesman${team.length === 1 ? "" : "en"} \xB7 ${plan.tier} (${plan.range})`;
+    return {
+      id: subscriptionInvoiceNumber(periodKey, "SALES-TEAM"),
+      accountKey: "SALES-TEAM",
+      periodKey, period: periodLabel, periodLabel,
+      contractorId: lead?.id || "SALES-TEAM", outsidePartnerId: null, salesId: lead?.id || null, salesEmail: lead?.email || "", salesTeam: true,
+      company: "Tiger Striped \xB7 sales desk", person: `${team.length} salesman${team.length === 1 ? "" : "en"}`,
+      email: lead?.email || currentPersona().email || "", role: "Sales",
+      seats, amount: free ? 0 : base, gst: free ? 0 : gst, total: free ? 0 : total,
+      listAmount: base, plan: `${teamLabel} \xB7 ${seats} seat${seats === 1 ? "" : "s"}`,
+      status, note: free ? (status === "free trial" ? "First 2 weeks free \u2014 no payment due" : "Free bidding window \u2014 no payment due") : `Sales team plan \xB7 ${teamLabel} \xB7 ${periodLabel}`,
+      issued: paidAt ? String(paidAt).slice(0, 10) : (periodKey === monthKey() ? todayISO() : `${periodKey}-01`),
+      due: meta.due || `${periodKey}-01`,
+      paidAt, method: meta.method || (paid ? pay?.method || lead?.seatMethod || "Stripe" : ""),
+      paymentId: meta.paymentId || pay?.id || ""
+    };
+  };
+  var subscriptionInvoiceFromCharge = (p, periodKey = monthKey()) => {
+    const key = subPeriodKey(periodKey);
+    const accountKey = subscriptionAccountKey(p);
+    const pay = subscriptionPaymentForAccount(accountKey, key);
+    const c = p.contractorId && p.role !== "Sales" ? contractorById(p.contractorId) : null;
+    const team = (get().roofing?.salesStaff || []).filter(Boolean);
+    const paidBySeat = Boolean(p.trial || p.freeMonth || p.free) ? false : Boolean(p.salesTeam
+      ? team.length && team.every((a) => String(a.seatPaidMonth || "") === key)
+      : p.outsidePartnerId
+        ? String((get().roofing?.outsidePartners || []).find((x) => x && String(x.id) === String(p.outsidePartnerId))?.paidMonth || "") === key
+        : String(c?.seatPaidMonth || "") === key);
+    const paid = Boolean(pay || paidBySeat);
+    const status = paid ? "paid" : p.trial ? "free trial" : p.freeMonth ? "free month" : p.free ? "waived" : "due";
+    const free = /free|trial|waived/i.test(status);
+    const periodLabel = subPeriodLabel(key);
+    const paidAt = pay?.at || (paid ? c?.seatPaidAt || "" : "");
+    return {
+      id: subscriptionInvoiceNumber(key, accountKey),
+      accountKey, periodKey: key, period: periodLabel, periodLabel,
+      contractorId: p.contractorId || p.outsidePartnerId || p.salesId || p.id || null,
+      outsidePartnerId: p.outsidePartnerId || null, salesId: p.salesId || null, salesTeam: Boolean(p.salesTeam || p.role === "Sales"),
+      salesEmail: p.email || null, company: p.company || c?.company || "", person: p.name || c?.name || p.company || "",
+      email: p.email || c?.email || "", role: p.role || "Listed partner", seats: Number(p.seats) || 1,
+      amount: free ? 0 : p.amount, gst: free ? 0 : p.gst, total: free ? 0 : p.total, listAmount: p.amount,
+      plan: p.plane || `${p.seats || 1} seat${Number(p.seats) === 1 ? "" : "s"}`,
+      status, note: free ? (status === "free trial" ? "First 2 weeks free \u2014 no payment due" : status === "free month" ? "Rating reward month \u2014 no payment due" : "Free bidding window \u2014 no payment due") : `${p.plane || "Monthly seat plan"} \xB7 ${periodLabel}`,
+      issued: paidAt ? String(paidAt).slice(0, 10) : (key === monthKey() ? todayISO() : `${key}-01`),
+      due: `${key}-01`, paidAt, method: pay?.method || (paid ? c?.seatMethod || (p.salesTeam ? "Stripe" : "Partner funds") : ""), paymentId: pay?.id || ""
+    };
+  };
+  var subscriptionInvoices = () => {
+    const r = get().roofing || {};
+    const stored = Array.isArray(r.subscriptions?.invoices) ? r.subscriptions.invoices.filter(Boolean) : [];
+    const map = new Map();
+    stored.forEach((inv) => {
+      const periodKey = subscriptionPeriodKeyOf(inv);
+      const accountKey = subscriptionAccountKey(inv);
+      const pay = subscriptionPaymentForAccount(accountKey, periodKey);
+      const copy = { ...inv, accountKey, periodKey, period: inv.period || subPeriodLabel(periodKey), periodLabel: subPeriodLabel(periodKey) };
+      if (pay && !/free|trial|waived/i.test(String(copy.status || ""))) {
+        copy.status = "paid";
+        copy.paidAt = copy.paidAt || pay.at || "";
+        copy.method = copy.method || pay.method || "Partner funds";
+        copy.paymentId = copy.paymentId || pay.id || "";
+      }
+      map.set(`${accountKey}|${periodKey}`, copy);
+    });
+    const currentKey = monthKey();
+    seatCharges().forEach((p) => {
+      const accountKey = subscriptionAccountKey(p);
+      const mapKey = `${accountKey}|${currentKey}`;
+      if (!map.has(mapKey)) map.set(mapKey, subscriptionInvoiceFromCharge(p, currentKey));
+    });
+    return Array.from(map.values()).sort((a, b) => String(b.periodKey || "").localeCompare(String(a.periodKey || "")) || String(b.issued || "").localeCompare(String(a.issued || "")) || String(a.id || "").localeCompare(String(b.id || "")));
+  };
+  var subscriptionReceiptFromPayment = (p) => {
+    const gross = round2(Number(p.amount) || 0);
+    const gst = p.gst != null ? round2(Number(p.gst) || 0) : round2(gross * GST_RATE / (1 + GST_RATE));
+    const base = p.base != null ? round2(Number(p.base) || 0) : round2(gross - gst);
+    const periodKey = subPeriodKey(p.month || p.at || monthKey());
+    const accountKey = subscriptionAccountKey(p);
+    const isSales = accountKey === "SALES-TEAM";
+    const c = p.contractorId && !isSales ? contractorById(p.contractorId) : null;
+    const op = p.outsidePartnerId ? (get().roofing?.outsidePartners || []).find((x) => x && String(x.id) === String(p.outsidePartnerId)) : null;
+    const lead = isSales ? ((get().roofing?.salesStaff || []).find((x) => x && String(x.id) === String(p.salesId)) || (get().roofing?.salesStaff || [])[0]) : null;
+    const company = p.company || (isSales ? "Tiger Striped \xB7 sales desk" : c?.company || op?.business || op?.contact || "Partner");
+    const person = p.person || p.name || (isSales ? p.salesName || `${(get().roofing?.salesStaff || []).filter(Boolean).length} salesmen` : c?.name || op?.contact || p.label || "Partner");
+    const periodLabel = subPeriodLabel(periodKey);
+    const storedInv = (get().roofing?.subscriptions?.invoices || []).find((i) => i && subscriptionAccountKey(i) === accountKey && subscriptionPeriodKeyOf(i) === periodKey && (p.invoiceId ? String(i.id) === String(p.invoiceId) : true));
+    const invoiceId = p.invoiceId || storedInv?.id || subscriptionInvoiceNumber(periodKey, accountKey);
+    return {
+      id: `RCPT-${String(p.id || "SEAT").replace(/[^A-Za-z0-9_-]/g, "")}`,
+      paymentId: p.id || "", invoiceId, accountKey, periodKey, periodLabel,
+      contractorId: p.contractorId || null, outsidePartnerId: p.outsidePartnerId || null, salesId: p.salesId || lead?.id || null, salesTeam: isSales,
+      company, person, role: isSales ? "Sales" : p.outsidePartnerId ? "Outside partner" : "Partner",
+      email: p.email || p.salesEmail || c?.email || lead?.email || "",
+      amount: base, base, gst, total: gross, paidAt: p.at || todayISO(), method: p.method || (isSales ? "Stripe" : "Partner funds"),
+      plan: p.label || (isSales ? `Sales team \xB7 ${periodLabel}` : `${c?.company || company} \xB7 ${periodLabel}`)
+    };
+  };
+  var subscriptionReceipts = () => {
+    const list = (get().roofing?.subscriptions || {}).seatPayments || [];
+    return list.filter((p) => p && (p.contractorId || p.salesId || p.salesTeam || p.role === "Sales" || p.outsidePartnerId || p.amount))
+      .map(subscriptionReceiptFromPayment)
+      .sort((a, b) => String(b.paidAt || "").localeCompare(String(a.paidAt || "")));
+  };
+  var subscriptionReceiptsTable = (accountKey, limit = 0) => {
+    let list = subscriptionReceipts().filter((r) => !accountKey || r.accountKey === accountKey);
+    if (!list.length) return `<div class="note mt12">${icon("file")} No subscription receipts yet. A receipt is filed here after each paid subscription.</div>`;
+    const totalCount = list.length;
+    if (limit > 0) list = list.slice(0, limit);
+    return `<div class="tbl-wrap mt12"><table class="tbl compact"><thead><tr><th>Receipt</th><th>Plan</th><th>Method</th><th class="r">Paid</th><th>Paid on</th><th></th></tr></thead><tbody>${list.map((r) => `<tr>
+      <td class="mono tiny">${esc(r.id)}<div class="tiny dim">${esc(r.periodLabel)}${r.invoiceId ? ` \xB7 ${esc(r.invoiceId)}` : ""}</div></td>
+      <td class="small">${esc(r.plan)}</td>
+      <td class="small">${esc(r.method)}</td>
+      <td class="r num">${money(r.total)}<div class="tiny dim">${money(r.gst)} GST</div></td>
+      <td class="small nowrap">${fmtDate(r.paidAt)}</td>
+      <td class="r"><button class="btn xs ghost" type="button" data-action="subscription-receipt-pdf" data-id="${esc(r.id)}">${icon("file")}PDF</button></td>
+    </tr>`).join("")}</tbody></table></div>${limit > 0 && totalCount > limit ? `<div class="tiny dim mt6">Showing ${limit} of ${totalCount} receipts.</div>` : ""}`;
+  };
+  var upsertStoredSubscriptionInvoice = (inv) => {
+    const s2 = get();
+    const subs = s2.roofing.subscriptions = s2.roofing.subscriptions || {};
+    if (!Array.isArray(subs.invoices)) subs.invoices = [];
+    const periodKey = subscriptionPeriodKeyOf(inv);
+    const accountKey = subscriptionAccountKey(inv);
+    const key = `${accountKey}|${periodKey}`;
+    let existing = subs.invoices.find((i) => i && subscriptionAccountKey(i) === accountKey && subscriptionPeriodKeyOf(i) === periodKey);
+    const clean = { ...inv, periodKey, period: inv.period || subPeriodLabel(periodKey), periodLabel: subPeriodLabel(periodKey) };
+    delete clean.accountKey;
+    if (!existing) {
+      const used = new Set(subs.invoices.map((i) => String(i && i.id || "")));
+      let id = inv.id || subscriptionInvoiceNumber(periodKey, accountKey);
+      if (used.has(id)) {
+        let n4 = 950;
+        subs.invoices.forEach((i) => {
+          const m = String(i && i.id || "").match(/^INV-\d{4}-(\d+)$/);
+          if (m) n4 = Math.max(n4, Number(m[1]) + 1);
+        });
+        while (used.has(`INV-${periodKey.slice(0, 4)}-${n4}`)) n4 += 1;
+        id = `INV-${periodKey.slice(0, 4)}-${n4}`;
+      }
+      existing = { ...clean, id };
+      subs.invoices.push(existing);
+    } else {
+      Object.assign(existing, clean, { id: existing.id || clean.id });
+    }
+    return existing;
+  };
+  var findSubscriptionInvoice = (id) => {
+    const want = String(id || "");
+    let inv = subscriptionInvoices().find((i) => String(i.id) === want);
+    if (inv) return inv;
+    const s2 = get();
+    if (s2.role === "contractor") {
+      const c = myContractor();
+      const own = c ? partnerSubscriptionInvoiceFor(c) : null;
+      if (own && String(own.id) === want) return own;
+      const stored = (s2.roofing?.subscriptions?.invoices || []).find((i) => i && String(i.id) === want && String(i.contractorId || "") === String(c?.id || ""));
+      if (stored) return { ...stored, periodKey: subscriptionPeriodKeyOf(stored), accountKey: subscriptionAccountKey(stored), periodLabel: subPeriodLabel(subscriptionPeriodKeyOf(stored)) };
+    }
+    if (s2.role === "sales") {
+      const own = salesSubscriptionInvoiceFor(mySalesSeatAccount());
+      if (own && String(own.id) === want) return own;
+      const stored = (s2.roofing?.subscriptions?.invoices || []).find((i) => i && String(i.id) === want && (i.salesTeam || i.role === "Sales"));
+      if (stored) return { ...stored, periodKey: subscriptionPeriodKeyOf(stored), accountKey: "SALES-TEAM", periodLabel: subPeriodLabel(subscriptionPeriodKeyOf(stored)) };
+    }
+    return null;
+  };
+  var findSubscriptionReceipt = (id) => subscriptionReceipts().find((r) => String(r.id) === String(id || "")) || null;
+  var saveSubscriptionPdfBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4e3);
+  };
   function subscriptions() {
     const s2 = get();
     const r = s2.roofing;
@@ -12347,7 +13325,9 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       </div>`
       };
     }
-    const invoices = r.subscriptions.invoices;
+    const invoices = subscriptionInvoices();
+    const receipts = subscriptionReceipts();
+    const dueInvoices = invoices.filter((i) => /^due|unpaid|past due$/i.test(String(i.status || "")));
     const freeBid = bidFreeActive();
     const freeBidEnd = bidFreeEndsAt();
     const bidFees = r.workOrders.reduce((n4, w) => n4 + w.auction.bids.reduce((x, b) => x + (b.feePaid || 0), 0), 0);
@@ -12359,6 +13339,10 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const mainPartnerCount = byRole("Main partner");
     const listedPartnerCount = byRole("Listed partner");
     const outsidePartnerCount = byRole("Outside partner");
+    const listedMonthly = round2(charges.filter((c) => c.role === "Listed partner").reduce((n4, p) => n4 + (Number(p.amount) || 0), 0));
+    const salesMonthly = round2(charges.filter((c) => c.role === "Sales").reduce((n4, p) => n4 + (Number(p.amount) || 0), 0));
+    const salesSeatTotal = charges.filter((c) => c.role === "Sales").reduce((n4, p) => n4 + (Number(p.seats) || 1), 0);
+    const partnerRules = `Partner crews: 1 seat $${SUB_PER_SEAT} (up to 4 workers), 2 seats $${PARTNER_TWO_SEAT_FEE} (up to 8 workers), 3+ seats $${PARTNER_PACKAGE_FEE} package (12+ workers). Sales: 1 salesman $${SALES_SEAT}, 2 salesmen $${SALES_TWO_SEAT_FEE}, 3+ salesmen $${SALES_PACKAGE_FEE} package.`;
     const seatRegister = round2(charges.reduce((n4, p) => n4 + (Number(p.total) || 0), 0));
     const seatGst = round2(charges.reduce((n4, p) => n4 + (Number(p.gst) || 0), 0));
     return {
@@ -12369,7 +13353,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         <div>
           <div class="flex gap8 mb6">${badge("Admin only", "tiger")}${badge("Subscription portal", "viking")}</div>
           <h1>Subscription revenue</h1>
-          <div class="lede">${freeBid ? `Contractors can bid free until ${fmtDate(freeBidEnd)} \u2014 no $${SUB_PER_SEAT} subscription and no Stripe charge. Normal revenue is $${SUB_PER_SEAT} a month for a listed contractor partner or $${MAIN_PARTNER_FEE} for a main partner, one crew per partner seat, plus $${SALES_SEAT} per sales seat and $${OUTSIDE_PARTNER_FEE} for an outside-the-trades advertising partner. All prices plus GST.` : `$${SUB_PER_SEAT} a month for a listed contractor partner or $${MAIN_PARTNER_FEE} for a main partner, one crew per partner seat, plus $${SALES_SEAT} per sales seat and $${OUTSIDE_PARTNER_FEE} for an outside-the-trades advertising partner. All prices plus GST.`} Subscriptions, invoices and billing runs \u2014 administrators only.</div>
+          <div class="lede">${freeBid ? `Contractors can bid free until ${fmtDate(freeBidEnd)} \u2014 no partner seat fee and no Stripe charge during the window. After that, normal revenue is: ` : ""}${partnerRules} Main partner advertising is $${MAIN_PARTNER_FEE} and outside-the-trades advertising is $${OUTSIDE_PARTNER_FEE} a month. All prices plus GST. Subscriptions, invoices and billing runs \u2014 administrators only.</div>
         </div>
         <div class="actions">
           <a class="btn ghost" href="#/partners">${icon("star")}Partners portal</a>
@@ -12380,11 +13364,11 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
 
       ${freeBid ? `<div class="card tint-viking mb18" id="free-bid-window">
         <div class="card-head"><h3>Free bidding window</h3><div class="right">${badge(`Open until ${fmtDate(freeBidEnd)}`, "ok")}</div></div>
-        <div class="small muted">No $${SUB_PER_SEAT} partner subscription and no Stripe charge is required for a contractor to bid during this window. After ${fmtDate(freeBidEnd)}, the normal monthly subscription applies.</div>
+        <div class="small muted">No partner seat fee and no Stripe charge is required for a contractor to bid during this window. After ${fmtDate(freeBidEnd)}, the normal crew seat plan applies: 1 seat $${SUB_PER_SEAT} (up to 4 workers), 2 seats $${PARTNER_TWO_SEAT_FEE} (up to 8 workers), or the 3+ seat package at $${PARTNER_PACKAGE_FEE} (12+ workers).</div>
       </div>` : ""}
 
       <div class="grid g4 mb18">
-        ${stat({ k: "Monthly recurring revenue", v: money(r.subscriptions.mrr), s: `${numFmt(r.workerSeats)} partner subscriptions \xB7 ${numFmt(r.outsideSeats || outsidePartnerCount)} outside partners \xB7 ${numFmt(r.salesSeats)} sales seats`, tone: "accent" })}
+        ${stat({ k: "Monthly recurring revenue", v: money(r.subscriptions.mrr), s: `${numFmt(r.workerSeats)} partner seats \xB7 ${numFmt(r.outsideSeats || outsidePartnerCount)} outside partners \xB7 ${numFmt(r.salesSeats)} sales seats`, tone: "accent" })}
         ${stat({ k: "Annual run rate", v: money(r.subscriptions.arr), s: "Based on current seats" })}
         ${stat({ k: "Active partners", v: `${r.subscriptions.activeContractors}/50`, s: "Subscription active" })}
         ${stat({ k: "Bid fee income", v: money(bidFees), s: "All-time platform fees" })}
@@ -12400,10 +13384,10 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
           <div class="grid g4 mb14">
             ${stat({ k: "Enrolled companies", v: String(r.contractors.length), s: "every active contractor" })}
             ${stat({ k: "Free months earned", v: String(granted), s: "all time" })}
-            ${stat({ k: "Fees waived", v: money(waivedAll), s: `${SUB_PER_SEAT} per partner subscription, per month` })}
+            ${stat({ k: "Fees waived", v: money(waivedAll), s: "one month of each partner crew plan" })}
             ${stat({ k: "Holding one now", v: String(active.length), s: "billed $0 next run" })}
           </div>
-          <div class="small muted">A company whose last five customer reviews average 15% above the rating it started the program with earns one month with the partner subscription waived \u2014 $${SUB_PER_SEAT} \xD7 their one partner subscription. The baseline resets after each free month, so the next 15% is measured from the new rating.</div>
+          <div class="small muted">A company whose last five customer reviews average 15% above the rating it started the program with earns one month with its partner crew plan waived \u2014 that is $${SUB_PER_SEAT} for 1 seat, $${PARTNER_TWO_SEAT_FEE} for 2 seats, or $${PARTNER_PACKAGE_FEE} for the 3+ seat package. The baseline resets after each free month, so the next 15% is measured from the new rating.</div>
           <div class="tbl-wrap mt14"><table class="tbl compact"><thead><tr><th>Company</th><th class="r">Entry rating</th><th class="r">Recent reviews</th><th class="r">Improvement</th><th>Progress to 15%</th><th>Status</th></tr></thead><tbody>
             ${ranked.slice(0, 8).map((x) => `<tr>
               <td>${esc(x.c.company)}<div class="tiny dim">${esc(x.c.city || "")} \xB7 ${seatCountForContractor(x.c)} seats</div></td>
@@ -12425,19 +13409,21 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
           ${chart(mrrHistory, { tone: "", height: 150 })}
           <div class="grid g3 mt14">
             <div><div class="tiny dim">This month</div><div class="num" style="font-weight:650">${money(r.subscriptions.mrr)}</div></div>
-            <div><div class="tiny dim">Per contractor partner</div><div class="num" style="font-weight:650">${money(SUB_PER_SEAT)}/mo + GST</div></div>
-            <div><div class="tiny dim">Per sales seat</div><div class="num" style="font-weight:650">${money(SALES_SEAT)}/mo + GST</div></div>
+            <div><div class="tiny dim">Partner crew plans</div><div class="num" style="font-weight:650">$${SUB_PER_SEAT} / $${PARTNER_TWO_SEAT_FEE} / $${PARTNER_PACKAGE_FEE}</div></div>
+            <div><div class="tiny dim">Sales team plans</div><div class="num" style="font-weight:650">$${SALES_SEAT} / $${SALES_TWO_SEAT_FEE} / $${SALES_PACKAGE_FEE}</div></div>
           </div>
           <div class="note mt14">Subscription revenue is the platform's recurring income. Bid fees are separate, one-time transactional income charged per submitted bid.</div>
         </div>
 
         <div class="card">
           <div class="card-head"><h3>Billing summary</h3></div>
-          ${kv("Invoices this period", String(invoices.length))}
+          ${kv("Invoices on file", String(invoices.length))}
+          ${kv("Due for payment", `${dueInvoices.length} invoice${dueInvoices.length === 1 ? "" : "s"}`)}
           ${kv("Free 2-week trials", `${trialSeats.length} seat${trialSeats.length === 1 ? "" : "s"}`)}
           ${kv("Invoiced", money(totalInvoiced))}
           ${kv("Collected", money(invoices.filter((i) => i.status === "paid").reduce((n4, i) => n4 + subscriptionInvoiceTotal(i), 0)))}
-          ${kv("Past due", money(invoices.filter((i) => i.status !== "paid").reduce((n4, i) => n4 + subscriptionInvoiceTotal(i), 0)))}
+          ${kv("Past due", money(dueInvoices.reduce((n4, i) => n4 + subscriptionInvoiceTotal(i), 0)))}
+          ${kv("Receipts filed", String(receipts.length))}
           ${kv("Standard bid", `${money(r.bidFee)} + GST`)}
           ${kv("Last billing run", r.subscriptions.lastBillingRun ? fmtDateTime(r.subscriptions.lastBillingRun) : "Not run yet")}
           <button class="btn primary block mt14" data-action="billing-run">${icon("bill")}Run billing for ${esc(seatMonthLabel())}</button>
@@ -12446,13 +13432,13 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       </div>
 
       <div class="card mt18">
-        <div class="card-head"><h3>${freeBid ? "Subscriptions during the free bidding window" : "Partner subscriptions, outside partners and sales seats"}</h3><div class="right">${badge(`${numFmt(charges.length)} subscriptions \xB7 ${money(seatRegister)} a month incl. ${money(seatGst)} GST`, "tiger")}</div></div>
-        <div class="small muted">${freeBid ? `Subscriptions are waived for bidding until ${fmtDate(freeBidEnd)}. After that, a listed contractor partner is billed $${SUB_PER_SEAT} a month once for one crew, a main partner is billed $${MAIN_PARTNER_FEE} a month, every outside-the-trades partner is billed $${OUTSIDE_PARTNER_FEE} a month for advertising, and every sales rep is billed $${SALES_SEAT} a month. All prices plus GST.` : `A listed contractor partner is billed $${SUB_PER_SEAT} a month once for one crew, a main partner is billed $${MAIN_PARTNER_FEE} a month, every outside-the-trades partner is billed $${OUTSIDE_PARTNER_FEE} a month for advertising, and every sales rep is billed $${SALES_SEAT} a month. All prices plus GST.`} Partners pay from their funds balance in the portal. This admin run writes one invoice line per subscription and collects the total into company funds.</div>
+        <div class="card-head"><h3>${freeBid ? "Subscriptions during the free bidding window" : "Partner crew seats, outside partners and sales team"}</h3><div class="right">${badge(`${numFmt(charges.length)} billing rows \xB7 ${money(seatRegister)} a month incl. ${money(seatGst)} GST`, "tiger")}</div></div>
+        <div class="small muted">${freeBid ? `Subscriptions are waived for bidding until ${fmtDate(freeBidEnd)}. After that: ` : ""}Partner crews are billed 1 seat at $${SUB_PER_SEAT} for up to 4 workers, 2 seats at $${PARTNER_TWO_SEAT_FEE} for up to 8 workers, or the 3+ seat package at $${PARTNER_PACKAGE_FEE} for 12+ workers. Main partners pay $${MAIN_PARTNER_FEE} for the advertising appointment, and outside-the-trades partners pay $${OUTSIDE_PARTNER_FEE} for advertising. Sales seats: 1 salesman is 1 seat at $${SALES_SEAT}, 2 salesmen are 2 seats at $${SALES_TWO_SEAT_FEE}, and 3+ salesmen are 3 seats at the $${SALES_PACKAGE_FEE} package. All prices plus GST. Partners pay from their funds balance in the portal. This admin run writes one invoice line per partner or team plan and collects the total into company funds.</div>
         <div class="grid g4 mt14">
           ${stat({ k: "Main partners", v: numFmt(mainPartnerCount), s: `${money(mainPartnerCount * MAIN_PARTNER_FEE)} a month + GST`, tone: "accent" })}
-          ${stat({ k: "Listed partners", v: numFmt(listedPartnerCount), s: `${money(listedPartnerCount * SUB_PER_SEAT)} a month + GST` })}
+          ${stat({ k: "Listed partners", v: numFmt(listedPartnerCount), s: `${money(listedMonthly)} a month + GST` })}
           ${stat({ k: "Outside partners", v: numFmt(outsidePartnerCount), s: `${money(outsidePartnerCount * OUTSIDE_PARTNER_FEE)} a month + GST` })}
-          ${stat({ k: "Sales seats", v: numFmt(byRole("Sales")), s: `${money(byRole("Sales") * SALES_SEAT)} a month + GST` })}
+          ${stat({ k: "Sales team", v: `${numFmt(salesSeatTotal)} seat${salesSeatTotal === 1 ? "" : "s"}`, s: `${money(salesMonthly)} a month + GST` })}
         </div>
         ${charges.length ? `<div class="tbl-wrap mt14"><table class="tbl compact"><thead><tr><th>Person</th><th>Plan</th><th>Company</th><th class="r">Monthly</th></tr></thead><tbody>
           ${charges.slice(0, 10).map((c) => `<tr>
@@ -12462,27 +13448,38 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
             <td class="r num">${c.free ? badge("free month", "ok") : `${money(c.total)}<div class="tiny dim">${money(c.gst)} GST</div>`}</td>
           </tr>`).join("")}
         </tbody></table></div>
-        <div class="tiny dim mt10">Showing 10 of ${numFmt(charges.length)} subscriptions. Run monthly billing to record a payment for every one of them.</div>` : emptyState("Nobody on a subscription yet", "Each contractor partner takes one ${money(SUB_PER_SEAT)} subscription and each sales rep takes one ${money(SALES_SEAT)} seat as soon as they are on the roster.", { icon: "wallet", href: "#/contractors", label: "Open the partner roster" })}
+        <div class="tiny dim mt10">Showing 10 of ${numFmt(charges.length)} billing rows. Run monthly billing to record a payment for every plan.</div>` : emptyState("Nobody on a subscription yet", "Partner crews and the sales team join a seat plan as soon as they are on the roster: 1 seat $${SUB_PER_SEAT}, 2 seats $${PARTNER_TWO_SEAT_FEE}, or 3+ seats $${PARTNER_PACKAGE_FEE}.", { icon: "wallet", href: "#/contractors", label: "Open the partner roster" })}
       </div>
 
-      <div class="card mt18">
-        <div class="card-head"><h3>Subscription invoices</h3><div class="right">${badge(`${invoices.filter((i) => i.status !== "paid").length} past due`, invoices.some((i) => i.status !== "paid") ? "warn" : "ok")}</div></div>
-        <div class="tbl-wrap">
+      <div class="card mt18" id="subscription-invoices">
+        <div class="card-head"><h3>Subscription invoices</h3><div class="right">${badge(`${dueInvoices.length} due for payment`, dueInvoices.length ? "warn" : "ok")}${badge(`${invoices.length} on file`, "muted")}</div></div>
+        <div class="small muted">An invoice is issued for each unpaid seat plan on the 1st of the month. Paying by card, e-Transfer, partner funds or the monthly billing run marks the invoice paid and files a receipt below.</div>
+        <div class="tbl-wrap mt12">
           <table class="tbl">
-            <thead><tr><th>Invoice</th><th>Person</th><th>Role</th><th class="r">Amount</th><th>Status</th><th>Issued</th></tr></thead>
+            <thead><tr><th>Invoice</th><th>Person</th><th>Role</th><th class="r">Amount</th><th>Status</th><th>Issued / due</th><th></th></tr></thead>
             <tbody>${invoices.map((i) => {
         const c = contractorById(i.contractorId);
+        const rcpt = receipts.find((r) => (i.paymentId && String(r.paymentId) === String(i.paymentId)) || (r.accountKey === subscriptionAccountKey(i) && r.periodKey === subscriptionPeriodKeyOf(i)));
+        const statusText = String(i.status || "due");
+        const statusTone = statusText === "paid" ? "ok" : /^due|unpaid|past due$/i.test(statusText) ? "warn" : "muted";
         return `<tr>
-                <td class="mono tiny">${esc(i.id)}</td>
+                <td class="mono tiny">${esc(i.id)}<div class="tiny dim">${esc(subPeriodLabel(subscriptionPeriodKeyOf(i)))}</div></td>
                 <td><div style="font-weight:560">${esc(i.person || c?.name || i.contractorId)}</div><div class="tiny dim">${esc(i.company || c?.company || "")}${i.salesId ? ` \xB7 sales account ${esc(i.salesId)}` : ""}${i.salesEmail ? ` \xB7 ${esc(i.salesEmail)}` : ""}</div></td>
                 <td>${badge(i.role || "Listed partner", i.role === "Main partner" ? "tiger" : i.role === "Listed partner" || i.role === "Outside partner" ? "viking" : "muted")}</td>
                 <td class="r num">${money(subscriptionInvoiceTotal(i))}<div class="tiny dim">${money(i.gst || 0)} GST</div></td>
-                <td>${badge(i.status, i.status === "paid" ? "ok" : "warn")}</td>
+                <td>${badge(statusText, statusTone)}${i.paidAt ? `<div class="tiny dim">${fmtDate(i.paidAt)}${i.method ? ` \xB7 ${esc(i.method)}` : ""}</div>` : i.due ? `<div class="tiny dim">Due ${fmtDate(i.due)}</div>` : ""}</td>
                 <td class="small nowrap">${fmtDate(i.issued)}</td>
+                <td class="r nowrap"><button class="btn xs ghost" type="button" data-action="subscription-invoice-pdf" data-id="${esc(i.id)}">${icon("file")}Invoice PDF</button>${rcpt ? `<button class="btn xs ghost" type="button" data-action="subscription-receipt-pdf" data-id="${esc(rcpt.id)}">${icon("download")}Receipt PDF</button>` : ""}</td>
               </tr>`;
       }).join("")}</tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card mt18" id="subscription-receipts">
+        <div class="card-head"><h3>Subscription receipts</h3><div class="right">${badge(`${receipts.length} receipt${receipts.length === 1 ? "" : "s"} on file`, receipts.length ? "ok" : "muted")}</div></div>
+        <div class="small muted">Every paid subscription files a receipt with its invoice number, plan, payment method, GST and paid date. Download any receipt as a PDF.</div>
+        ${subscriptionReceiptsTable(null, 0)}
       </div>
 
       ${stripeSettingsCard()}
@@ -12490,17 +13487,18 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       <div class="grid g2 mt18">
         <div class="card">
           <div class="card-head"><h3>Subscription economics</h3></div>
-          ${kv("Listed partner subscription", money(SUB_PER_SEAT) + " / month")}
-          ${kv("Main partner subscription", money(MAIN_PARTNER_FEE) + " / month")}
+          ${kv("Partner 1 seat", `${money(SUB_PER_SEAT)} / month \xB7 up to 4 workers`)}
+          ${kv("Partner 2 seats", `${money(PARTNER_TWO_SEAT_FEE)} / month \xB7 up to 8 workers`)}
+          ${kv("Partner 3+ seat package", `${money(PARTNER_PACKAGE_FEE)} / month \xB7 12+ workers (also covers 9\u201311)`)}
+          ${kv("Main partner advertising", money(MAIN_PARTNER_FEE) + " / month")}
           ${kv("Outside partner advertising", money(OUTSIDE_PARTNER_FEE) + " / month")}
-          ${kv("Per contractor partner", "one subscription \xB7 one crew per partner seat")}
-          ${kv("Sales seat", money(SALES_SEAT) + " / month")}
+          ${kv("Sales team plan", `1 salesman ${money(SALES_SEAT)} / 2 salesmen ${money(SALES_TWO_SEAT_FEE)} / 3+ salesmen ${money(SALES_PACKAGE_FEE)} per month`)}
           ${kv("Main partners", `${numFmt(mainPartnerCount)} at ${money(MAIN_PARTNER_FEE)}`)}
-          ${kv("Listed partners", `${numFmt(listedPartnerCount)} at ${money(SUB_PER_SEAT)}`)}
+          ${kv("Listed partners", `${numFmt(listedPartnerCount)} at ${money(listedMonthly)} total`)}
           ${kv("Outside partners", `${numFmt(outsidePartnerCount)} at ${money(OUTSIDE_PARTNER_FEE)}`)}
-          ${kv("Sales seats", `${numFmt(r.salesSeats)} at ${money(SALES_SEAT)}`)}
+          ${kv("Sales seats", `${numFmt(salesSeatTotal)} on the team plan at ${money(salesMonthly)}`)}
           ${kv("Collected to date", money(r.subscriptions.collected || 0))}
-          <div class="note mt14">Each listed contractor partner is billed ${money(SUB_PER_SEAT)} a month once for one crew; a main partner is billed ${money(MAIN_PARTNER_FEE)} a month and gets the full advertising page and placement. An outside-the-trades partner is also billed ${money(OUTSIDE_PARTNER_FEE)} a month for the same advertising placement, without using a trade place. Each sales rep is billed ${money(SALES_SEAT)} a month. Partners pay from their funds balance (card, debit or Interac e-Transfer top-up).</div>
+          <div class="note mt14">Partner crews pay by crew size: 1 seat at ${money(SUB_PER_SEAT)} covers up to 4 workers; 2 seats at ${money(PARTNER_TWO_SEAT_FEE)} cover up to 8 workers; the 3+ seat package at ${money(PARTNER_PACKAGE_FEE)} is built for 12+ workers and also covers crews of 9 to 11. A main partner pays ${money(MAIN_PARTNER_FEE)} a month for the advertising appointment and full page placement. An outside-the-trades partner pays ${money(OUTSIDE_PARTNER_FEE)} a month for the same advertising placement, without using a trade place. Sales seats follow the team count: 1 salesman is 1 seat at ${money(SALES_SEAT)}; 2 salesmen are 2 seats at ${money(SALES_TWO_SEAT_FEE)}; 3+ salesmen are 3 seats at the ${money(SALES_PACKAGE_FEE)} package. Partners pay from their funds balance (card, debit or Interac e-Transfer top-up).</div>
           <div class="note mt10" style="background:rgba(0,0,0,.18)"><b>Rating standard:</b> a contractor who falls to ${ROSTER_MIN_RATING.toFixed(1)} stars or below is taken off the roster automatically \u2014 subscription cancelled, open bids withdrawn and a notice filed in Documents.</div>
         </div>
         <div class="card">
@@ -13747,7 +14745,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       const sid = invoiceId.slice("SALESSEAT-".length);
       const a = (get().roofing.salesStaff || []).find((x) => x && String(x.id) === sid) || null;
       if (!a) return;
-      const fee = withGst(SALES_SEAT);
+      const fee = withGst(salesSeatBillFor().plan.fee);
       markSalesSeatPaid(a, fee.total, { method: "Credit / debit card \xB7 Stripe", base: fee.base, gst: fee.gst, paymentId: event.detail?.payment?.id || "" });
       window.dispatchEvent(new HashChangeEvent("hashchange"));
       return;
@@ -13767,6 +14765,26 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     toast(paid ? "Seat paid" : "Funds added", `${money(amount)} \xB7 balance ${money(walletBalance(c))}`, "ok");
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
+  /* Tool delivery charges a partner still owes: completed deliveries booked from
+     the partner portal that have not yet come off a payout. Two or more rides
+     add up and come off the next payout together. */
+  var partnerToolDeliveryDue = (contractorId, c) => {
+    const s2 = get();
+    const cid = String(contractorId || c?.id || "").trim();
+    const mail = String(c?.email || "").trim().toLowerCase();
+    const reqs = Array.isArray(s2.toolDelivery?.requests) ? s2.toolDelivery.requests : [];
+    return reqs.filter((r) => {
+      if (!r || r.status !== "Completed" || r.partnerDeductedAt) return false;
+      if (!(round2(Number(r.rate?.customerTotal) || 0) > 0)) return false;
+      const rid = String(r.contractorId || "").trim();
+      if (rid) return Boolean(cid && rid === cid);
+      if (!mail) return false;
+      const partnerReq = /partner/i.test(String(r.requestedByRole || r.portal || ""));
+      const emails = [r.email, r.requestedByEmail, r.contactEmail].map((x) => String(x || "").trim().toLowerCase());
+      return partnerReq && emails.includes(mail);
+    });
+  };
+  var partnerToolDeliveryTotal = (contractorId, c) => round2(partnerToolDeliveryDue(contractorId, c).reduce((n4, r) => n4 + round2(Number(r.rate?.customerTotal) || 0), 0));
   /* One contractor payment, in one place: the job button and the office reminder
      card both come through here, so money leaves the same way every time. */
   var releaseContractorPayment = (w, opts = {}) => {
@@ -13784,26 +14802,45 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     if (!(amount > 0)) return { ok: false, title: "No labour contract", note: "That job has no contractor labour contract to pay.", tone: "warn" };
     const pinnedHoldback = opts.holdback != null ? Number(opts.holdback) : sentPartnerInv && sentPartnerInv.holdback != null && Number.isFinite(Number(sentPartnerInv.holdback)) ? Number(sentPartnerInv.holdback) : NaN;
     const holdback = round2(Number.isFinite(pinnedHoldback) ? Math.max(0, Math.min(amount, pinnedHoldback)) : amount * CREW_HOLDBACK_RATE);
-    const cash = round2(amount - holdback);
-    if (!(cash > 0)) return { ok: false, title: "Nothing to pay", note: "The holdback covers the whole contract, so there is no cash to release yet.", tone: "warn" };
+    const cashBefore = round2(amount - holdback);
+    if (!(cashBefore > 0)) return { ok: false, title: "Nothing to pay", note: "The holdback covers the whole contract, so there is no cash to release yet.", tone: "warn" };
+    const c = w.auction?.winnerId ? contractorById(w.auction.winnerId) : null;
+    /* Tool delivery charges a partner used come off what Tiger Striped owes them.
+       All completed, not-yet-deducted rides for this partner are added together. */
+    const toolCharges = partnerToolDeliveryDue(c?.id || w.auction?.winnerId, c);
+    const toolDeducted = round2(toolCharges.reduce((n4, r) => n4 + round2(Number(r.rate?.customerTotal) || 0), 0));
+    if (toolDeducted > 0 && toolDeducted >= cashBefore) return { ok: false, title: "Tool delivery charges exceed payout", note: `${toolCharges.length} tool delivery charge${toolCharges.length === 1 ? "" : "s"} total ${money(toolDeducted)}, which is not less than the ${money(cashBefore)} cash payout. Collect part of the delivery charge before paying this job.`, tone: "warn" };
+    const cash = round2(cashBefore - toolDeducted);
     if (!can("payouts")) return { ok: false, title: "Administrator approval required", note: `This releases ${money(cash)} from company funds. Partner payouts can only be approved by an administrator.`, tone: "bad" };
     /* Company cash is checked before it moves, so a payout can no longer take the
        account below zero while the books record money as spent. */
     if (cash > (Number(s2.store?.funds) || 0) + 1e-3) return { ok: false, title: "Not enough company cash", note: `This release is ${money(cash)} and the account holds ${money(Number(s2.store?.funds) || 0)}. Collect the customer's payment first.`, tone: "warn" };
     s2.store = s2.store || { funds: 0, city: "Calgary", owned: [] };
     s2.store.funds = round2((Number(s2.store.funds) || 0) - cash);
-    const c = w.auction?.winnerId ? contractorById(w.auction.winnerId) : null;
     const at = (/* @__PURE__ */ new Date()).toISOString();
     w.contractorPaidAt = at;
     w.contractorPaidAmount = amount;
     w.contractorPaidCash = cash;
+    w.contractorPaidCashBeforeToolDelivery = cashBefore;
+    w.contractorToolDeliveryDeducted = toolDeducted;
+    w.contractorToolDeliveryIds = toolCharges.map((r) => r.id);
     w.contractorHoldback = holdback;
     w.contractorHoldbackReleasedAt = null;
     const paidInv = invoiceFor(w);
     if (paidInv && paidInv.status === "paid") bankJobProfit(w);
     s2.roofing.payouts = s2.roofing.payouts || [];
-    const payoutRec = { id: uid("PAY"), contractorId: c?.id || w.auction?.winnerId, woId: w.id, amount: cash, holdback, at, milestone: "Job complete \u2014 final labour payment" };
+    const payoutRec = { id: uid("PAY"), contractorId: c?.id || w.auction?.winnerId, woId: w.id, amount: cash, cashBeforeDeduction: cashBefore, toolDeliveryDeducted: toolDeducted, toolDeliveryCharges: toolCharges.map((r) => ({ id: r.id, amount: round2(Number(r.rate?.customerTotal) || 0) })), holdback, at, milestone: "Job complete \u2014 final labour payment" };
     s2.roofing.payouts.unshift(payoutRec);
+    /* Mark each ride as taken off this payout so it cannot be deducted twice.
+       The ride is now paid by the partner's payout deduction. */
+    toolCharges.forEach((r) => {
+      r.partnerDeductedAt = at;
+      r.partnerDeductedAmount = round2(Number(r.rate?.customerTotal) || 0);
+      r.partnerDeductedPayoutId = payoutRec.id;
+      r.partnerDeductedWoId = w.id;
+      r.partnerDeductedBy = currentPersona().name || "Administrator";
+      r.chargeStatus = "Deducted from partner payout";
+    });
     /* A partner invoice for this job clears the moment the payout is made, from the
        invoice section or from the job page. */
     if (sentPartnerInv && sentPartnerInv.status !== "paid") {
@@ -13814,6 +14851,7 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       sentPartnerInv.holdbackAmount = holdback;
       sentPartnerInv.payoutId = payoutRec.id;
     }
+    const toolNote = toolDeducted > 0 ? ` \xB7 less ${money(toolDeducted)} tool delivery deducted (${toolCharges.map((r) => r.id).join(", ")})` : "";
     addTransaction({
       accountId: "acc-chequing",
       merchant: `Contractor payout \u2014 ${c ? c.company || c.name : "Winning contractor"}`,
@@ -13821,20 +14859,26 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
       amount: -cash,
       channel: "etransfer",
       status: "posted",
-      note: `${w.id} \xB7 labour contract \xB7 ${w.address}${holdback ? ` \xB7 ${money(holdback)} holdback retained 30 days` : ""}`
+      note: `${w.id} \xB7 labour contract \xB7 ${w.address}${holdback ? ` \xB7 ${money(holdback)} holdback retained 30 days` : ""}${toolNote}`
     });
-    addAudit({ action: "Contractor paid", subject: w.id, outcome: `${money(cash)} paid and ${money(holdback)} holdback retained of ${money(amount)} to ${c ? c.company || c.name : "winning contractor"} \xB7 ${w.address}` });
+    addAudit({ action: "Contractor paid", subject: w.id, outcome: `${money(cash)} paid and ${money(holdback)} holdback retained of ${money(amount)} to ${c ? c.company || c.name : "winning contractor"} \xB7 ${w.address}${toolDeducted > 0 ? ` \xB7 tool delivery ${money(toolDeducted)} deducted from partner payout (${toolCharges.map((r) => r.id).join(", ")})` : ""}` });
     const winnerId = c?.id || w.auction?.winnerId || "";
     const companyName = c ? c.company || c.name : "the winning contractor";
     const paidInvId = sentPartnerInv && sentPartnerInv.status === "paid" ? sentPartnerInv.id : "";
     const payTitle = paidInvId ? "Partner invoice paid" : "Contractor paid";
+    const toolAdminNote = toolDeducted > 0 ? ` Tool delivery charges of ${money(toolDeducted)} (${toolCharges.map((r) => r.id).join(", ")}) were added up and taken off this payout, paid to Tiger Striped and posted to Tool Delivery on the books.` : "";
+    const toolPartnerNote = toolDeducted > 0 ? ` Tool delivery charges of ${money(toolDeducted)} (${toolCharges.map((r) => r.id).join(", ")}) were added up and taken off your payout. A receipt is filed in your payment papers.` : "";
     const payBody = paidInvId ? `${paidInvId} · ${money(cash)} released to ${companyName} for ${w.address}${holdback ? `, with ${money(holdback)} held back until ${fmtDate(crewHoldbackReleaseDate(w))}` : ""}.` : `${money(cash)} released to ${companyName} for ${w.address}${holdback ? `, with ${money(holdback)} held back for 30 days` : ""}.`;
-    addAlert({ tone: "viking", title: payTitle, body: payBody, icon: "send", link: paidInvId ? "#/partner-money" : `#/job/${w.id}`, roles: ["admin"] });
-    if (winnerId) addAlert({ tone: "ok", title: payTitle, body: paidInvId ? `${paidInvId} paid: ${money(cash)} was sent to ${companyName} by direct deposit for ${w.id} · ${w.address}${holdback ? ` and ${money(holdback)} is held as holdback until ${fmtDate(crewHoldbackReleaseDate(w))}` : ""}.` : `${money(cash)} was sent to ${companyName} by direct deposit for ${w.id} · ${w.address}${holdback ? ` and ${money(holdback)} is held as holdback until ${fmtDate(crewHoldbackReleaseDate(w))}` : ""}.`, icon: "send", link: "#/partner-money", roles: ["contractor"], contractorId: winnerId });
+    addAlert({ tone: "viking", title: payTitle, body: payBody + toolAdminNote, icon: "send", link: paidInvId ? "#/partner-money" : `#/job/${w.id}`, roles: ["admin"] });
+    if (winnerId) addAlert({ tone: "ok", title: payTitle, body: paidInvId ? `${paidInvId} paid: ${money(cash)} was sent to ${companyName} by direct deposit for ${w.id} · ${w.address}${holdback ? ` and ${money(holdback)} is held as holdback until ${fmtDate(crewHoldbackReleaseDate(w))}` : ""}.` : `${money(cash)} was sent to ${companyName} by direct deposit for ${w.id} · ${w.address}${holdback ? ` and ${money(holdback)} is held as holdback until ${fmtDate(crewHoldbackReleaseDate(w))}` : ""}.` + toolPartnerNote, icon: "send", link: "#/partner-money", roles: ["contractor"], contractorId: winnerId });
     fileContractorReceipt(w, cash, c, at);
+    if (toolCharges.length) {
+      fileToolDeliveryDeductionReceipt(w, c, toolCharges, toolDeducted, cashBefore, cash, payoutRec, at);
+      addAudit({ action: "Tool delivery deduction receipt filed", subject: w.id, outcome: `${money(toolDeducted)} deducted from partner payout for ${toolCharges.map((r) => r.id).join(", ")} \xB7 receipt TDRCPT-${payoutRec.id} saved in partner papers and Documents` });
+    }
     addAudit({ action: "Contractor payment receipt filed", subject: w.id, outcome: `${money(cash)} \xB7 ${c ? c.company || c.name : "winning contractor"} \xB7 saved in documents` });
     save();
-    return { ok: true, w, cash, holdback, paidInv };
+    return { ok: true, w, cash, holdback, paidInv, toolDeliveryDeducted: toolDeducted, toolDeliveryCharges: toolCharges.map((r) => ({ id: r.id, amount: round2(Number(r.rate?.customerTotal) || 0) })) };
   };
   var openContractorPayment = (w, { afterCustomerPayment = false } = {}) => {
     const bid = winningBidFor(w);
@@ -13845,10 +14889,14 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
     const c = w.auction?.winnerId ? contractorById(w.auction.winnerId) : null;
     const inv = invoiceFor(w);
     const company3 = c ? c.company || c.name : "Winning contractor";
+    const toolDueList2 = partnerToolDeliveryDue(c?.id || w.auction?.winnerId, c);
+    const toolDue2 = round2(toolDueList2.reduce((n4, r) => n4 + round2(Number(r.rate?.customerTotal) || 0), 0));
+    const toolBlocked2 = toolDue2 > 0 && toolDue2 >= cash;
+    const netCash2 = toolDue2 > 0 && !toolBlocked2 ? round2(cash - toolDue2) : cash;
     openModal({
       title: afterCustomerPayment ? "Customer paid \u2014 pay the contractor" : "Pay contractor",
       subtitle: `${w.id} \xB7 ${company3}`,
-      submitLabel: `Pay now \xB7 ${money(cash)}`,
+      submitLabel: `Pay now \xB7 ${money(toolBlocked2 ? 0 : netCash2)}`,
       action: "job-pay-contractor-submit",
       body: `<div class="between"><div><div class="eyebrow">${afterCustomerPayment ? "Customer money received" : "Labour contract"}</div><div style="font-weight:700;font-size:21.9px">${esc(company3)}</div><div class="tiny dim">${w.auction?.winnerId ? esc(w.auction.winnerId) : ""} \xB7 job ${esc(w.id)}</div></div><div class="right">${badge(afterCustomerPayment ? "Ready to pay" : "Job complete", "ok")}</div></div>
       <div class="receipt mt14">
@@ -13856,13 +14904,15 @@ ${location.origin}/#/money` : "Nothing is unpaid this week. Every bill and every
         ${kv("Winning bid", `${money(bidPerBundle(w, bid))} / ${tradeOf(w).unit}`)}
         ${kv("Contract labour value", money(amount))}
         ${kv("Holdback retained \xB7 10% for 30 days", `\u2212 ${money(holdback)}`)}
-        ${kv("Paid by direct deposit now", `<b>${money(cash)}</b>`)}
+        ${toolDue2 > 0 ? kv(`Completed tool delivery charges (${toolDueList2.length})`, `\u2212 ${money(toolDue2)}`) : ""}
+        ${kv("Paid by direct deposit now", `<b>${money(toolBlocked2 ? 0 : netCash2)}</b>`)}
         ${kv("Installed", `${numFmt(bundleProgress(w).total)} ${tradeOf(w).unitMany} \xB7 100%`)}
         ${kv("Customer invoice", inv ? `${esc(inv.id)} \xB7 ${invoiceStatusLabel(inv)}` : "Not issued")}
         ${kv("Deposit to", `\u2022\u2022\u2022\u2022 ${esc(c?.last4 || "0000")} \xB7 direct deposit`)}
         ${kv("Fee", "Free \xB7 same day")}
       </div>
       <div class="note">${holdback ? `The ${money(holdback)} deficiency holdback releases to ${esc(company3)} thirty days after the crew payment is released, once the punch list is closed. ` : ""}${afterCustomerPayment ? `The customer has paid ${esc(inv?.id || "the invoice")}. Release ${money(cash)} to ${esc(company3)} now, or close this window and do it later from the job page.` : inv && inv.status === "escrow" && !(escrowTopUp(inv) > 5e-3) ? `The customer has paid ${esc(inv.id)} into escrow. Paying ${esc(company3)} now releases ${money(cash)} before the completion money leaves escrow.` : inv && inv.status !== "paid" ? `The customer invoice ${esc(inv.id)} is still unpaid \u2014 paying the contractor now releases ${money(cash)} before the money comes in.` : "Final labour payment for the finished job. The amount, date and contractor are written to the audit trail and the payout history."}</div>
+      ${toolDue2 > 0 ? `<div class="note mt10">${icon("truck")} ${toolBlocked2 ? `Completed tool delivery charges of ${money(toolDue2)} (${toolDueList2.map((r) => r.id).join(", ")}) are not less than the ${money(cash)} cash payout, so the payout is blocked until part is collected.` : `Completed tool delivery charges of ${money(toolDue2)} (${toolDueList2.map((r) => r.id).join(", ")}) are added up and taken off this payout, paid to Tiger Striped and posted to Tool Delivery on the books. A receipt is filed for ${esc(company3)}.`}</div>` : ""}
       <input type="hidden" id="pay-wo-id" value="${esc(w.id)}">`
     });
     return true;
@@ -15104,6 +16154,7 @@ Reason: ${d.complaint}
         mime: "text/plain",
         ...f,
         typeLabel: "Signed permit authorization",
+        signature: signatureRecordFor({ name, at, role: persona.key || get().role, email: persona.email || "", method: "In-app typed name \xB7 permit authorization", agreed: "Permit authorization read and agreed", text: body }),
         woId: w.id,
         job: `${w.address}, ${w.city}`,
         customer: w.customer || "\u2014",
@@ -15179,6 +16230,7 @@ Reason: ${d.complaint}
         at: signedAt,
         note: `Signed by ${name} \xB7 ${c.company || ""} \xB7 ${money(total)} labour${behalf ? ` \xB7 on behalf by ${behalf.by}` : ""}`
       };
+      doc.signature = signatureRecordFor({ name, at: signedAt, role: s2.role, email: currentPersona().email || "", method: behalf ? "In-app typed name \xB7 office on behalf of the partner" : "In-app typed name \xB7 partner agreement", agreed: "Agreement terms read; agreement box ticked", onBehalf: behalf || void 0, text: body });
       s2.roofing.documents = (s2.roofing.documents || []).filter((d) => d.id !== doc.id);
       s2.roofing.documents.unshift(doc);
       const consentDocs = consentDocSet(w.id, c.company || c.name || "the partner", behalf, w);
@@ -15340,6 +16392,8 @@ Reason: ${d.complaint}
         at: signedAt,
         note: `Signed with the customer contract by ${name} on ${fmtDateTime(signedAt)} \xB7 release rules: supplier invoice paid first; completion accepted by the customer and Tiger Striped`
       };
+      doc.signature = signatureRecordFor({ name, at: signedAt, role: s2.role, email: currentPersona().email || "", method: behalf ? "In-app typed name \xB7 office on behalf of the customer" : s2.role === "customer" ? "In-app typed name \xB7 customer portal" : "In-app typed name \xB7 office", agreed: "Contract terms read; agreement box ticked", onBehalf: behalf || void 0, text: body });
+      escrowDoc.signature = signatureRecordFor({ name, at: signedAt, role: s2.role, email: currentPersona().email || "", method: "In-app typed name \xB7 escrow agreement signed with the customer contract", agreed: "Contract and escrow terms read; agreement box ticked", onBehalf: behalf || void 0, text: escrowBody });
       s2.roofing.documents = (s2.roofing.documents || []).filter((d) => d.id !== doc.id && d.id !== escrowDoc.id);
       s2.roofing.documents.unshift(doc);
       s2.roofing.documents.unshift(escrowDoc);
@@ -15439,12 +16493,15 @@ Reason: ${d.complaint}
       if (!c) return toast("No agreement yet", "Hire the sales applicant first, then sign the agreement.", "warn");
       if (c.signedAt) return toast("Already signed", `${app.contact} signed on ${fmtDateTime(c.signedAt)}.`, "info");
       const onBehalf = adminSignOnBehalf();
+      const teamCount = Math.max(1, (get().roofing.salesStaff || []).filter(Boolean).length);
+      const teamPlan = salesTeamPlanFor(teamCount);
+      const teamFee = withGst(teamPlan.fee);
       const terms = `
       <div class="terms-box">
         <p><b>1. Parties.</b> Tiger Striped and ${esc(app.contact)} of ${esc(app.company || "Independent")}, selling in ${esc(app.city)}, AB.</p>
         <p><b>2. Role and territory.</b> Sell every trade offered on the Tiger Striped platform (roofing, siding, masonry stone, solar, HVAC, electrical, plumbing, hydronic and steam, carpentry, drywall, welding, windows and doors, eavestrough, painting, insulation and concrete) in and around ${esc(app.city)}, using the company's takeoff, pricing, quote inbox and work order system. No authority to vary price, scope, warranty or payment terms, sign customer contracts or accept payment personally.</p>
         <p><b>3. Commission.</b> 8% of the pre-GST sold price of every job closed, calculated on the amount actually collected, paid when the customer pays and the job closes. No commission on cancelled, refunded or unpaid jobs; unearned commission may be recovered or set off. Commission rate may change on 30 days' written notice for jobs priced after the notice.</p>
-        <p><b>4. Sales seat fee.</b> ${money(SALES_SEAT)} per month plus 5% GST (${money(round2(SALES_SEAT * 1.05))} per month) for the sales portal, quote inbox, sales desk and customer files. First 2 weeks from hire are free, then billing starts on the company billing run. Separate from commission.</p>
+        <p><b>4. Sales team seat plan.</b> Sales seats follow the size of the sales team: 1 salesman is 1 seat at $${SALES_SEAT} a month, 2 salesmen are 2 seats at $${SALES_TWO_SEAT_FEE} a month, and 3+ salesmen are 3 seats at the $${SALES_PACKAGE_FEE} package. The current team of ${teamCount} salesman${teamCount === 1 ? "" : "men"} is on ${teamPlan.tier} (${teamPlan.range}) at ${money(teamPlan.fee)} per month plus 5% GST (${money(teamFee.total)} per month) for the sales portal, quote inbox, sales desk and customer files. First 2 weeks from hire are free, then billing starts on the company billing run. Separate from commission.</p>
         <p><b>5. Term and termination.</b> Month to month from the hire date; either side may end it with 14 days' written notice. Immediate termination for fraud, dishonesty, misrepresentation, privacy or confidentiality breach, harassment or unauthorized dealing. Earned commission on collected jobs is paid; open quotes belong to the company.</p>
         <p><b>6. Conduct, confidentiality and privacy.</b> Quoted prices, customer lists, takeoffs, supplier and partner rates and platform data stay confidential. Every customer conversation is logged in the quote inbox. No high-pressure or misleading sales practice, no unauthorized discount or kickback, no cash payment taken. Customer personal information is handled under the Personal Information Protection Act (Alberta) and deleted from personal devices after termination.</p>
         <p><b>7. Non-solicitation and brand.</b> No soliciting company customers, leads, contractors or staff for 12 months after termination; no competing use of the customer list. The company's name, logo, portal and content remain the company's property.</p>
@@ -15453,14 +16510,14 @@ Reason: ${d.complaint}
       </div>`;
       openModal({
         title: "Sign the sales associate agreement",
-        subtitle: `${app.contact} \xB7 ${app.company || ""} \xB7 ${esc(app.city)} \xB7 ${money(SALES_SEAT)}/mo seat \xB7 8% commission`,
+        subtitle: `${app.contact} \xB7 ${app.company || ""} \xB7 ${esc(app.city)} \xB7 ${teamPlan.tier} \xB7 ${money(teamPlan.fee)}/mo \xB7 8% commission`,
         submitLabel: "Sign agreement",
         action: "sales-contract-sign",
         wide: true,
         body: `<input type="hidden" id="sctr-app" value="${esc(app.id)}">
         ${terms}
         <div class="field"><span>Terms and conditions</span>
-          <label class="checkline mt6"><input type="checkbox" id="sctr-agree"> I have read and accept the terms and conditions above, including the 8% commission, the ${money(SALES_SEAT)} a month seat fee, the ${esc(app.city)} territory and the 14-day notice.</label>
+          <label class="checkline mt6"><input type="checkbox" id="sctr-agree"> I have read and accept the terms and conditions above, including the 8% commission, the sales team seat plan (${teamPlan.tier}, ${teamPlan.range}, ${money(teamPlan.fee)} a month plus GST), the ${esc(app.city)} territory and the 14-day notice.</label>
         </div>
         ${onBehalf ? `${ON_BEHALF_TERMS}${onBehalfConsentFields("sctr", "sales associate")}` : ""}
         ${field({ label: "Signature \u2014 type the sales associate's full legal name", id: "sctr-name", placeholder: app.contact, attrs: 'class="sig-input" autocomplete="off"', hint: onBehalf ? "Their typed name is the electronic signature, applied with the consent recorded above." : "Typing their name here is their electronic signature." })}
@@ -15492,7 +16549,7 @@ Reason: ${d.complaint}
       if (behalf) c.signedOnBehalf = behalf;
       fileDoc(salesContractDoc(app, ref, name, at, behalf));
       consentDocSet(`EMP-${app.id}`, app.contact, behalf).forEach(fileDoc);
-      addAudit({ action: behalf ? "Sales associate agreement signed on behalf of the associate" : "Sales associate agreement signed", subject: c.id, outcome: `${name} \xB7 ${app.company || ""} \xB7 ${money(SALES_SEAT)}/mo seat \xB7 8% commission${behalf ? ` \xB7 on behalf by ${behalf.by} \xB7 consent: ${behalf.consent}` : ""}` });
+      addAudit({ action: behalf ? "Sales associate agreement signed on behalf of the associate" : "Sales associate agreement signed", subject: c.id, outcome: `${name} \xB7 ${app.company || ""} \xB7 ${salesSeatPlanText(teamCount)} \xB7 8% commission${behalf ? ` \xB7 on behalf by ${behalf.by} \xB7 consent: ${behalf.consent}` : ""}` });
       addAlert({ tone: "viking", title: "Sales agreement signed", body: `${name} of ${app.company || ""} signed the sales associate agreement for the ${app.city} region.`, icon: "file", link: `#/interview/${app.id}` });
       save();
       closeModal();
@@ -15508,13 +16565,13 @@ Reason: ${d.complaint}
       if (!c) return toast("No agreement yet", "Hire the contractor first, then sign the agreement.", "warn");
       if (c.signedAt) return toast("Already signed", `${app.contact} signed on ${fmtDateTime(c.signedAt)}.`, "info");
       const crew = Number(c.crew) || 4;
-      const seats = 1;
+      const plan = partnerSeatPlanFor({ crew });
       const terms = `
       <div class="terms-box">
         <p><b>1. Parties.</b> Tiger Striped and ${esc(app.contact)} of ${esc(app.company)}, working out of ${esc(app.city)}, AB with ${crew} workers.</p>
         <p><b>2. Role and territory.</b> Independent partner crews working out of ${esc(app.city)}, AB with ${crew} worker${crew === 1 ? "" : "s"} on work orders won through the sealed-bid auction feed in and around ${esc(app.city)}. May bid any trade posted on the auction feed where certified, qualified and insured. "Partner" is a service designation only.</p>
         <p><b>3. Pricing and bids.</b> Work is won by sealed bid at the posted price per unit for the trade. Bid fees are paid when a bid is placed (plus GST), bids stay sealed, and no collusion or bid sharing is allowed. Each awarded job requires a separate signed Partner Subcontractor Agreement before work starts.</p>
-        <p><b>4. Partner subscription.</b> ${money(SUB_PER_SEAT)} per month plus 5% GST (${money(round2(SUB_PER_SEAT * 1.05))} per month) for the partner portal and auction feed \u2014 one subscription for one crew per partner seat. First 2 weeks from hire are free; billing starts on the company billing run. Optional main partner appointment ${money(MAIN_PARTNER_FEE)} per month plus GST, subject to separate written approval.</p>
+        <p><b>4. Partner crew seats.</b> Crew seats follow crew size: 1 seat ${money(SUB_PER_SEAT)} (up to 4 workers), 2 seats ${money(PARTNER_TWO_SEAT_FEE)} (up to 8 workers), 3+ seats ${money(PARTNER_PACKAGE_FEE)} (12+ workers). A crew of ${crew} workers is on ${plan.tier} at ${money(plan.fee)} per month plus 5% GST (${money(round2(plan.fee * 1.05))} per month) for the partner portal and auction feed. First 2 weeks from hire are free; billing starts on the company billing run. Optional main partner appointment ${money(MAIN_PARTNER_FEE)} per month plus GST, subject to separate written approval.</p>
         <p><b>5. Payment and holdback.</b> Direct deposit 14 days after completion and inspection from company funds after the owner's completion payment leaves escrow, less a 10% holdback released 30 days after the crew payment once the work is accepted and punch list closed. Prompt Payment and Construction Lien Act rights apply, including prompt payment, lien and adjudication; no direct payment from escrow and no direct payment from the owner.</p>
         <p><b>6. Safety, insurance and licensing.</b> Daily fall protection, site safety and weather sign-off before work starts. $5,000,000 commercial general liability, $2,000,000 auto liability, valid WCB coverage for every worker and all trade licences and permits. No work in high wind, lightning, heavy rain, frost or poor visibility. Hot work permit and fire watch; no impaired work.</p>
         <p><b>7. Quality, warranty and back-charge.</b> 30-year workmanship warranty given by the partner in Schedule A of each job agreement, 24-hour leak response in the first 2 years and 48 hours after, correction of defects at partner's cost, back-charge plus 15% administration if the partner fails to correct. Work must meet the National Building Code – 2023 Alberta Edition, trade codes and manufacturer instructions.</p>
@@ -15523,14 +16580,14 @@ Reason: ${d.complaint}
       </div>`;
       openModal({
         title: "Sign the partner subcontractor & subscription agreement",
-        subtitle: `${app.contact} \xB7 ${app.company} \xB7 ${app.city} \xB7 ${money(SUB_PER_SEAT)}/mo partner subscription`,
+        subtitle: `${app.contact} \xB7 ${app.company} \xB7 ${app.city} \xB7 ${money(plan.fee)}/mo partner crew plan`,
         submitLabel: "Sign agreement",
         action: "foreman-contract-sign",
         wide: true,
         body: `<input type="hidden" id="fctr-app" value="${esc(app.id)}">
         ${terms}
         <div class="field"><span>Terms and conditions</span>
-          <label class="checkline mt6"><input type="checkbox" id="fctr-agree"> I have read and accept the terms and conditions above, including the sealed-bid pricing, the ${money(SUB_PER_SEAT)} a month partner subscription, the payment and holdback terms, the safety rules, the 30-year workmanship warranty and the ${ROSTER_MIN_RATING.toFixed(1)}-star standard.</label>
+          <label class="checkline mt6"><input type="checkbox" id="fctr-agree"> I have read and accept the terms and conditions above, including the sealed-bid pricing, the ${money(plan.fee)} a month partner crew plan (${plan.tier}, ${plan.range}), the payment and holdback terms, the safety rules, the 30-year workmanship warranty and the ${ROSTER_MIN_RATING.toFixed(1)}-star standard.</label>
         </div>
         ${onBehalf2 ? `${ON_BEHALF_TERMS}${onBehalfConsentFields("fctr", "contractor partner")}` : ""}
         ${field({ label: "Signature \u2014 type the contractor's full legal name", id: "fctr-name", placeholder: app.contact, attrs: 'class="sig-input" autocomplete="off"', hint: onBehalf2 ? "Their typed name is the electronic signature, applied with the consent recorded above." : "Typing their name here is their electronic signature." })}
@@ -15563,7 +16620,7 @@ Reason: ${d.complaint}
       if (behalf) c.signedOnBehalf = behalf;
       fileDoc(foremanContractDoc(app, ref, name, at, behalf));
       consentDocSet(`AGR-${app.id}`, app.contact, behalf).forEach(fileDoc);
-      addAudit({ action: behalf ? "Partner subcontractor agreement signed on behalf of the partner" : "Partner subcontractor agreement signed", subject: c.id, outcome: `${name} \xB7 ${app.company || ""} \xB7 ${app.city} \xB7 ${money(SUB_PER_SEAT)}/mo partner subscription${behalf ? ` \xB7 on behalf by ${behalf.by} \xB7 consent: ${behalf.consent}` : ""}` });
+      addAudit({ action: behalf ? "Partner subcontractor agreement signed on behalf of the partner" : "Partner subcontractor agreement signed", subject: c.id, outcome: `${name} \xB7 ${app.company || ""} \xB7 ${app.city} \xB7 ${partnerSeatPlanText({ crew: c.crew })}${behalf ? ` \xB7 on behalf by ${behalf.by} \xB7 consent: ${behalf.consent}` : ""}` });
       addAlert({ tone: "viking", title: "Partner subcontractor agreement signed", body: `${name} of ${app.company || ""} signed the partner subcontractor and subscription agreement for the ${app.city} area.`, icon: "file", link: `#/interview/${app.id}` });
       save();
       closeModal();
@@ -15781,6 +16838,147 @@ Reason: ${d.complaint}
       const index19 = rows.findIndex((r) => r.id === id);
       if (index19 < 0) return;
       openDocPeek(rows, index19);
+    },
+    "doc-versions": (id) => {
+      if (!canManageDocuments()) return toast("Office only", "Document versions are for sales staff and admins.", "warn");
+      const s2 = get();
+      const doc = (s2.roofing.documents || []).find((d) => d && d.id === id);
+      if (!doc) return toast("Document not found", "Only stored office documents keep earlier versions.", "info");
+      if (doc.kind === "invoice" && s2.role !== "admin") return toast("Admin only", "Invoice amounts are hidden from the sales view.", "warn");
+      const vNow = Number(doc.version) || 1;
+      const earlier = Array.isArray(doc.versions) ? doc.versions.filter(Boolean) : [];
+      const versionsHtml = earlier.length ? earlier.slice().reverse().map((snap, at2) => {
+        const idx = earlier.length - 1 - at2;
+        const v = Number(snap && snap.version) || 1;
+        const when = snap.keptAt || snap.at || "";
+        const who = snap.keptBy || snap.by || "";
+        return `<div class="card" data-doc-version="${esc(v)}" style="margin-top:10px">
+          <div class="between"><div><b>v${v}</b> <span class="tiny dim">kept ${esc(when ? fmtDateTime(when) : "\u2014")}${who ? ` by ${esc(who)}` : ""}</span></div>${badge("Earlier", "muted")}</div>
+          <div class="tiny muted mt6">${esc(snap.name || doc.name || "")}${snap.fileName ? ` \xB7 ${esc(snap.fileName)}` : ""}${snap.size ? ` \xB7 ${esc(snap.size)}` : ""}</div>
+          ${snap.note ? `<div class="tiny dim mt4">${esc(snap.note)}</div>` : ""}
+          ${snap.signature ? docSignatureNote(snap.signature) : ""}
+          <div class="btn-row mt10">
+            ${snap.dataUrl ? `<button type="button" class="btn xs ghost" data-action="doc-version-open" data-id="${esc(doc.id)}|${idx}">${icon("eye")}Open v${v}</button>` : ""}
+            ${snap.dataUrl ? `<button type="button" class="btn xs ghost" data-action="doc-version-download" data-id="${esc(doc.id)}|${idx}">${icon("download")}Download v${v}</button>` : ""}
+          </div>
+        </div>`;
+      }).join("") : `<div class="small muted mt10">No earlier version is on file for this document yet. When the same document is filed again, the copy it replaces is kept here.</div>`;
+      openModal({
+        title: "Document versions",
+        subtitle: `${doc.name} \xB7 v${vNow} current \xB7 ${earlier.length} earlier`,
+        body: `
+        <div class="between"><div><div style="font-weight:650">${esc(doc.name)}</div><div class="tiny dim">v${vNow} \xB7 filed ${esc(doc.at ? fmtDateTime(doc.at) : "\u2014")}${doc.by ? ` by ${esc(doc.by)}` : ""}${doc.fileName ? ` \xB7 ${esc(doc.fileName)}` : ""}</div></div>${badge(`v${vNow} current`, "ok")}</div>
+        ${doc.note ? `<div class="tiny muted mt6">${esc(doc.note)}</div>` : ""}
+        ${doc.signature ? docSignatureNote(doc.signature) : ""}
+        <div class="btn-row mt10">
+          ${doc.dataUrl ? `<button type="button" class="btn sm subtle" data-action="doc-version-open" data-id="${esc(doc.id)}|current">${icon("eye")}Open current</button>` : ""}
+          ${doc.dataUrl ? `<button type="button" class="btn sm ghost" data-action="doc-version-download" data-id="${esc(doc.id)}|current">${icon("download")}Download current</button>` : ""}
+        </div>
+        <h4 class="mt16">Earlier versions (${earlier.length})</h4>
+        ${versionsHtml}
+        <div class="tiny dim mt12">Up to ${DOC_VERSION_LIMIT - 1} earlier copies are kept for each document. Every replacement writes an audit line in the trail.</div>`,
+        action: ""
+      });
+    },
+    "doc-version-open": (id) => {
+      if (!canManageDocuments()) return toast("Office only", "Document versions are for sales staff and admins.", "warn");
+      const raw2 = String(id || "");
+      const bar = raw2.lastIndexOf("|");
+      const docId = bar < 0 ? raw2 : raw2.slice(0, bar);
+      const which = bar < 0 ? "current" : raw2.slice(bar + 1);
+      const s2 = get();
+      const doc = (s2.roofing.documents || []).find((d) => d && d.id === docId);
+      if (!doc) return;
+      if (doc.kind === "invoice" && s2.role !== "admin") return toast("Admin only", "Invoice amounts are hidden from the sales view.", "warn");
+      const rec = which === "current" ? doc : Array.isArray(doc.versions) ? doc.versions[Number(which)] : null;
+      if (!rec || !rec.dataUrl) return toast("No file in this version", "This version is a record without a stored file.", "info");
+      openStoredFile({ dataUrl: rec.dataUrl, fileName: rec.fileName || doc.fileName || doc.name, name: rec.name || doc.name });
+    },
+    "doc-version-download": (id) => {
+      if (!canManageDocuments()) return toast("Office only", "Document versions are for sales staff and admins.", "warn");
+      const raw2 = String(id || "");
+      const bar = raw2.lastIndexOf("|");
+      const docId = bar < 0 ? raw2 : raw2.slice(0, bar);
+      const which = bar < 0 ? "current" : raw2.slice(bar + 1);
+      const s2 = get();
+      const doc = (s2.roofing.documents || []).find((d) => d && d.id === docId);
+      if (!doc) return;
+      if (doc.kind === "invoice" && s2.role !== "admin") return toast("Admin only", "Invoice amounts are hidden from the sales view.", "warn");
+      const rec = which === "current" ? doc : Array.isArray(doc.versions) ? doc.versions[Number(which)] : null;
+      if (!rec || !rec.dataUrl) return toast("No file in this version", "This version is a record without a stored file.", "info");
+      const v = which === "current" ? Number(doc.version) || 1 : Number(rec.version) || 1;
+      downloadDataUrl(rec.fileName || doc.fileName || `${doc.id}.txt`, rec.dataUrl);
+      addAudit({ action: "Document version downloaded", subject: doc.id, outcome: `v${v} \xB7 ${doc.name}` });
+      toast("Version downloaded", `v${v} \xB7 ${doc.name}`);
+    },
+    "doc-new-version-open": (id) => {
+      if (!canManageDocuments()) return toast("Office only", "Document versions are for sales staff and admins.", "warn");
+      const s2 = get();
+      const doc = (s2.roofing.documents || []).find((d) => d && d.id === id);
+      if (!doc || (doc.kind || "upload") !== "upload") return toast("Only office uploads change", "Signed contracts and filed records keep their own copies. File a new version on an office upload or typed document.", "warn");
+      const vNow = Number(doc.version) || 1;
+      openModal({
+        title: "File a new version",
+        subtitle: `${doc.name} \xB7 current v${vNow}`,
+        submitLabel: "File new version",
+        action: "doc-new-version-submit",
+        body: `
+        <input type="hidden" id="doc-ver-id" value="${esc(doc.id)}">
+        <div class="note">${icon("archive")} The current copy stays on file as v${vNow}. The new copy becomes v${vNow + 1}, and earlier copies stay under Versions.</div>
+        ${field({ label: "Note for this version", id: "doc-ver-note", type: "textarea", rows: 2, required: false, placeholder: "What changed in this version?" })}
+        <div class="field"><span>Replacement file</span><input type="file" id="doc-ver-file" accept=".pdf,.doc,.docx,.txt,.csv,.png,.jpg,.jpeg,.webp"><div class="tiny dim" style="margin-top:5px">PDF, Word, text or image \u2014 up to ${STORAGE_MB} MB in total. Upload a file, or for a typed document write the revised text below.</div></div>
+        ${doc.source === "manual" ? field({ label: "Revised text (typed documents only)", id: "doc-ver-text", type: "textarea", rows: 6, required: false, placeholder: "Type the new wording of this document" }) : ""}
+        <div class="note">${icon("file")} The earlier copy is kept, opened and downloaded from Versions. Each replacement writes a Document version kept line in the audit trail.</div>`
+      });
+    },
+    "doc-new-version-submit": async () => {
+      if (!canManageDocuments()) return;
+      const s2 = get();
+      const id = val("doc-ver-id");
+      const doc = (s2.roofing.documents || []).find((d) => d && d.id === id);
+      if (!doc || (doc.kind || "upload") !== "upload") return toast("Document not found", "Only an office upload or typed document can take a new version.", "warn");
+      const file = document.getElementById("doc-ver-file")?.files?.[0];
+      const typedText = val("doc-ver-text");
+      const note = val("doc-ver-note");
+      if (!file && typedText.length < 3) return toast("Add the new version", "Choose the replacement file, or type the revised text on a typed document.", "warn");
+      if (!file && doc.source !== "manual") return toast("Choose a file", "This document was uploaded as a file. Choose a replacement file to file a new version.", "warn");
+      const used = (s2.roofing.documents || []).reduce((n4, d) => n4 + (d && d.bytes || 0), 0);
+      if (file && used + file.size > MAX_STORAGE_BYTES) {
+        return toast("Not enough storage", `This workspace keeps up to ${STORAGE_MB} MB of files and ${(used / 1048576).toFixed(1)} MB is already used. Remove a file and try again.`, "warn");
+      }
+      let dataUrl = "";
+      let fileName = "";
+      let mime = "";
+      let bytes = 0;
+      let size = "";
+      if (file) {
+        dataUrl = await readFileDataUrl(file);
+        if (!dataUrl) return toast("Could not read that file", "Try a PDF, image, Word or text file.", "warn");
+        fileName = file.name;
+        mime = file.type || "";
+        bytes = file.size;
+        size = file.size >= 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      } else {
+        const body = typedText;
+        dataUrl = "data:text/plain;base64," + btoa(unescape(encodeURIComponent(body)));
+        fileName = doc.fileName || `${String(doc.name || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "document"}.txt`;
+        mime = "text/plain";
+        bytes = body.length;
+        size = `${Math.max(1, Math.round(body.length / 1024))} KB`;
+      }
+      const at = (/* @__PURE__ */ new Date()).toISOString();
+      const by = currentPersona().name;
+      const before = { ...doc };
+      const updated = { ...doc, kind: doc.kind || "upload", dataUrl, fileName, mime, bytes, size, at, by, status: "Revised", note: note || `New version filed by ${by}` };
+      const filed = fileDoc(updated);
+      if (!await saveNow()) {
+        const at2 = (s2.roofing.documents || []).findIndex((d) => d && d.id === id);
+        if (at2 >= 0) s2.roofing.documents[at2] = before;
+        return toast("Could not save the new version", "This browser refused the storage write. Remove a saved upload or choose a smaller file.", "warn");
+      }
+      closeModal();
+      toast("New version filed", `v${filed.version} \xB7 ${filed.name} \xB7 v${filed.version - 1} kept on file`, "ok");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
     },
     "doc-upload-submit": async () => {
       if (!canManageDocuments()) return;
@@ -16084,16 +17282,20 @@ Reason: ${d.complaint}
       if (s2.role === "sales") {
         const a = mySalesSeatAccount();
         if (!a) return toast("Sales seat not linked", "No sales associate record matches this sign-in email. Ask the office to link your sales account.", "warn");
-        const fee = withGst(SALES_SEAT);
-        if (String(a.seatPaidMonth || "") === monthKey()) return toast("Already paid", `Your ${seatMonthLabel()} sales seat is paid and linked to ${a.id}.`, "info");
-        const linkReady = Boolean(linkForSlot("seat-sales"));
+        const salesBill = salesSeatBillFor();
+        const plan = salesBill.plan;
+        const fee = withGst(plan.fee);
+        const teamPaid = Boolean(salesBill.team.length && salesBill.team.every((x) => String(x.seatPaidMonth || "") === monthKey()));
+        if (teamPaid) return toast("Already paid", `Your ${seatMonthLabel()} sales seats are paid and linked to ${a.id}.`, "info");
+        const slot = `seat-sales${plan.seats === 1 ? "" : `-${plan.seats}`}`;
+        const linkReady = Boolean(linkForSlot(slot));
         openModal({
-          title: "Pay your sales seat",
-          subtitle: `${seatMonthLabel()} sales seat \xB7 ${a.name || a.email || a.id}`,
-          body: `<div class="between"><div><div class="eyebrow">Tiger Striped</div><div style="font-weight:700;font-size:21.9px">${money(fee.total)} per month including GST</div><div class="tiny dim">Sales account ${esc(a.id)} \xB7 ${esc(a.email || "")}</div></div><div class="right">${badge(`${money(SALES_SEAT)} + ${money(fee.gst)} GST`, "tiger")}</div></div>
+          title: "Pay your sales team plan",
+          subtitle: `${seatMonthLabel()} ${plan.tier} \xB7 ${salesBill.team.length} salesman${salesBill.team.length === 1 ? "" : "en"} \xB7 ${a.name || a.email || a.id}`,
+          body: `<div class="between"><div><div class="eyebrow">Tiger Striped</div><div style="font-weight:700;font-size:21.9px">${money(fee.total)} per month including GST</div><div class="tiny dim">Sales team of ${salesBill.team.length} \xB7 ${plan.tier} \xB7 ${plan.range}</div></div><div class="right">${badge(`${money(plan.fee)} + ${money(fee.gst)} GST`, "tiger")}</div></div>
           <div class="receipt mt14">
-            ${kv("Sales seat", `${esc(a.name || a.email || a.id)} \xB7 ${esc(a.id)}`)}
-            ${kv("Subscription", `one sales seat \xD7 ${money(SALES_SEAT)}`)}
+            ${kv("Sales team", `${salesBill.team.length} salesman${salesBill.team.length === 1 ? "" : "en"} \xB7 ${plan.tier} (${plan.range})`)}
+            ${kv("Subscription", `${plan.seats} seat${plan.seats === 1 ? "" : "s"} \xD7 ${money(plan.fee)} team plan`)}
             ${kv("GST (5%)", money(fee.gst))}
             ${kv("Month", `${seatMonthLabel()} ${(/* @__PURE__ */ new Date()).getFullYear()}`)}
             ${kv("Total", `<b>${money(fee.total)}</b>`)}
@@ -16104,7 +17306,7 @@ Reason: ${d.complaint}
             ${linkReady ? `<button type="button" class="btn ghost" data-action="seat-pay-link">${icon("card")}Open Stripe checkout</button>` : ""}
             <button type="button" class="btn ghost" data-action="seat-pay-etransfer">${icon("send")}I sent ${money(fee.total)} by e-Transfer</button>
           </div>
-          <div class="note mt12">${icon("shield")} The payment is recorded on your sales associate account <b>${esc(a.id)}</b>. Card payments use the secure Stripe form. Interac e-Transfer goes to <b>office@tigerstriped.ca</b> with the memo <b>SEAT-${esc(a.id)}</b>; auto-deposit is on, so confirming records the transfer as deposited. The office can also confirm a Stripe Payment Link payment from the subscriptions page.</div>`,
+          <div class="note mt12">${icon("shield")} The payment is recorded on your sales associate account <b>${esc(a.id)}</b> and covers all ${salesBill.team.length} sales account${salesBill.team.length === 1 ? "" : "s"} on the ${plan.tier} plan. Card payments use the secure Stripe form. Interac e-Transfer goes to <b>office@tigerstriped.ca</b> with the memo <b>SEAT-${esc(a.id)}</b>; auto-deposit is on, so confirming records the transfer as deposited. The office can also confirm a Stripe Payment Link payment from the subscriptions page.</div>`,
           action: "",
           hideCancel: false
         });
@@ -16127,10 +17329,11 @@ Reason: ${d.complaint}
         subtitle: `${seatMonthLabel()} partner subscription \xB7 ${c.company || c.name}`,
         submitLabel: `Pay ${money(bill.total)} from partner funds`,
         action: "seat-pay-submit",
-        body: `<div class="between"><div><div class="eyebrow">Tiger Striped</div><div style="font-weight:700;font-size:23.1px">${money(bill.each)} per partner / month + GST</div><div class="tiny dim">one partner subscription \xB7 ${esc(c.company || c.name)}</div></div><div class="right">${badge(`${money(bal)} available`, "viking")}</div></div>
+        body: `<div class="between"><div><div class="eyebrow">Tiger Striped</div><div style="font-weight:700;font-size:23.1px">${money(bill.each)} per partner plan / month + GST</div><div class="tiny dim">${bill.main ? "main partner" : `${bill.plan.tier} \xB7 ${bill.plan.range}`} \xB7 ${esc(c.company || c.name)}</div></div><div class="right">${badge(`${money(bal)} available`, "viking")}</div></div>
         <div class="receipt mt14">
           ${kv("Contractor seat", `${esc(c.company || c.name)} \xB7 ${esc(c.id)}`)}
-          ${kv("Subscription", `one partner \xD7 ${money(bill.each)}`)}
+          ${kv("Crew plan", bill.main ? `main partner \xB7 crew of ${bill.plan.workers}` : `${bill.seats} seat${bill.seats === 1 ? "" : "s"} \xB7 ${bill.plan.tier} (${bill.plan.range})`)}
+          ${kv("Subscription", `${bill.main ? "main partner" : bill.plan.tier} \xD7 ${money(bill.each)}`)}
           ${kv("GST (5%)", money(bill.gst))}
           ${kv("Month", `${seatMonthLabel()} ${(/* @__PURE__ */ new Date()).getFullYear()}`)}
           ${kv("Partner funds", money(bal))}
@@ -16147,21 +17350,22 @@ Reason: ${d.complaint}
           closeModal();
           return toast("Sales seat not linked", "No sales associate record matches this sign-in email. Ask the office to link your sales account.", "warn");
         }
-        if (String(a.seatPaidMonth || "") === monthKey()) {
+        const salesBill = salesSeatBillFor();
+        if (salesBill.team.length && salesBill.team.every((x) => String(x.seatPaidMonth || "") === monthKey())) {
           closeModal();
           return toast("Already paid", "This month is already settled.", "info");
         }
-        const fee = withGst(SALES_SEAT);
+        const fee = withGst(salesBill.plan.fee);
         const res = await openCardPayment({
           invoiceId: `SALESSEAT-${a.id}`,
           amount: fee.total,
-          description: `${seatMonthLabel()} sales seat \xB7 ${a.name || a.id} \xB7 ${a.email || ""}`,
+          description: `${seatMonthLabel()} ${salesBill.plan.tier} sales team plan \xB7 ${a.name || a.id} \xB7 ${a.email || ""}`,
           email: a.email || currentPersona().email || "",
           kind: "sales-seat",
           onPaid: (intent) => {
             const paid = markSalesSeatPaid(a, fee.total, { method: "Credit / debit card \xB7 Stripe", base: fee.base, gst: fee.gst, paymentId: intent?.id || "" });
             window.dispatchEvent(new HashChangeEvent("hashchange"));
-            toast("Sales seat paid", `${money(fee.total)} \xB7 ${seatMonthLabel()} \xB7 linked to sales account ${paid?.id || a.id}`, "ok");
+            toast("Sales seats paid", `${money(fee.total)} \xB7 ${seatMonthLabel()} \xB7 ${salesBill.plan.tier} \xB7 linked to sales account ${paid?.id || a.id}`, "ok");
           }
         });
         if (!res.ok) {
@@ -16194,8 +17398,11 @@ Reason: ${d.complaint}
       if (s2.role !== "sales") return;
       const a = mySalesSeatAccount();
       if (!a) return toast("Sales seat not linked", "No sales associate record matches this sign-in email.", "warn");
-      const fee = withGst(SALES_SEAT);
-      const res = startCheckout({ slot: "seat-sales", kind: "seat", label: `Sales seat \xB7 ${a.name || a.id} \xB7 ${seatMonthLabel()}`, amount: fee.total, reference: `seat-sales-${a.id}-${monthKey()}`, email: a.email || currentPersona().email || "", payload: { role: "sales", salesId: a.id, salesEmail: a.email || "", month: monthKey(), base: fee.base, gst: fee.gst } });
+      const salesBill = salesSeatBillFor();
+      const plan = salesBill.plan;
+      const fee = withGst(plan.fee);
+      const slot = `seat-sales${plan.seats === 1 ? "" : `-${plan.seats}`}`;
+      const res = startCheckout({ slot, kind: "seat", label: `Sales team \xB7 ${salesBill.team.length} salesmen \xB7 ${plan.tier} \xB7 ${seatMonthLabel()}`, amount: fee.total, reference: `seat-sales-${a.id}-${monthKey()}`, email: a.email || currentPersona().email || "", payload: { role: "sales", salesId: a.id, salesEmail: a.email || "", month: monthKey(), base: fee.base, gst: fee.gst, seats: plan.seats, salesTeam: true } });
       if (res.ok) closeModal();
     },
     "seat-pay-etransfer": () => {
@@ -16203,14 +17410,15 @@ Reason: ${d.complaint}
       if (s2.role !== "sales") return;
       const a = mySalesSeatAccount();
       if (!a) return toast("Sales seat not linked", "No sales associate record matches this sign-in email.", "warn");
-      if (String(a.seatPaidMonth || "") === monthKey()) {
+      const salesBill = salesSeatBillFor();
+      if (salesBill.team.length && salesBill.team.every((x) => String(x.seatPaidMonth || "") === monthKey())) {
         closeModal();
         return toast("Already paid", "This month is already settled.", "info");
       }
-      const fee = withGst(SALES_SEAT);
+      const fee = withGst(salesBill.plan.fee);
       const paid = markSalesSeatPaid(a, fee.total, { method: "Interac e-Transfer", base: fee.base, gst: fee.gst, paymentId: `ET-SEAT-${a.id}-${Date.now()}` });
       closeModal();
-      toast("Sales seat paid", `${money(fee.total)} \xB7 ${seatMonthLabel()} \xB7 e-Transfer recorded \xB7 linked to sales account ${paid?.id || a.id}`, "ok");
+      toast("Sales seats paid", `${money(fee.total)} \xB7 ${seatMonthLabel()} \xB7 ${salesBill.plan.tier} \xB7 e-Transfer recorded \xB7 linked to sales account ${paid?.id || a.id}`, "ok");
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     },
     "super-xp-open": (id) => openSuperXpBuy({ account: String(id || "") === "account" }),
@@ -16954,6 +18162,87 @@ Reason: ${d.complaint}
       if (count) toast("Weekly targets saved", `${c.company || c.name || c.id} \xB7 ${count} target${count === 1 ? "" : "s"}`, "ok");
       else toast("Targets cleared", `${c.company || c.name || c.id} has no weekly target now.`, "info");
     },
+    "crew-note-open": (id, el) => {
+      const s2 = get();
+      const partnerId = String(el?.dataset?.partner || "");
+      const crew = String(el?.dataset?.crew || "").trim();
+      const key = String(el?.dataset?.key || "");
+      const days = Number(el?.dataset?.days || 0);
+      const day = String(el?.dataset?.day || "");
+      const label = String(el?.dataset?.label || key);
+      if (!partnerId || !crew || !/^period:(7|14|30|60|120|240|365)$|^day:\d{4}-\d{2}-\d{2}$/.test(key)) return toast("Amount not found", "Open the crew graph and tap a bar or day again.", "warn");
+      const allowed = ["admin", "sales"].includes(s2.role) || (() => {
+        const acct = (s2.staffAccounts || []).find((a) => String(a.email || "").toLowerCase() === String(s2.staffSession || s2.auth?.email || "").toLowerCase());
+        if (s2.role === "worker") return Boolean(acct && String(acct.refId || "") === String(partnerId));
+        if (s2.role === "contractor") { const mine = typeof myContractor === "function" ? myContractor() : null; return Boolean(mine && String(mine.id) === String(partnerId)); }
+        return false;
+      })();
+      if (!allowed) return toast("Crew notes are for the crew and office", "Open your own partner card or worker portal to write a note on your crew's graph.", "warn");
+      const analysis = key.startsWith("period:") ? crewStatsAnalysis(partnerId, crew, days) : crewStatsDayInfo(partnerId, crew, day).analysis;
+      const existing = crewStatsNote(partnerId, crew, key);
+      openModal({
+        title: `Why this amount? \xB7 ${crew}`,
+        subtitle: `${label} \xB7 tap-to-note crew stat`,
+        submitLabel: existing ? "Save note" : "Add note",
+        action: "crew-note-save",
+        wide: true,
+        body: `<div class="receipt">
+          ${kv("Crew", esc(crew))}
+          ${kv("Amount", esc(label))}
+          ${kv("Automatic reading", esc(analysis))}
+          ${existing ? kv("Last note", `${esc(existing.text || "")}<div class="tiny dim">${esc(existing.by || "")} \xB7 ${esc(fmtDateTime(existing.at || ""))}</div>`) : ""}
+        </div>
+        ${field({ label: "Why did it go higher or lower?", id: "crew-note-text", type: "textarea", rows: 4, value: existing?.text || "", placeholder: "Rain stopped work Tuesday; extra crew Thursday finished 40 bundles; material delivery came late Monday.", hint: "Saved with this crew and this exact day or day range. It shows on the partner card, the worker portal and in the office." })}
+        <div class="note mt10">${icon("file")} The automatic reading compares this amount with the same number of days just before it (or, for one day, with the day before). Your note explains the reason in your own words.</div>
+        <input type="hidden" id="crew-note-partner" value="${esc(partnerId)}"><input type="hidden" id="crew-note-crew" value="${esc(crew)}"><input type="hidden" id="crew-note-key" value="${esc(key)}"><input type="hidden" id="crew-note-label" value="${esc(label)}"><input type="hidden" id="crew-note-days" value="${esc(String(days || ""))}"><input type="hidden" id="crew-note-day" value="${esc(day)}"><input type="hidden" id="crew-note-analysis" value="${esc(analysis)}">`
+      });
+    },
+    "crew-note-save": () => {
+      const s2 = get();
+      const partnerId = String(val("crew-note-partner") || "");
+      const crew = String(val("crew-note-crew") || "").trim();
+      const key = String(val("crew-note-key") || "");
+      const label = String(val("crew-note-label") || "").slice(0, 80);
+      const analysis = String(val("crew-note-analysis") || "").slice(0, 600);
+      if (!partnerId || !crew || !key) return toast("Amount not found", "Open the crew graph and tap the amount again.", "warn");
+      const allowed = ["admin", "sales"].includes(s2.role) || (() => {
+        const acct = (s2.staffAccounts || []).find((a) => String(a.email || "").toLowerCase() === String(s2.staffSession || s2.auth?.email || "").toLowerCase());
+        if (s2.role === "worker") return Boolean(acct && String(acct.refId || "") === String(partnerId));
+        if (s2.role === "contractor") { const mine = typeof myContractor === "function" ? myContractor() : null; return Boolean(mine && String(mine.id) === String(partnerId)); }
+        return false;
+      })();
+      if (!allowed) return toast("Crew notes are for the crew and office", "Open your own partner card or worker portal to write a note on your crew's graph.", "warn");
+      const text = String(val("crew-note-text") || "").trim().slice(0, 800);
+      if (text.length < 2) return toast("Write a short note", "A few words explain why the amount went higher or lower.", "warn");
+      if (!Array.isArray(s2.roofing.crewStatsNotes)) s2.roofing.crewStatsNotes = [];
+      const list2 = s2.roofing.crewStatsNotes;
+      const at = (/* @__PURE__ */ new Date()).toISOString();
+      const me2 = typeof currentPersona === "function" ? currentPersona() : { name: "Crew", email: s2.auth?.email || "" };
+      const existing = crewStatsNote(partnerId, crew, key);
+      let undo;
+      if (existing) {
+        undo = { ...existing };
+        existing.text = text;
+        existing.analysis = analysis;
+        existing.label = label || existing.label;
+        existing.at = at;
+        existing.by = me2.name || "Crew";
+        existing.byEmail = me2.email || "";
+      } else {
+        const note = { id: uid("CN"), partnerId, crew, key, days: Number(val("crew-note-days")) || 0, day: String(val("crew-note-day") || ""), label, text, analysis, at, by: me2.name || "Crew", byEmail: me2.email || "" };
+        list2.unshift(note);
+        undo = { id: note.id };
+      }
+      addAudit({ actor: me2.name || "Crew", action: "Crew stat note saved", subject: partnerId, outcome: `${crew} \xB7 ${label || key} \xB7 ${text.slice(0, 100)}` });
+      if (save() === false) {
+        if (existing) Object.assign(existing, undo);
+        else s2.roofing.crewStatsNotes = list2.filter((r) => r && r.id !== undo.id);
+        return toast("Could not save the note", "Free a little space on this device and try again.", "warn");
+      }
+      closeModal();
+      toast("Crew note saved", `${crew} \xB7 ${label || key} \xB7 ${existing ? "note updated" : "note added"}`, "ok");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    },
     "crew-start-open": (id) => {
       const w = workOrderById(id);
       if (!w) return toast("Job not found", "Open the job again from the work order list.", "warn");
@@ -17235,6 +18524,245 @@ Reason: ${d.complaint}
       closeModal();
       toast("Team updated", `${w.id} credited to ${name} \xB7 ${ref}`, "ok");
     },
+    "wo-job-edit-mat": (pair) => {
+      const s2 = get();
+      if (!["sales", "admin"].includes(s2.role)) return toast("Office only", "Sales or an administrator edits work order figures.", "warn");
+      const rawPair = String(pair || "");
+      const cut = rawPair.indexOf("|");
+      const woId = cut >= 0 ? rawPair.slice(0, cut) : "";
+      const matId = cut >= 0 ? rawPair.slice(cut + 1) : "";
+      const w = workOrderById(woId);
+      if (!w || !matId) return;
+      const mats = jobMaterials(w);
+      const m = mats.find((x) => x.id === matId || x.baseId === matId);
+      if (!m) return;
+      const matKey = m.id;
+      const tr = tradeOf(w.trade || "roofing");
+      const chosenId = (w.lineChoice || w.matChoice || {})[matKey] || matKey;
+      const known = typeof catalogueFor === "function" && catalogueFor(tr.id).some((x) => x && x.id === chosenId);
+      openModal({
+        title: `Edit material price`,
+        subtitle: `${w.id} \xB7 ${m.label} \xB7 AI math updates every work order figure.`,
+        action: "",
+        body: `<div class="grid g2">
+          ${woFigField("Material / line name", "wo-fig-name", m.label, { type: "text" })}
+          ${woFigField("Unit", "wo-fig-unit", m.unit, { type: "text" })}
+          ${woFigField("Quantity", "wo-fig-qty", m.qty, { min: 0, step: 1 })}
+          ${woFigField("Unit cost (CAD)", "wo-fig-cost", m.cost, { min: 0, step: 0.01 })}
+          ${woFigField("Line total (CAD)", "wo-fig-total", round2(num2(m.qty) * num2(m.cost)), { min: 0, step: 0.01 })}
+        </div>
+        <div class="tiny dim mt6">Change unit cost or change line total \u2014 the other one updates with it.</div>
+        ${known ? `<label class="checkline mt10"><input type="checkbox" id="wo-fig-save-supplier"> <span>Save this unit cost for <b>${esc(m.label)}</b> everywhere this material is priced (supplier prices, new estimates and work orders).</span></label>` : ""}
+        <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+      });
+      const form = document.querySelector("#modal-root [data-modal-form]");
+      if (form) form.addEventListener("input", (ev) => {
+        const t = ev.target;
+        if (!t || !t.id) return;
+        const q = Math.max(0, num2(document.getElementById("wo-fig-qty")?.value, 0));
+        const c = Math.max(0, num2(document.getElementById("wo-fig-cost")?.value, 0));
+        if (t.id === "wo-fig-total") {
+          const tot = Math.max(0, num2(t.value, 0));
+          const cEl = document.getElementById("wo-fig-cost");
+          if (cEl && q > 0) cEl.value = String(round2(tot / q));
+        } else if (t.id === "wo-fig-qty" || t.id === "wo-fig-cost") {
+          const totEl = document.getElementById("wo-fig-total");
+          if (totEl) totEl.value = String(round2(q * c));
+        }
+      });
+      wireWoFigureModal(() => {
+        const name = String(document.getElementById("wo-fig-name")?.value || "").trim();
+        const unit = String(document.getElementById("wo-fig-unit")?.value || "").trim();
+        const qty = Math.max(0, num2(document.getElementById("wo-fig-qty")?.value, m.qty));
+        let cost = Math.max(0, num2(document.getElementById("wo-fig-cost")?.value, m.cost));
+        const totalRaw = String(document.getElementById("wo-fig-total")?.value ?? "").trim();
+        const initTotal = round2(num2(m.qty) * num2(m.cost));
+        if (totalRaw !== "" && Math.abs(num2(totalRaw, initTotal) - initTotal) > 0.004) cost = qty > 0 ? round2(Math.max(0, num2(totalRaw, 0)) / qty) : 0;
+        w.matQty = { ...(w.matQty || {}), [matKey]: qty };
+        w.matCost = { ...(w.matCost || {}), [matKey]: round2(cost) };
+        w.matLabel = { ...(w.matLabel || {}) };
+        w.matUnit = { ...(w.matUnit || {}) };
+        if (name) w.matLabel[matKey] = name; else delete w.matLabel[matKey];
+        if (unit) w.matUnit[matKey] = unit; else delete w.matUnit[matKey];
+        const saveEverywhere = Boolean(document.getElementById("wo-fig-save-supplier")?.checked) && known && typeof setSupplierPrice === "function";
+        if (saveEverywhere) {
+          const owner = typeof supplierLineOwner === "function" ? supplierLineOwner(tr.id, chosenId) : "Other suppliers";
+          setSupplierPrice(tr.id, owner, chosenId, round2(cost));
+        }
+        const shownName = name || m.label;
+        addAudit({ action: "Work order material price updated", subject: `${w.id} \xB7 ${shownName}`, outcome: `${numFmt(qty)} \xD7 ${money(cost)} = ${money(round2(qty * cost))}${unit ? ` \xB7 ${unit}` : ""}${saveEverywhere ? " \xB7 saved for this material" : ""}` });
+        save();
+        closeModal();
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        toast("Work order material updated", `${w.id} \xB7 ${shownName} \xB7 ${money(round2(qty * cost))} \xB7 materials now ${money(materialTotal(jobMaterials(w)))}`, "ok");
+      });
+    },
+    "wo-job-edit-figure": (wId, el) => {
+      const s2 = get();
+      if (!["sales", "admin"].includes(s2.role)) return toast("Office only", "Sales or an administrator edits work order figures.", "warn");
+      const kind = String(el?.dataset?.kind || "");
+      const w = workOrderById(wId);
+      if (!w || !kind) return;
+      const tr = tradeOf(w.trade || "roofing");
+      const unit = tr.unit;
+      if (kind === "materials") {
+        const mats = jobMaterials(w);
+        openModal({
+          title: "Edit material prices",
+          subtitle: `${w.id} \xB7 Change any quantity or unit cost. All lines and work order figures update together.`,
+          action: "",
+          wide: true,
+          body: `<div class="tbl-wrap"><table class="tbl compact"><thead><tr><th>Material</th><th class="r">Qty</th><th class="r">Unit cost (CAD)</th><th class="r">Line total</th></tr></thead><tbody>
+            ${mats.map((m) => `<tr data-jwo-mat-row="${esc(m.id)}"><td><b>${esc(m.label)}</b><div class="tiny dim">${esc(m.unit)}</div></td><td class="r"><input data-jwo-mat-qty="${esc(m.id)}" type="number" min="0" step="1" value="${m.qty}" style="width:82px;text-align:right" aria-label="${esc(`${m.label} quantity`)}"></td><td class="r"><input data-jwo-mat-cost="${esc(m.id)}" type="number" min="0" step="0.01" value="${m.cost}" style="width:96px;text-align:right" aria-label="${esc(`${m.label} unit cost`)}"></td><td class="r num" data-jwo-mat-line-total="${esc(m.id)}">${money(round2(m.qty * m.cost))}</td></tr>`).join("")}
+          </tbody></table></div>
+          <div class="between small mt8"><span class="muted">Materials subtotal</span><b data-jwo-mat-modal-total>${money(materialTotal(mats))}</b></div>
+          <div class="tiny dim mt6">Line totals follow quantity \xD7 unit cost as you type. For a name, unit, line total or to save a supplier price, use Edit on that material line.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save all &amp; update math</button></div>`
+        });
+        const modalForm = document.querySelector("#modal-root [data-modal-form]");
+        if (modalForm) modalForm.addEventListener("input", (ev) => {
+          const input = ev.target.closest("[data-jwo-mat-qty],[data-jwo-mat-cost]");
+          if (!input) return;
+          let sum = 0;
+          mats.forEach((m) => {
+            const row = modalForm.querySelector(`[data-jwo-mat-row="${CSS.escape(m.id)}"]`);
+            if (!row) return;
+            const q = Math.max(0, num2(row.querySelector("[data-jwo-mat-qty]")?.value, 0));
+            const c = Math.max(0, num2(row.querySelector("[data-jwo-mat-cost]")?.value, 0));
+            sum += q * c;
+            const cell = row.querySelector("[data-jwo-mat-line-total]");
+            if (cell) cell.textContent = money(round2(q * c));
+          });
+          const tot = modalForm.querySelector("[data-jwo-mat-modal-total]");
+          if (tot) tot.textContent = money(round2(sum));
+        });
+        wireWoFigureModal(() => {
+          let changed = 0;
+          mats.forEach((m) => {
+            const qEl = document.querySelector(`[data-jwo-mat-qty="${CSS.escape(m.id)}"]`);
+            const cEl = document.querySelector(`[data-jwo-mat-cost="${CSS.escape(m.id)}"]`);
+            if (!qEl || !cEl) return;
+            const qNow = Math.max(0, num2(qEl.value, m.qty));
+            const cNow = Math.max(0, num2(cEl.value, m.cost));
+            if (Math.abs(qNow - m.qty) > 0.0001 || Math.abs(cNow - m.cost) > 0.0001) changed += 1;
+            w.matQty = { ...(w.matQty || {}), [m.id]: qNow };
+            w.matCost = { ...(w.matCost || {}), [m.id]: round2(cNow) };
+          });
+          addAudit({ action: "Work order material prices updated", subject: w.id, outcome: `${changed} line${changed === 1 ? "" : "s"} changed \xB7 materials now ${money(materialTotal(jobMaterials(w)))}` });
+          save();
+          closeModal();
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          toast("Material figures updated", `${w.id} \xB7 materials now ${money(materialTotal(jobMaterials(w)))}`, "ok");
+        });
+        return;
+      }
+      if (kind === "rate") {
+        openModal({
+          title: tr.id === "roofing" ? "Edit base rate / square" : `Edit ${tr.rateLabel}`,
+          subtitle: `${w.id} \xB7 AI math updates the sold price and job figures.`,
+          action: "",
+          body: `${woFigField(tr.id === "roofing" ? "Installed base rate per square (CAD)" : `${tr.rateLabel} (CAD)`, "wo-fig-rate", w.rate, { min: 0, step: 0.01 })}
+            <div class="tiny dim mt6">The sold price, package prices, labour pool and auction defaults recalculate when saved. A typed sold price is reset to the takeoff math.</div>
+            <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+        });
+        wireWoFigureModal(() => {
+          const n = Math.max(0, round2(num2(document.getElementById("wo-fig-rate")?.value, w.rate)));
+          w.rate = n;
+          w.quoteTyped = false;
+          w.estimate = (w.trade || "roofing") === "roofing" ? draftRoofEstimate(w) : round2((w.trade === "siding" ? w.squares : w.bundles) * w.rate);
+          addAudit({ action: "Work order base rate updated", subject: w.id, outcome: `${money(n)} / ${unit} \xB7 sold ${money(w.estimate)} before GST` });
+          save();
+          closeModal();
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          toast("Base rate updated", `${w.id} \xB7 ${money(n)} / ${unit} \xB7 sold ${money(w.estimate)}`, "ok");
+        });
+        return;
+      }
+      if (kind === "takeoff") {
+        const isRoof = (w.trade || "roofing") === "roofing";
+        const minArea = isRoof ? 100 : measureMinimum(w.trade || "roofing");
+        openModal({
+          title: "Edit measured dimensions",
+          subtitle: `${w.id} \xB7 AI math updates squares, materials and job figures.`,
+          action: "",
+          body: `<div class="grid g2">
+            ${woFigField(`Measured area (sq ft)`, "wo-fig-area", w.areaSqft, { min: minArea, step: 1 })}
+            ${isRoof ? woFigField("Roof pitch (rise per 12)", "wo-fig-pitch", num2(w.pitch, 6), { min: PITCH_MIN, max: PITCH_MAX, step: 0.1 }) : ""}
+            ${isRoof ? `<label class="field"><span>Roof type</span><select id="wo-fig-rooftype">${ROOF_TYPES.map((t) => `<option value="${esc(t.id)}"${String(w.roofType || "gable") === t.id ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select></label>` : ""}
+          </div>
+          <div class="tiny dim mt6">The measured area, squares, bundles, material quantities and sold price recalculate when saved. A typed sold price stays fixed.</div>
+          <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+        });
+        wireWoFigureModal(() => {
+          const area = Math.max(minArea, Math.round(num2(document.getElementById("wo-fig-area")?.value, w.areaSqft || minArea)));
+          if (isRoof) {
+            const pitch = clamp(round2(num2(document.getElementById("wo-fig-pitch")?.value, w.pitch || 6)), PITCH_MIN, PITCH_MAX);
+            const type = String(document.getElementById("wo-fig-rooftype")?.value || w.roofType || "gable");
+            setWorkOrderDimensions(w.id, { areaSqft: area, type, pitch });
+            if (!w.quoteTyped) w.estimate = draftRoofEstimate(w);
+            addAudit({ action: "Work order dimensions updated", subject: w.id, outcome: `${numFmt(w.areaSqft)} sq ft \xB7 ${w.pitch}/12 \xB7 ${w.roofType} \xB7 ${numFmt(w.bundles)} bundles \xB7 sold ${money(w.estimate)}` });
+          } else {
+            w.areaSqft = area;
+            const tk = tradeEstimate({ trade: w.trade, areaSqft: area, product: w.product, style: w.style || "lap" });
+            w.bundles = tk.units;
+            w.squares = tk.squares;
+            w.wastePct = tk.wastePct;
+            w.matQty = Object.fromEntries(tk.materials.map((m) => [m.id, m.qty]));
+            w.matCost = Object.fromEntries(tk.materials.map((m) => [m.id, m.cost]));
+            if (!w.quoteTyped) w.estimate = round2((w.trade === "siding" ? w.squares : w.bundles) * w.rate);
+            addAudit({ action: "Work order dimensions updated", subject: w.id, outcome: `${numFmt(w.areaSqft)} sq ft \xB7 ${numFmt(w.bundles)} ${tr.unitMany} \xB7 sold ${money(w.estimate)}` });
+          }
+          save();
+          closeModal();
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          toast("Dimensions updated", `${w.id} \xB7 ${numFmt(w.areaSqft)} sq ft \xB7 sold ${money(w.estimate)}`, "ok");
+        });
+        return;
+      }
+      if (kind === "sold") {
+        openModal({
+          title: "Edit sold price",
+          subtitle: `${w.id} \xB7 AI math updates the job figures.`,
+          action: "",
+          body: `${woFigField("Final sold price before GST (CAD)", "wo-fig-sold", w.estimate, { min: 0, step: 1 })}
+            <div class="tiny dim mt6">Tiger Striped share, sales commission, materials share and labour pool recalculate when the job page redraws.</div>
+            <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+        });
+        wireWoFigureModal(() => {
+          const n = Math.max(0, round2(num2(document.getElementById("wo-fig-sold")?.value, w.estimate)));
+          w.estimate = n;
+          w.quoteTyped = true;
+          addAudit({ action: "Work order sold price updated", subject: w.id, outcome: `${money(n)} before GST` });
+          save();
+          closeModal();
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          toast("Sold price updated", `${w.id} \xB7 ${money(n)} before GST`, "ok");
+        });
+        return;
+      }
+      if (kind === "listed" || kind === "reserve") {
+        const current = kind === "listed" ? auctionListingPerBundle(w) : auctionReservePerBundle(w);
+        openModal({
+          title: kind === "listed" ? `Edit highest rate / ${unit}` : `Edit lowest rate / ${unit}`,
+          subtitle: `${w.id} \xB7 AI math updates the job figures.`,
+          action: "",
+          body: `${woFigField(kind === "listed" ? `Highest rate / ${unit} (CAD)` : `Lowest rate / ${unit} (CAD)`, "wo-fig-auction", current, { min: 0, step: 0.01 })}
+            <div class="tiny dim mt6">${kind === "listed" ? "Published on the auction feed as the highest rate." : "Hidden from partners. A bid under this floor loses."}</div>
+            <div class="btn-row mt12"><button class="btn primary" type="submit">${icon("check")}Save &amp; update math</button></div>`
+        });
+        wireWoFigureModal(() => {
+          const n = Math.max(0, round2(num2(document.getElementById("wo-fig-auction")?.value, current)));
+          w.auction = { ...(w.auction || {}) };
+          if (kind === "listed") w.auction.listedPerBundle = n; else w.auction.reservePerBundle = n;
+          addAudit({ action: kind === "listed" ? "Work order highest rate updated" : "Work order lowest rate updated", subject: w.id, outcome: `${money(n)} / ${unit}` });
+          save();
+          closeModal();
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          toast(kind === "listed" ? "Highest rate updated" : "Lowest rate updated", `${w.id} \xB7 ${money(n)} / ${unit}`, "ok");
+        });
+        return;
+      }
+    },
     "wo-edit-job": (id) => {
       const s2 = get();
       if (s2.role !== "sales" && s2.role !== "admin") return toast("Office only", "The sales team and administrators edit job details.", "warn");
@@ -17262,6 +18790,7 @@ Reason: ${d.complaint}
             <span class="optin-hint">Optional. The customer gets one review request text after this job is closed, and only when this box is ticked. The choice saves on the job and the linked customer file.</span>
           </span>
         </label>
+        ${cfInputs(s2, "job", w.customFields, "ej-cf")}
         <div class="note">This changes the customer details and job description only. Measurements, pricing, bids and the auction stay exactly as they are.</div>
         <input type="hidden" id="ej-wo" value="${w.id}">`
       });
@@ -17292,6 +18821,7 @@ Reason: ${d.complaint}
       w.reviewTextOptIn = reviewTextOptIn;
       const linkedCustomer = customerRecordForJob(w);
       if (linkedCustomer) linkedCustomer.reviewTextOptIn = reviewTextOptIn;
+      cfApplyValues(w, cfReadValues(s2, "job", "ej-cf"));
       const ref = addAudit({ action: "Job details updated", subject: w.id, outcome: `${w.customer} \xB7 ${w.address}, ${w.city} \xB7 ${w.title}` });
       save();
       closeModal();
@@ -17448,6 +18978,14 @@ Reason: ${d.complaint}
     "wo-quote-reset": () => {
       const d = currentDraft();
       d.quoteTyped = false;
+      if ((d.trade || "roofing") === "roofing") {
+        const fin = roofFinishOfJob(d);
+        d.rate = d.satellite ? roofSatelliteStartRate(d.city, fin.id) : Math.round(cityBaseRate(d.city || "Calgary") * roofFinishRateFactor(fin.id) * 100) / 100;
+        const rateEl = document.getElementById("wo-rate");
+        if (rateEl) rateEl.value = String(d.rate);
+        const estEl = document.getElementById("wo-estimate");
+        if (estEl) delete estEl.dataset.quoteTyped;
+      }
       captureDraft();
       toast("Quote price back on the takeoff", `${money(d.estimate)} for ${d.customer || "this customer"}`, "info");
       window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -18344,9 +19882,9 @@ Reason: ${d.complaint}
         s2.staffAccounts.push({ email: app.email, role, refId: ref.id, name: app.contact, company: app.company, created: (/* @__PURE__ */ new Date()).toISOString() });
       }
       addAudit({ action: "Applicant hired", subject: app.id, outcome: `${app.contact} \xB7 ${app.company} \xB7 ${role} \xB7 portal login created \xB7 seat unpaid` });
-      addAlert({ tone: "ok", title: "Hired", body: `${app.contact} of ${app.company} was hired. Portal login created \u2014 the first 2 weeks are free, then ${role === "sales" ? `${money(SALES_SEAT)} a month for the sales seat.` : `${money(SUB_PER_SEAT)} a month for the partner subscription for one crew per partner seat.`}`, icon: "check", link: `#/interview/${app.id}` });
+      addAlert({ tone: "ok", title: "Hired", body: `${app.contact} of ${app.company} was hired. Portal login created \u2014 the first 2 weeks are free, then ${role === "sales" ? `the sales team plan applies: 1 salesman $${SALES_SEAT}, 2 salesmen $${SALES_TWO_SEAT_FEE}, 3+ salesmen $${SALES_PACKAGE_FEE} a month.` : `${partnerSeatPlanText({ crew: app.crew })}.`}`, icon: "check", link: `#/interview/${app.id}` });
       save();
-      toast("Hired \u2014 portal created", `${app.email} \xB7 the applicant signs in with the password they chose \xB7 first 2 weeks free, then ${money(role === "sales" ? SALES_SEAT : SUB_PER_SEAT)}/month`, "ok");
+      toast("Hired \u2014 portal created", `${app.email} \xB7 the applicant signs in with the password they chose \xB7 first 2 weeks free, then ${money(role === "sales" ? salesSubscriptionFee((r.salesStaff || []).length) : partnerMonthlyFee(ref))}/month`, "ok");
       if (app.remoteId) {
         hire(app.remoteId).then((res) => {
           if (!res.ok) return toast("Hired in this browser only", `${res.error} The server could not be updated, so other devices will not see it yet.`, "warn");
@@ -18431,7 +19969,9 @@ Reason: ${d.complaint}
         if (!s2.staffAccounts.some((a) => String(a.email).toLowerCase() === String(app.email).toLowerCase())) {
           s2.staffAccounts.push({ email: app.email, role, refId: ref.id, name: app.contact, company: app.company, created: at });
         }
-        const seats = role === "sales" ? 1 : seatCountForContractor(ref);
+        const seats = role === "sales" ? seatCountForSales((r.salesStaff || []).length) : seatCountForContractor(ref);
+        const hirePlan = role === "sales" ? salesTeamPlanFor((r.salesStaff || []).length) : partnerSeatPlanFor(ref);
+        const hirePlanText = role === "sales" ? salesSeatPlanText((r.salesStaff || []).length) : partnerSeatPlanText(ref);
         const body = [
           "TIGER STRIPED",
           "========================================",
@@ -18445,9 +19985,9 @@ Reason: ${d.complaint}
           "",
           `Experience: ${applicantYears(app)} years`,
           `References on file: ${app.reviews.length}`,
-          `Subscription: ${role === "sales" ? `${money(SALES_SEAT)} sales seat` : `${money(SUB_PER_SEAT)} partner subscription (one per contractor, no per-worker charge)`} per month plus 5% GST`,
+          `Subscription: ${hirePlanText} per month plus 5% GST`,
           `Commission: ${role === "sales" ? "8% of the pre-GST sold price actually collected when the customer pays" : "Per the separate Job Agreement for each work order; no commission on this agreement"}`,
-          `Status: Active \u2014 portal login created; first 2 weeks free, then ${role === "sales" ? money(SALES_SEAT) : money(SUB_PER_SEAT)} per month plus GST`,
+          `Status: Active \u2014 portal login created; first 2 weeks free, then ${money(hirePlan.fee)} per month plus GST`,
           "",
           `This hiring letter is a summary only. The full ${role === "sales" ? `Sales Associate Agreement EMP-${app.id}` : `Partner Subcontractor and Subscription Agreement AGR-${app.id}`} in Documents & invoices governs the engagement, including the 30-year workmanship warranty, insurance, safety, privacy, confidentiality, non-solicitation, dispute resolution and fee terms. The full agreement is signed electronically and filed in Documents & invoices; where this letter conflicts with the agreement, the agreement governs.`,
           "",
@@ -18462,7 +20002,7 @@ Reason: ${d.complaint}
             role: "Foreman & contractor",
             region: app.city || "Alberta",
             crew: Number(app.crew) || 4,
-            seat: role === "sales" ? SALES_SEAT : SUB_PER_SEAT,
+            seat: hirePlan.fee,
             startedOn: todayISO(),
             status: "Awaiting signature",
             signedBy: "",
@@ -18476,7 +20016,7 @@ Reason: ${d.complaint}
             id: `EMP-${app.id}`,
             role: "Sales associate",
             region: app.city || "Alberta",
-            seat: SALES_SEAT,
+            seat: hirePlan.fee,
             commissionPct: Math.round((typeof SALES_COMMISSION_PCT === "number" ? SALES_COMMISSION_PCT : 0.08) * 100),
             startedOn: todayISO(),
             status: "Awaiting signature",
@@ -18500,7 +20040,7 @@ Reason: ${d.complaint}
           by: ownerSigner(),
           at,
           status: "Active",
-          note: `Hired as ${role === "sales" ? "sales associate" : `${app.trade === "solar" ? "solar" : "partner"} contractor`} \xB7 ${money(role === "sales" ? SALES_SEAT : SUB_PER_SEAT)}/mo ${role === "sales" ? "sales seat" : "partner subscription"} plus GST`
+          note: `Hired as ${role === "sales" ? "sales associate" : `${app.trade === "solar" ? "solar" : "partner"} contractor`} \xB7 ${money(hirePlan.fee)}/mo ${role === "sales" ? `sales team plan (${hirePlanText})` : `partner crew plan (${hirePlanText})`} plus GST`
         });
         addAudit({ action: role === "sales" ? "Sales applicant hired" : "Foreman hired", subject: app.id, outcome: `${app.contact} \xB7 ${app.company} \xB7 ${app.city} \xB7 ${seats} seat${seats === 1 ? "" : "s"}` });
         addAlert({ tone: "ok", title: role === "sales" ? "Sales hire" : "Foreman hired", body: `${app.contact} of ${app.company} joined Tiger Striped${role === "sales" ? " on the sales team" : ` with ${ref.crew} workers`}.`, icon: "check", link: `#/interview/${app.id}` });
@@ -19312,6 +20852,7 @@ Reason: ${d.complaint}
       w.completionAcceptance.customerAt = at;
       w.completionAcceptance.customerBy = by;
       w.completionAcceptance.customerOnBehalf = `${currentPersona().name} \xB7 ${how}`;
+      w.completionAcceptance.customerSignature = signatureRecordFor({ name: by, at, role: currentPersona().key || s2.role, email: currentPersona().email || "", method: `Recorded on behalf \xB7 ${how}`, agreed: "Customer's yes confirmed and recorded by the office", onBehalf: { by: currentPersona().name, how }, text: `Customer completion acceptance (on behalf) ${w.id} \xB7 ${by} \xB7 ${how} \xB7 recorded by ${currentPersona().name} \xB7 ${at}` });
       addAudit({ action: "Customer acceptance recorded on their behalf", subject: w.id, outcome: `${by} \xB7 recorded by ${currentPersona().name} \xB7 ${how} \xB7 Tiger Striped acceptance ${w.completionAcceptance.officeAt ? "recorded" : "still needed"}` });
       save();
       const released = completionAccepted(w) ? releaseEscrow(w, { by: currentPersona().name }) : null;
@@ -19334,6 +20875,7 @@ Reason: ${d.complaint}
         submitLabel: "Record Tiger Striped's acceptance",
         action: "escrow-office-accept",
         body: `<div class="note">${icon("shield")} This is Tiger Striped's quality acceptance. The customer must also accept before any completion money leaves escrow.${e ? ` Escrow ${esc(e.id)}.` : " No escrow has been opened yet."} Once the money is released, the customer gets the rating pop-up for the work and for Tiger Striped when they open their portal.</div>
+        ${field({ label: "Signature \u2014 type the Tiger Striped person's full legal name", id: "eo-name", value: currentPersona().name || "", placeholder: "e.g. Owner Account", attrs: 'class="sig-input" autocomplete="off"', hint: "Typing the name here is the office electronic signature for the acceptance." })}
         <label class="checkline mt12"><input type="checkbox" id="eo-work"> I have inspected the work and it is complete to the contract, the code and Tiger Striped's quality standard.</label>
         <label class="checkline mt10"><input type="checkbox" id="eo-defects"> Every punch-list item and reported defect is corrected, and the site is clean.</label>
         ${!materialPaid ? `<div class="note warn mt12">${icon("lock")} The supplier invoice for this job has not been paid in full. Material money stays in escrow, and the completion release will wait for both that payment and the customer's acceptance.</div>` : ""}
@@ -19350,10 +20892,13 @@ Reason: ${d.complaint}
         return toast("Already signed", `Tiger Striped accepted ${w.id} on ${fmtDateTime(completionAcceptance(w).officeAt)}.`, "info");
       }
       if (!checked("eo-work") || !checked("eo-defects")) return toast("Finish the acceptance checks", "Confirm the work is complete and every defect is corrected.", "warn");
+      const sigName = String(val("eo-name") || "").trim();
+      if (sigName.length < 3) return toast("Enter the full legal name", "Type the name of the Tiger Striped person accepting the work.", "warn");
       const at = (/* @__PURE__ */ new Date()).toISOString();
       w.completionAcceptance = w.completionAcceptance || {};
       w.completionAcceptance.officeAt = at;
       w.completionAcceptance.officeBy = currentPersona().name;
+      w.completionAcceptance.officeSignature = signatureRecordFor({ name: sigName, at, role: currentPersona().key || s2.role, email: currentPersona().email || "", method: "In-app typed name \xB7 Tiger Striped completion acceptance", agreed: "Work complete and every defect corrected checks ticked", text: `Completion acceptance ${w.id} \xB7 ${w.address || ""} \xB7 office ${sigName} \xB7 ${at} \xB7 customer acceptance ${w.completionAcceptance.customerAt ? "recorded" : "still needed"}` });
       addAudit({ action: "Completion accepted for Tiger Striped", subject: w.id, outcome: `${currentPersona().name} \xB7 customer acceptance ${w.completionAcceptance.customerAt ? "recorded" : "still needed"} \xB7 material invoice ${materialInvoicePaidFor(w) ? "paid" : "unpaid"}` });
       save();
       const released = completionAccepted(w) ? releaseEscrow(w, { by: currentPersona().name }) : null;
@@ -19494,10 +21039,14 @@ Reason: ${d.complaint}
       const amount = round2(Number(inv.amount) || contractValueFor(w));
       const holdback = round2(Number(inv.holdback != null ? inv.holdback : amount * CREW_HOLDBACK_RATE));
       const cash = round2(amount - holdback);
+      const toolDueInvList = partnerToolDeliveryDue(c?.id || w.auction?.winnerId || inv.contractorId, c);
+      const toolDueInv = round2(toolDueInvList.reduce((n4, r) => n4 + round2(Number(r.rate?.customerTotal) || 0), 0));
+      const toolInvBlocked = toolDueInv > 0 && toolDueInv >= cash;
+      const netInvCash = toolDueInv > 0 && !toolInvBlocked ? round2(cash - toolDueInv) : cash;
       openModal({
         title: "Pay partner invoice",
         subtitle: `${inv.id} · ${inv.company || c?.company || "Partner"}`,
-        submitLabel: `Pay partner · ${money(cash)}`,
+        submitLabel: `Pay partner · ${money(toolInvBlocked ? 0 : netInvCash)}`,
         action: "partner-invoice-pay-submit",
         body: `<div class="between"><div><div class="eyebrow">Partner invoice</div><div style="font-weight:700;font-size:21.9px">${esc(inv.company || c?.company || "Partner")}</div><div class="tiny dim">${esc(inv.id)} · job ${esc(inv.woId)} · ${esc(inv.jobAddress || w.address || "")}</div></div><div class="right">${badge("Awaiting payment", "warn")}</div></div>
         <div class="receipt mt14">
@@ -19505,11 +21054,13 @@ Reason: ${d.complaint}
           ${kv("Job", `${esc(w.id)} · ${esc(w.address)}, ${esc(w.city)}`)}
           ${kv("Invoice total", money(amount))}
           ${kv("Holdback retained · 10% for 30 days", `− ${money(holdback)}`)}
-          ${kv("Pay partner now", `<b>${money(cash)}</b>`)}
+          ${toolDueInv > 0 ? kv(`Completed tool delivery charges (${toolDueInvList.length})`, `− ${money(toolDueInv)}`) : ""}
+          ${kv("Pay partner now", `<b>${money(toolInvBlocked ? 0 : netInvCash)}</b>`)}
           ${kv("Deposit to", `•••• ${esc(c?.last4 || "0000")} · direct deposit`)}
           ${inv.note ? kv("Partner note", esc(inv.note)) : ""}
         </div>
         <div class="note">${icon("send")} Paying clears the invoice, releases ${money(cash)} to ${esc(inv.company || "the partner")} by direct deposit, keeps ${money(holdback)} as holdback for 30 days, files the receipt in Documents and posts the payout to the books. The job must be accepted and the completion money released from escrow first. The holdback is paid later from Partner holdbacks once the 30 days are up.</div>
+        ${toolDueInv > 0 ? `<div class="note mt10">${icon("truck")} ${toolInvBlocked ? `Completed tool delivery charges of ${money(toolDueInv)} (${toolDueInvList.map((r) => r.id).join(", ")}) are not less than the ${money(cash)} cash payout, so the payout is blocked until part is collected.` : `Completed tool delivery charges of ${money(toolDueInv)} (${toolDueInvList.map((r) => r.id).join(", ")}) are added up and taken off this payout, paid to Tiger Striped and posted to Tool Delivery on the books. A receipt is filed for ${esc(inv.company || "the partner")}.`}</div>` : ""}
         <input type="hidden" id="pinv-pay-id" value="${esc(inv.id)}">`
       });
     },
@@ -19526,7 +21077,7 @@ Reason: ${d.complaint}
       closeModal();
       if (!res.ok) return toast(res.title, res.note, res.tone);
       const paidInv = partnerInvoiceById(inv.id);
-      toast("Partner invoice paid", `${paidInv ? paidInv.id : inv.id} · ${money(res.cash)} to ${inv.company || "the partner"}${res.holdback ? ` · ${money(res.holdback)} holdback held 30 days` : ""} · receipt filed in Documents`, "ok");
+      toast("Partner invoice paid", `${paidInv ? paidInv.id : inv.id} · ${money(res.cash)} to ${inv.company || "the partner"}${res.holdback ? ` · ${money(res.holdback)} holdback held 30 days` : ""}${res.toolDeliveryDeducted ? ` · ${money(res.toolDeliveryDeducted)} tool delivery deducted` : ""} · receipt filed in Documents`, "ok");
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     },
     "job-pay-contractor": (id) => {
@@ -19552,7 +21103,7 @@ Reason: ${d.complaint}
       const res = releaseContractorPayment(w);
       closeModal();
       if (!res.ok) return toast(res.title, res.note, res.tone);
-      toast("Contractor paid", `${money(res.cash)} \xB7 direct deposit${res.holdback ? ` \xB7 ${money(res.holdback)} holdback held 30 days` : ""} \xB7 receipt saved in documents`, "ok");
+      toast("Contractor paid", `${money(res.cash)} \xB7 direct deposit${res.holdback ? ` \xB7 ${money(res.holdback)} holdback held 30 days` : ""}${res.toolDeliveryDeducted ? ` \xB7 ${money(res.toolDeliveryDeducted)} tool delivery deducted` : ""} \xB7 receipt saved in documents`, "ok");
       window.dispatchEvent(new HashChangeEvent("hashchange"));
       if (res.paidInv && res.paidInv.status === "paid") openSalesCommission(res.w, res.paidInv);
     },
@@ -19610,7 +21161,7 @@ Reason: ${d.complaint}
       const d = currentDraft();
       d._manualTakeoff = true;
       d.pitch = Math.min(PITCH_MAX, Math.round(Number(d.pitch) || 6) + 1);
-      holdQuotePrice(d, pitchEstimate(d.bundles, d.rate, d.pitch));
+      holdQuotePrice(d, draftRoofEstimate(d));
       const econ = draftEcon(d);
       d.listedPerBundle = auctionStartPrice(econ.perBundle, d.trade);
       d.reservePerBundle = auctionReservePrice(econ.perBundle, d.trade || "roofing", d.id || "");
@@ -19620,7 +21171,7 @@ Reason: ${d.complaint}
       const d = currentDraft();
       d._manualTakeoff = true;
       d.pitch = Math.max(PITCH_MIN, Math.round(Number(d.pitch) || 6) - 1);
-      holdQuotePrice(d, pitchEstimate(d.bundles, d.rate, d.pitch));
+      holdQuotePrice(d, draftRoofEstimate(d));
       const econ = draftEcon(d);
       d.listedPerBundle = auctionStartPrice(econ.perBundle, d.trade);
       d.reservePerBundle = auctionReservePrice(econ.perBundle, d.trade || "roofing", d.id || "");
@@ -19637,9 +21188,9 @@ Reason: ${d.complaint}
       const d = currentDraft();
       d.city = id || d.city;
       d.rate = (d.trade || "roofing") === "roofing"
-        ? Math.round(cityBaseRate(d.city || "Calgary") * roofFinishRateFactor(roofFinishOfJob(d).id) * 100) / 100
+        ? (d.satellite ? roofSatelliteStartRate(d.city, roofFinishOfJob(d).id) : Math.round(cityBaseRate(d.city || "Calgary") * roofFinishRateFactor(roofFinishOfJob(d).id) * 100) / 100)
         : cityTradeRate(d.trade || "roofing", d.city, d.product);
-      holdQuotePrice(d, (d.trade || "roofing") === "roofing" ? pitchEstimate(d.bundles, d.rate, d.pitch) : round2(((d.trade || "roofing") === "siding" ? d.squares : d.bundles) * d.rate));
+      holdQuotePrice(d, (d.trade || "roofing") === "roofing" ? draftRoofEstimate(d) : round2(((d.trade || "roofing") === "siding" ? d.squares : d.bundles) * d.rate));
       if (!["roofing", "solar"].includes(d.trade || "roofing")) {
         const lab = tradeLabourRate(d.trade, d.city, d.product);
         d.labourPerUnit = lab;
@@ -19663,6 +21214,9 @@ Reason: ${d.complaint}
       const trade = TRADE_IDS.includes(id) ? id : "roofing";
       if (d.trade === trade) return;
       d.quoteTyped = false;
+      d.packageTier = "better";
+      d.packageCustom = false;
+      d.packagePlan = null;
       const t = tradeOf(trade);
       d.trade = trade;
       d.product = t.products[0];
@@ -19735,7 +21289,7 @@ Reason: ${d.complaint}
         d.matChoice = {};
         d._takeoffArea = t.roof.areaSqft;
         d._takeoffType = t.roof.type;
-        holdQuotePrice(d, pitchEstimate(d.bundles, d.rate, d.pitch));
+        holdQuotePrice(d, draftRoofEstimate(d));
         toast("Takeoff recalculated", `${numFmt(d.bundles)} bundles \xB7 ${numFmt(t.squares)} squares \xB7 ${MATERIALS.length} lines`, "info");
       } else {
         const tk = tradeEstimate({ trade: d.trade, areaSqft: d.areaSqft, product: d.product, style: d.style || "lap" });
@@ -19757,6 +21311,21 @@ Reason: ${d.complaint}
       d.reservePerBundle = auctionReservePrice(avgPrice, d.trade || "roofing", d.id || "");
       d._labourAutoListed = d.listedPerBundle;
       d._labourAutoReserve = d.reservePerBundle;
+    },
+    "wo-ai-refresh": () => {
+      const s2 = get();
+      if (!["sales", "admin"].includes(s2.role)) return toast("Office only", "Sales or an administrator recalculates work order figures.", "warn");
+      captureDraft();
+      const d = currentDraft();
+      if (!d.quoteTyped) {
+        if ((d.trade || "roofing") === "roofing") d.estimate = draftRoofEstimate(d);
+        else d.estimate = round2((d.trade === "siding" ? d.squares : d.bundles) * d.rate);
+      }
+      const econ = draftEcon(d);
+      const matTotal = materialTotalOf(d.matQty || {}, d.matCost || {});
+      paintQuoteEconomics(d);
+      const t = tradeOf(d.trade || "roofing");
+      toast("AI math refreshed", `Materials ${money(matTotal)} \xB7 sold ${money(d.estimate)} \xB7 labour pool ${money(econ.labor)} \xB7 auction ${money(d.listedPerBundle)} / ${t.unit}${d.quoteTyped ? " \xB7 manual sold price kept" : ""}. Built-in calculator, no outside AI call.`, "ok");
     },
     "wo-run": (key) => {
       captureDraft();
@@ -19854,7 +21423,7 @@ Reason: ${d.complaint}
       setTimeout(() => go(), 30);
     },
     "map-measure-roof": (id) => {
-      toast("Use the roof camera", "Measurements and materials change only from a roof picture you take by hand. Open the work order builder, take the top view picture, press Use this photo, then press Blueprint and 3D drawings are good.", "warn");
+      toast("Use the roof camera", "Measurements and materials change only from a roof picture you take by hand. Open the work order builder, take the top view picture, press Use this photo, then press Blueprint is good.", "warn");
     },
     "job-roof-measure-confirm": async () => {
       const w = workOrderById(val("roof-confirm-wo"));
@@ -19914,6 +21483,10 @@ Reason: ${d.complaint}
         postal: d.postal || "\u2014",
         customer: d.customer || "Customer pending",
         product: d.product,
+        packageTier: d.packageTier || "better",
+        packageCustom: Boolean(normalizePackagePlan(d.packagePlan)),
+        packagePlan: normalizePackagePlan(d.packagePlan),
+        finish: d.finish || "",
         colour: d.colour || defaultColour(d.trade, d.product),
         bundles: d.bundles,
         pitch: d.pitch || 6,
@@ -19924,6 +21497,8 @@ Reason: ${d.complaint}
         matQty: d.matQty,
         matCost: d.matCost,
         matChoice: d.matChoice || {},
+        matLabel: d.matLabel || {},
+        matUnit: d.matUnit || {},
         equipment: d.equipment || [],
         roofPanels: d.roofPanels || [],
         sitePhotos: d.sitePhotos || {},
@@ -19982,7 +21557,7 @@ Reason: ${d.complaint}
       const t = tradeOf(d.trade);
       const [rateLo, rateHi] = t.rateRange;
       if (!d.rate || d.rate < rateLo || d.rate > rateHi) return toast("Price out of range", `The ${t.label.toLowerCase()} price must be between ${money(rateLo)} and ${money(rateHi)} per ${t.unit}.`, "warn");
-      holdQuotePrice(d, t.id === "roofing" ? pitchEstimate(d.bundles, d.rate, d.pitch) : round2((t.id === "siding" ? d.squares : d.bundles) * d.rate));
+      holdQuotePrice(d, t.id === "roofing" ? draftRoofEstimate(d) : round2((t.id === "siding" ? d.squares : d.bundles) * d.rate));
       if (d.estimate < 500) return toast("Estimate looks too low", `Enter a realistic ${t.unit} count and price per ${t.unit}.`, "warn");
       if (!d.listedPerBundle || d.listedPerBundle <= 0) return toast("Auction price required", `Enter the starting labour price per ${t.unit}.`, "warn");
       if (!d.reservePerBundle || d.reservePerBundle <= 0) return toast("Reserve required", `Enter the lowest price per ${t.unit} you will accept.`, "warn");
@@ -19999,6 +21574,10 @@ Reason: ${d.complaint}
         postal: d.postal || "\u2014",
         customer: d.customer,
         product: d.product,
+        packageTier: d.packageTier || "better",
+        packageCustom: Boolean(normalizePackagePlan(d.packagePlan)),
+        packagePlan: normalizePackagePlan(d.packagePlan),
+        finish: d.finish || "",
         colour: d.colour || defaultColour(d.trade, d.product),
         bundles: d.bundles,
         pitch: d.pitch || 6,
@@ -20010,6 +21589,8 @@ Reason: ${d.complaint}
         matQty: d.matQty,
         matCost: d.matCost,
         matChoice: d.matChoice || {},
+        matLabel: d.matLabel || {},
+        matUnit: d.matUnit || {},
         equipment: d.equipment || [],
         roofPanels: d.roofPanels || [],
         sitePhotos: d.sitePhotos || {},
@@ -20068,8 +21649,10 @@ Reason: ${d.complaint}
       const listedCount = billedPeople.filter((p) => p.role === "Listed partner").length;
       const outsideCount = billedPeople.filter((p) => p.role === "Outside partner").length;
       const contractorCount = mainCount + listedCount;
-      const salesCount = billedPeople.filter((p) => p.role === "Sales").length;
-      const seatsTotal = billedPeople.length;
+      const salesTeam = (r.salesStaff || []).filter(Boolean);
+      const salesPlanForRun = salesTeamPlanFor(salesTeam.length);
+      const salesCount = salesTeam.length;
+      const seatsTotal = billedPeople.reduce((n4, p) => n4 + (Number(p.seats) || 1), 0);
       const waived = r.contractors.filter(freeMonthActive);
       const waivedTotal = round2(waivedPeople.reduce((n4, p) => n4 + (Number(p.amount) || 0), 0));
       const billedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -20087,66 +21670,118 @@ Reason: ${d.complaint}
       });
       r.subscriptions.seatPayments = Array.isArray(r.subscriptions.seatPayments) ? r.subscriptions.seatPayments : [];
       const salesSeatRows = [];
-      charges.filter((p) => p.role === "Sales" && p.salesId && !p.free).forEach((p) => {
-        const a = (r.salesStaff || []).find((x) => x && String(x.id) === String(p.salesId));
-        if (!a) return;
-        a.seatPaidMonth = monthKey();
-        a.subscription = "active";
-        a.seatPaidAt = billedAt;
-        a.seatPaidAmount = p.total;
-        a.seatSeats = 1;
-        a.seatMethod = "Monthly billing";
-        const payId = uid("SEATS");
-        r.subscriptions.seatPayments.push({
-          id: payId,
-          at: billedAt,
-          amount: p.total,
-          base: p.amount,
-          gst: p.gst,
-          salesId: a.id,
-          salesEmail: a.email || "",
-          salesName: a.name || "",
-          role: "Sales",
-          contractorId: null,
-          month: a.seatPaidMonth,
-          seats: 1,
-          label: `${a.name || a.id} \xB7 sales seat \xB7 ${a.seatPaidMonth}`,
-          invoiceId: ""
+      const salesTeamCharge = charges.find((p) => p.role === "Sales" && p.salesTeam);
+      if (salesTeamCharge && !salesTeamCharge.free && salesTeam.length) {
+        const lead = salesTeam[0];
+        salesTeam.forEach((a) => {
+          a.seatPaidMonth = monthKey();
+          a.subscription = "active";
+          a.seatPaidAt = billedAt;
+          a.seatPaidAmount = salesTeamCharge.total;
+          a.seatSeats = salesPlanForRun.seats;
+          a.seatMethod = "Monthly billing";
         });
-        salesSeatRows.push({ a, p, payId });
-      });
+        let salesPay = subscriptionPaymentForAccount("SALES-TEAM", monthKey());
+        if (!salesPay) {
+          salesPay = {
+            id: uid("SEATS"),
+            at: billedAt,
+            amount: salesTeamCharge.total,
+            base: salesTeamCharge.amount,
+            gst: salesTeamCharge.gst,
+            salesId: lead.id,
+            salesEmail: lead.email || "",
+            salesName: `${salesTeam.length} salesmen \xB7 ${salesPlanForRun.tier}`,
+            salesTeam: true,
+            role: "Sales",
+            contractorId: null,
+            month: monthKey(),
+            seats: salesPlanForRun.seats,
+            method: "Monthly billing",
+            company: "Tiger Striped \xB7 sales desk",
+            person: `${salesTeam.length} salesmen`,
+            label: `Sales team \xB7 ${salesTeam.length} salesman${salesTeam.length === 1 ? "" : "en"} \xB7 ${salesPlanForRun.tier} \xB7 ${monthKey()}`,
+            invoiceId: ""
+          };
+          r.subscriptions.seatPayments.push(salesPay);
+        }
+        salesSeatRows.push({ a: lead, p: salesTeamCharge, payId: salesPay.id });
+      }
       r.subscriptions.charges = charges.map((p) => ({ ...p, at: billedAt, simulated: true }));
-      r.subscriptions.invoices = charges.map((p, i) => ({
-        id: `INV-2026-${950 + i}`,
-        contractorId: p.contractorId || p.outsidePartnerId || p.salesId || p.id,
-        outsidePartnerId: p.outsidePartnerId || null,
-        salesId: p.salesId || null,
-        salesEmail: p.email || null,
-        company: p.company,
-        person: p.name,
-        role: p.role,
-        period: (/* @__PURE__ */ new Date()).toLocaleString("en-CA", { month: "long", year: "numeric", timeZone: "America/Edmonton" }),
-        seats: 1,
-        amount: p.amount,
-        gst: p.gst,
-        total: p.total,
-        status: p.trial ? "free trial" : p.free ? "free month" : "paid",
-        note: p.trial ? "First 2 weeks free \u2014 no seat fee" : p.free ? "Rating up 15% or more \u2014 month waived" : "Monthly seat payment",
-        issued: todayISO()
-      }));
+      r.subscriptions.invoices = Array.isArray(r.subscriptions.invoices) ? r.subscriptions.invoices : [];
+      const runPeriodKey = monthKey();
+      charges.forEach((p) => {
+        const accountKey = subscriptionAccountKey(p);
+        const isFree = Boolean(p.free);
+        let payRow = isFree ? null : subscriptionPaymentForAccount(accountKey, runPeriodKey);
+        if (!isFree && p.salesTeam && salesSeatRows.length) {
+          const rowPayId = salesSeatRows[0].payId;
+          payRow = r.subscriptions.seatPayments.find((x) => x && String(x.id) === String(rowPayId)) || payRow;
+        }
+        if (!isFree && !p.salesTeam && !payRow) {
+          payRow = {
+            id: uid("SEAT"),
+            at: billedAt,
+            amount: p.total,
+            base: p.amount,
+            gst: p.gst,
+            contractorId: p.contractorId || null,
+            outsidePartnerId: p.outsidePartnerId || null,
+            salesId: null,
+            role: p.role,
+            month: runPeriodKey,
+            seats: Number(p.seats) || 1,
+            method: "Monthly billing",
+            company: p.company,
+            person: p.name,
+            invoiceId: "",
+            label: `${p.name} \xB7 ${p.role} subscription \xB7 ${runPeriodKey}`
+          };
+          r.subscriptions.seatPayments.push(payRow);
+        }
+        const inv = upsertStoredSubscriptionInvoice({
+          id: "",
+          accountKey,
+          periodKey: runPeriodKey,
+          period: subPeriodLabel(runPeriodKey),
+          contractorId: p.contractorId || p.outsidePartnerId || p.salesId || p.id,
+          outsidePartnerId: p.outsidePartnerId || null,
+          salesId: p.salesId || null,
+          salesTeam: Boolean(p.salesTeam || p.role === "Sales"),
+          salesEmail: p.email || null,
+          company: p.company,
+          person: p.name,
+          role: p.role,
+          email: p.email || "",
+          seats: Number(p.seats) || 1,
+          amount: isFree ? 0 : p.amount,
+          gst: isFree ? 0 : p.gst,
+          total: isFree ? 0 : p.total,
+          listAmount: p.amount,
+          plan: p.plane || `${p.seats || 1} seat${Number(p.seats) === 1 ? "" : "s"}`,
+          status: p.trial ? "free trial" : isFree ? (p.freeBid ? "waived" : p.freeMonth ? "free month" : "waived") : "paid",
+          note: p.trial ? "First 2 weeks free \u2014 no seat fee" : isFree ? (p.freeMonth ? "Rating up 15% or more \u2014 month waived" : "Free bidding window \u2014 no payment due") : p.plane ? `${p.plane} \xB7 monthly seat payment` : "Monthly seat payment",
+          issued: billedAt.slice(0, 10),
+          due: `${runPeriodKey}-01`,
+          paidAt: isFree ? "" : (payRow?.at || billedAt),
+          method: isFree ? "" : (payRow?.method || "Monthly billing"),
+          paymentId: payRow?.id || ""
+        });
+        if (payRow) payRow.invoiceId = inv.id;
+      });
       salesSeatRows.forEach((row) => {
-        const inv = r.subscriptions.invoices.find((i) => i.salesId && String(i.salesId) === String(row.a.id));
+        const inv = r.subscriptions.invoices.find((i) => subscriptionAccountKey(i) === "SALES-TEAM" && subscriptionPeriodKeyOf(i) === runPeriodKey);
         const pay = r.subscriptions.seatPayments.find((x) => x && String(x.id) === String(row.payId));
         if (inv && pay) pay.invoiceId = inv.id;
-        addAudit({ actor: "System", action: "Sales seat billed", subject: row.a.id, outcome: `${row.a.name || row.a.id} (${row.a.email || "no email"}) billed ${money(row.p.total)} (${money(row.p.gst)} GST) for ${row.a.seatPaidMonth} \xB7 linked to sales account ${row.a.id}${inv ? ` \xB7 ${inv.id}` : ""}` });
+        addAudit({ actor: "System", action: "Sales seats billed", subject: row.a.id, outcome: `${salesTeam.length} salesmen \xB7 ${salesPlanForRun.tier} \xB7 billed ${money(row.p.total)} (${money(row.p.gst)} GST) for ${monthKey()} \xB7 ${salesPlanForRun.seats} seats \xB7 linked to sales account ${row.a.id}${inv ? ` \xB7 ${inv.id}` : ""}` });
       });
       syncSubscriptionTotals(s2);
       r.subscriptions.lastBillingRun = (/* @__PURE__ */ new Date()).toISOString();
       r.subscriptions.collected = round2((Number(r.subscriptions.collected) || 0) + total);
-      creditCompanyFunds(total, `Subscription billing \xB7 ${seatsTotal} subscriptions`, { base: billableSubtotal, gst: billableGst, kind: "charge" });
-      const ref = addAudit({ actor: "System", action: "Monthly subscription billing run", subject: "Tiger Striped", outcome: `${money(total)} (${money(billableGst)} GST) from ${numFmt(seatsTotal)} subscriptions \xB7 ${mainCount} main partners, ${listedCount} listed partners, ${outsideCount} outside partners, ${salesCount} sales${waivedPeople.length ? ` \xB7 ${waivedPeople.length} seat${waivedPeople.length === 1 ? "" : "s"} waived (${trialPeople.length} free trial${trialPeople.length === 1 ? "" : "s"}, ${freeMonthPeople.length} rating reward${freeMonthPeople.length === 1 ? "" : "s"}) (${money(waivedTotal)})` : "no free months"}` });
+      creditCompanyFunds(total, `Subscription billing \xB7 ${numFmt(seatsTotal)} seats`, { base: billableSubtotal, gst: billableGst, kind: "charge" });
+      const ref = addAudit({ actor: "System", action: "Monthly subscription billing run", subject: "Tiger Striped", outcome: `${money(total)} (${money(billableGst)} GST) from ${numFmt(seatsTotal)} seats \xB7 ${mainCount} main partners, ${listedCount} listed partners, ${outsideCount} outside partners, ${salesCount} salesmen on ${salesPlanForRun.tier}${waivedPeople.length ? ` \xB7 ${waivedPeople.length} bill${waivedPeople.length === 1 ? "" : "s"} waived (${trialPeople.length} free trial${trialPeople.length === 1 ? "" : "s"}, ${freeMonthPeople.length} rating reward${freeMonthPeople.length === 1 ? "" : "s"}) (${money(waivedTotal)})` : "no free months"}` });
       save();
-      toast("Payments collected", `${money(total)} (${money(billableGst)} GST) from ${numFmt(seatsTotal)} subscriptions at ${money(MAIN_PARTNER_FEE)} main / ${money(OUTSIDE_PARTNER_FEE)} outside / ${money(SUB_PER_SEAT)} listed / ${money(SALES_SEAT)} sales \u2014 ${contractorCount} contractors, ${outsideCount} outside partners, ${salesCount} sales${waivedPeople.length ? ` \xB7 ${money(waivedTotal)} waived (${trialPeople.length} free trial${trialPeople.length === 1 ? "" : "s"}, ${freeMonthPeople.length} rating reward${freeMonthPeople.length === 1 ? "" : "s"})` : ""} \xB7 ${ref}`, "ok");
+      toast("Payments collected", `${money(total)} (${money(billableGst)} GST) from ${numFmt(seatsTotal)} seats \u2014 partner crews 1 seat $${SUB_PER_SEAT} / 2 seats $${PARTNER_TWO_SEAT_FEE} / 3+ seats $${PARTNER_PACKAGE_FEE}; sales 1 $${SUB_PER_SEAT} / 2 $${SALES_TWO_SEAT_FEE} / 3+ $${SALES_PACKAGE_FEE}; ${contractorCount} contractors, ${outsideCount} outside partners, ${salesCount} salesmen on ${salesPlanForRun.tier}${waivedPeople.length ? ` \xB7 ${money(waivedTotal)} waived (${trialPeople.length} free trial${trialPeople.length === 1 ? "" : "s"}, ${freeMonthPeople.length} rating reward${freeMonthPeople.length === 1 ? "" : "s"})` : ""} \xB7 ${ref}`, "ok");
     },
     "bid-fee-set": () => {
       const s2 = get();
@@ -20176,25 +21811,67 @@ Reason: ${d.complaint}
       closeModal();
       toast("Bid fee saved", `${money(withGst(fee).total)} per bid including ${money(withGst(fee).gst)} GST`, "ok");
     },
+    "subscription-invoice-pdf": (id) => {
+      const s2 = get();
+      if (!["admin", "contractor", "sales"].includes(s2.role)) return toast("Not available", "Only partners, sales and the office can download subscription invoices.", "warn");
+      const inv = findSubscriptionInvoice(id);
+      if (!inv) return toast("Invoice not found", "That subscription invoice is no longer on file.", "warn");
+      if (s2.role === "contractor") {
+        const c = myContractor();
+        if (!c || subscriptionAccountKey(inv) !== `P-${c.id}`) return toast("Not your invoice", "Only the partner on the invoice and the office can download it.", "warn");
+      }
+      if (s2.role === "sales") {
+        const a = mySalesSeatAccount();
+        if (!a || subscriptionAccountKey(inv) !== "SALES-TEAM") return toast("Not your invoice", "Only the sales team and the office can download sales subscription invoices.", "warn");
+      }
+      const blob = buildSubscriptionInvoicePdf(inv);
+      const filename = subscriptionInvoicePdfName(inv);
+      saveSubscriptionPdfBlob(blob, filename);
+      addAudit({ actor: currentPersona()?.name || s2.role, action: "Subscription invoice PDF saved", subject: inv.id, outcome: `${inv.company || inv.person || ""} \xB7 ${money(subscriptionInvoiceTotal(inv))} \xB7 ${inv.status || "due"}` });
+      toast("Invoice PDF saved", filename, "ok");
+    },
+    "subscription-receipt-pdf": (id) => {
+      const s2 = get();
+      if (!["admin", "contractor", "sales"].includes(s2.role)) return toast("Not available", "Only partners, sales and the office can download subscription receipts.", "warn");
+      const rc = findSubscriptionReceipt(id);
+      if (!rc) return toast("Receipt not found", "That subscription receipt is no longer on file.", "warn");
+      if (s2.role === "contractor") {
+        const c = myContractor();
+        if (!c || rc.accountKey !== `P-${c.id}`) return toast("Not your receipt", "Only the partner on the receipt and the office can download it.", "warn");
+      }
+      if (s2.role === "sales") {
+        const a = mySalesSeatAccount();
+        if (!a || rc.accountKey !== "SALES-TEAM") return toast("Not your receipt", "Only the sales team and the office can download sales receipts.", "warn");
+      }
+      const blob = buildSubscriptionReceiptPdf(rc);
+      const filename = subscriptionReceiptPdfName(rc);
+      saveSubscriptionPdfBlob(blob, filename);
+      addAudit({ actor: currentPersona()?.name || s2.role, action: "Subscription receipt PDF saved", subject: rc.id, outcome: `${rc.company || rc.person || ""} \xB7 ${money(rc.total)} \xB7 ${rc.periodLabel || ""} \xB7 ${rc.method || ""}` });
+      toast("Receipt PDF saved", filename, "ok");
+    },
     "download-invoices": () => {
       const s2 = get();
       const r = s2.roofing;
+      const invoices = subscriptionInvoices();
+      const receipts = subscriptionReceipts();
       const lines = [
         "TIGER STRIPED \u2014 SUBSCRIPTION INVOICE REGISTER",
         "=====================================================",
         `Generated: ${fmtDateTime((/* @__PURE__ */ new Date()).toISOString())}`,
-        `Partner subscriptions: ${r.workerSeats} @ $${SUB_PER_SEAT}/mo + 5% GST (one per contractor, no per-worker charge)`,
+        `Partner crew seats: ${r.workerSeats} seats from ${r.contractors?.length || 0} partners \xB7 1 seat $${SUB_PER_SEAT} (up to 4 workers) / 2 seats $${PARTNER_TWO_SEAT_FEE} (up to 8 workers) / 3+ seats $${PARTNER_PACKAGE_FEE} package (12+ workers) + 5% GST`,
         `Outside partner advertising: ${r.outsideSeats || 0} @ $${OUTSIDE_PARTNER_FEE}/mo + 5% GST`,
-        `Sales seats: ${r.salesSeats} @ $${SALES_SEAT}/mo + 5% GST`,
+        `Sales team: ${r.salesStaff?.length || 0} salesmen \xB7 ${r.salesSeats} seats \xB7 1 salesman $${SALES_SEAT} / 2 salesmen $${SALES_TWO_SEAT_FEE} / 3+ salesmen $${SALES_PACKAGE_FEE} package + 5% GST`,
         `Collected to date: ${money(r.subscriptions.collected || 0)}`,
         `MRR: ${money(r.subscriptions.mrr)}  |  ARR: ${money(r.subscriptions.arr)}`,
         "",
-        ...r.subscriptions.invoices.map((i) => `${i.id}	${i.outsidePartnerId || i.contractorId}	${i.seats} seats	${money(i.amount)}	${money(i.gst || 0)} GST	${money(subscriptionInvoiceTotal(i))}	${i.status}`),
+        ...invoices.map((i) => `${i.id}	${i.outsidePartnerId || i.contractorId}	${i.seats} seats	${money(i.amount)}	${money(i.gst || 0)} GST	${money(subscriptionInvoiceTotal(i))}	${i.status}`),
+        "",
+        `Receipts filed: ${receipts.length}`,
         "",
         "Administrator-only report."
       ];
       download("viking-subscription-register.txt", lines.join("\n"));
-      addAudit({ action: "Invoice register exported", subject: "Subscriptions", outcome: `${r.subscriptions.invoices.length} invoices` });
+      addAudit({ action: "Invoice register exported", subject: "Subscriptions", outcome: `${invoices.length} invoices \xB7 ${receipts.length} receipts` });
     }
   };
   var issuedWoNos = /* @__PURE__ */ new Set();
@@ -20292,7 +21969,7 @@ Reason: ${d.complaint}
     if (!cur) return;
     const changed = optionFromRing(cur, ring);
     d.roofLookup = { ...(d.roofLookup || {}), options: [changed], chosenId: changed.id };
-    applySatelliteToDraft(d, changed);
+    applySatelliteToDraft(d, changed, undefined, { keepRate: true });
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     toast("Outline reshaped", `${numFmt(changed.roofSqFt)} sq ft of roof \xB7 ${numFmt(changed.squares)} squares \xB7 the takeoff and price follow`, "ok");
   });
@@ -20306,7 +21983,7 @@ Reason: ${d.complaint}
     if (!cur || !nextPitch) return;
     const changed = pitchChangedOption(cur, nextPitch);
     d.roofLookup = { ...(d.roofLookup || {}), options: [changed], chosenId: changed.id };
-    applySatelliteToDraft(d, changed);
+    applySatelliteToDraft(d, changed, undefined, { keepRate: true });
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     const said = satelliteSaid(changed, d.trade || "roofing");
     toast("Pitch set", `${nextPitch}/12 \xB7 ${said.sub}`, "ok");
@@ -20340,7 +22017,7 @@ Reason: ${d.complaint}
     d.garage = garage;
     d.roofLookup = { ...(d.roofLookup || {}), garage };
     const chosen = (d.roofLookup.options || []).find((o) => String(o.id) === String(d.roofLookup.chosenId)) || (d.roofLookup.options || [])[0];
-    if (chosen) applyRoofChoice(d, chosen);
+    if (chosen) applyRoofChoice(d, chosen, { keepRate: true });
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     toast("Garage reshaped", `${numFmt(garage.roofSqFt)} sq ft of garage roof \xB7 job now ${numFmt(d.areaSqft)} sq ft`, "ok");
   });
@@ -20355,7 +22032,7 @@ Reason: ${d.complaint}
     d.roofLookup = { ...(d.roofLookup || {}), garage };
     const chosen = (d.roofLookup.options || []).find((o) => String(o.id) === String(d.roofLookup.chosenId)) || (d.roofLookup.options || [])[0];
     if (chosen) {
-      applyRoofChoice(d, chosen);
+      applyRoofChoice(d, chosen, { keepRate: true });
     } else {
       d.areaSqft = Math.round(Number(d.areaSqft || 0) + garageRoofSqFt(garage));
       window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -20369,6 +22046,6 @@ Reason: ${d.complaint}
     d.garage = null;
     d.roofLookup = { ...(d.roofLookup || {}), garage: null };
     const chosen = (d.roofLookup.options || []).find((o) => String(o.id) === String(d.roofLookup.chosenId)) || (d.roofLookup.options || [])[0];
-    if (chosen) applyRoofChoice(d, chosen);
+    if (chosen) applyRoofChoice(d, chosen, { keepRate: true });
     toast("Garage removed", "The job is back to the house on its own.", "info");
   });

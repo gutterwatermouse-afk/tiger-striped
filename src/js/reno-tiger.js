@@ -51,7 +51,7 @@
     if (look === "wave") file = "reno-boy-wave";
     else if (look === "think") file = "reno-boy-think";
     else if (look === "swing") file = "reno-swing";
-    return `<img class="reno-boy-img" src="./icons/${file}.webp?v=reno2" alt="" decoding="async">`;
+    return `<img class="reno-boy-img" src="./icons/${file}.webp?v=reno2" alt="" decoding="async" loading="lazy">`;
   }
 
   function renoTigerStyle() {
@@ -353,7 +353,7 @@
         <span class="reno-trade-glow" style="--reno-trade:${tint}99"></span>
         <div class="reno-trade-bits" aria-hidden="true">${renoBits(id)}</div>
         <div class="reno-trade-figure">
-          <img class="reno-boy-img" src="./icons/reno-trade-${id}.webp?v=trades1" alt="" width="480" height="760" decoding="async">
+          <img class="reno-boy-img" src="./icons/reno-trade-${id}.webp?v=trades1" alt="" width="480" height="760" decoding="async" loading="lazy">
         </div>
         <span class="reno-tiger-cheer"><b>${t.label}</b>${t.cheer}</span>
       </div>

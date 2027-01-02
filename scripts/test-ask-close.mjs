@@ -38,6 +38,18 @@ try {
   assert.ok(response, `No response from ${TARGET}`);
   assert.equal(response.status(), 200, `Expected 200 from ${TARGET}, got ${response.status()}`);
   await waitForApp(page);
+  await page.evaluate(() => {
+    const key = 'tsf-viking-demo-v1';
+    const state = JSON.parse(localStorage.getItem(key) || '{}');
+    state.role = 'admin';
+    state.auth = { ...(state.auth || {}), onboarded: true, signedOut: false, loginDue: false, email: 'ask-close@example.com' };
+    state.profile = { ...(state.profile || {}), email: 'ask-close@example.com', name: 'Ask Close Test' };
+    state.staffSession = '';
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await page.goto('about:blank');
+  await page.goto(TARGET, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await waitForApp(page);
 
   await openAsk(page);
   await page.locator('#ask-input').click();

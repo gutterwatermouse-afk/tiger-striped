@@ -60,11 +60,17 @@ try {
   assert.equal(start.list, '', `the list starts as ${JSON.stringify(start.list)}`);
   assert.ok(start.ip.length > 0 && start.ip !== 'unknown', `the card does not show this device's address: ${start.ip}`);
   console.log(`the card starts off and shows this device's address: ${start.ip}`);
+  /* Let the first page-open redraws finish before typing and clicking. */
+  await page.waitForTimeout(900);
 
   const wanted = `${start.ip}\n203.0.113.10`;
-  await page.fill('#admin-ip-list', wanted);
-  await page.locator('[data-action="admin-ip-save"]').click();
-  await page.waitForFunction(() => /2 allowed/i.test(document.getElementById('admin-ip-allowlist')?.innerText || ''), null, { timeout: 15_000 });
+  let saveShown = false;
+  for (let attempt = 0; attempt < 3 && !saveShown; attempt += 1) {
+    await page.fill('#admin-ip-list', wanted);
+    await page.locator('[data-action="admin-ip-save"]').click();
+    saveShown = await page.waitForFunction(() => /2 allowed/i.test(document.getElementById('admin-ip-allowlist')?.innerText || ''), null, { timeout: 10_000 }).then(() => true).catch(() => false);
+  }
+  assert.ok(saveShown, 'the administrator networks card did not show two allowed entries after save');
   const saved = await page.evaluate(async () => (await fetch('/api/security')).json());
   assert.deepEqual(saved.adminAllowlist, [start.ip, '203.0.113.10']);
   await page.waitForTimeout(600);

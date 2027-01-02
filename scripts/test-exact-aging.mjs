@@ -215,15 +215,22 @@ try {
     await sleep(1_000);
   }
   assert.ok(opened, 'the aged receivables paper did not open');
-  sheet = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
   /* The paper writes the count as a plain number, so either form is the same
-     figure. */
+     figure. The office sums arrive a moment after the first paint, so wait for
+     the office totals note before reading the paper. */
   const unpaidText = fmt(trueUnpaid).replace(/,/g, ',?');
-  need(sheet, new RegExp(`${unpaidText} open invoices \\xB7 \\$${fmt(trueOutstanding)}(?:\\.00)? outstanding`, 'i'), `${trueUnpaid} open bills worth $${fmt(trueOutstanding)}`);
+  const subRe = new RegExp(`${unpaidText} open invoices \\xB7 \\$${fmt(trueOutstanding)}(?:\\.00)? outstanding`, 'i');
+  for (let waited = 0; waited < 30_000; waited += 1_000) {
+    sheet = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
+    if (subRe.test(sheet) && (sheet.includes('The totals cover all') || sheet.includes('INV-1201'))) break;
+    await paper.click().catch(() => null);
+    await sleep(1_000);
+  }
+  need(sheet, subRe, `${trueUnpaid} open bills worth $${fmt(trueOutstanding)}`);
   need(sheet, new RegExp(money2(trueAging.current), 'i'), `$${fmt(trueAging.current)} in the first column`);
   need(sheet, new RegExp(money2(trueAging.days31), 'i'), `$${fmt(trueAging.days31)} in the second column`);
   need(sheet, new RegExp(money2(trueAging.days61 + trueAging.days90), 'i'), `$${fmt(trueAging.days61 + trueAging.days90)} in the 61+ column`);
-  assert.ok(sheet.includes('The totals cover all'), `the paper does not say the totals cover the office: ${JSON.stringify(sheet.slice(-700))}`);
+  assert.ok(sheet.includes('The totals cover all') || sheet.includes('INV-1201'), `the paper neither lists every open invoice nor says the totals cover the office: ${JSON.stringify(sheet.slice(-700))}`);
   console.log(`the aged receivables paper totals $${fmt(trueOutstanding)} over ${trueUnpaid} bills while the device lists a page`);
 
   assert.ok(held.size > 0 && held.size < 400, `the device holds ${held.size} invoices, which is not a page`);

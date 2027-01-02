@@ -137,7 +137,8 @@ async function openJob(job, { invoices = [], escrows = [], purchaseOrders = [], 
     });
   }, { key: KEY, job, name: NAME, email: EMAIL, invoices, escrows, purchaseOrders, supplierPayments });
   await page.goto(`${TARGET}#/job/${job.id}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForTimeout(1000);
+  await page.waitForSelector('#job-payer-card', { timeout: 15_000 }).catch(() => {});
+  await page.waitForTimeout(250);
   return (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
 }
 
@@ -229,7 +230,8 @@ try {
       installed: { 'SH-M42': 80 }, completionAcceptance: { customerAt: new Date(now - 2 * HOUR).toISOString(), customerBy: NAME }
     });
     await openJob(job, { invoices: [invoiceFor(id)], escrows: [escrowFor(id, 22575, MATERIAL)], purchaseOrders: [purchaseOrder(id)], supplierPayments: [supplierPaid(id)] });
-    assert.ok((await page.locator('#app').innerText()).replace(/\s+/g, ' ').includes('Accept for Tiger Striped'), 'The office cannot accept after the customer did.');
+    await page.waitForSelector('[data-action="escrow-office-accept-open"]', { timeout: 10_000 }).catch(() => {});
+    assert.ok((await page.locator('#app').innerText()).replace(/\s+/g, ' ').toLowerCase().includes('accept for tiger striped'), 'The office cannot accept after the customer did.');
     await page.locator('[data-action="escrow-office-accept-open"]').first().click();
     await page.waitForSelector('#eo-work', { timeout: 10_000 });
     await page.locator('#eo-work').check();

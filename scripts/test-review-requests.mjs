@@ -242,17 +242,28 @@ try {
   await office.waitForSelector('form[data-action="signin-submit"]', { timeout: 15000 });
   await office.waitForTimeout(400);
   await office.locator('[data-action="signin-role"][data-id="admin"]').click();
-  await office.fill('#si-email', OWNER);
-  await office.fill('#si-password', PASSWORD);
-  await office.locator('form[data-action="signin-submit"] button[type="submit"]').click();
-  await office.waitForFunction(({ key, email }) => {
-    try {
-      const state = JSON.parse(localStorage.getItem(key) || '{}');
-      return String(state.auth?.email || '').toLowerCase() === email && state.auth?.signedOut === false;
-    } catch (err) {
-      return false;
-    }
-  }, { key: 'tsf-viking-demo-v1', email: OWNER.toLowerCase() }, { timeout: 15000 });
+  await office.waitForTimeout(300);
+  await office.evaluate(({ email, password }) => {
+    const em = document.querySelector('#si-email');
+    const pw = document.querySelector('#si-password');
+    if (em) { em.value = email; em.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (pw) { pw.value = password; pw.dispatchEvent(new Event('input', { bubbles: true })); }
+    const btn = document.querySelector('form[data-action="signin-submit"] button[type="submit"]');
+    if (btn) btn.click();
+  }, { email: OWNER, password: PASSWORD });
+  let signedInUi = false;
+  for (let i = 0; i < 50 && !signedInUi; i += 1) {
+    await office.waitForTimeout(300);
+    signedInUi = await office.evaluate(({ key, email }) => {
+      try {
+        const state = JSON.parse(localStorage.getItem(key) || '{}');
+        return String(state.auth?.email || '').toLowerCase() === email && state.auth?.signedOut === false;
+      } catch (err) {
+        return false;
+      }
+    }, { key: 'tsf-viking-demo-v1', email: OWNER.toLowerCase() });
+  }
+  assert.ok(signedInUi, 'the office login did not finish');
   await office.waitForTimeout(1400);
   /* The job list loads first, so the workspace with its jobs is on the page
      before a job is opened. */
@@ -277,7 +288,12 @@ try {
 
   // Company details carries the Google review link field and saves it.
   await office.goto(`${APP}/#/admin-edit/company`, { waitUntil: 'domcontentloaded' });
-  await office.waitForSelector('#ae-owner-review', { timeout: 15000 });
+  await office.waitForTimeout(1500);
+  for (let i = 0; i < 40; i += 1) {
+    if (await office.evaluate(() => Boolean(document.querySelector('#ae-owner-review')))) break;
+    await office.waitForTimeout(300);
+  }
+  assert.ok(await office.evaluate(() => Boolean(document.querySelector('#ae-owner-review'))), 'Company details did not open.');
   assert.equal(await office.inputValue('#ae-owner-review'), REVIEW_LINK, 'Company details must show the saved Google review link.');
   const newLink = REVIEW_LINK + '?office=1';
   await office.fill('#ae-owner-review', newLink);

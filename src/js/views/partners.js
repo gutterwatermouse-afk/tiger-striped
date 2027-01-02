@@ -148,7 +148,8 @@ Every Tiger Striped job is measured, priced and bid in the same system. ${c.comp
     const mainRevenue = mains.filter(billable).reduce((n4, c) => n4 + partnerFee(c), 0);
     const listedRevenue = listed.filter(billable).reduce((n4, c) => n4 + partnerFee(c), 0);
     const outsideRevenue = outside.length * OUTSIDE_PARTNER_FEE;
-    const salesRevenue = (r.salesStaff || []).filter((x) => x && x.subscription !== "trial" && !x.trial).length * (r.subscriptions?.perSalesSeat || SALES_SEAT);
+    const salesTeamCount = (r.salesStaff || []).filter((x) => x && x.subscription !== "trial" && !x.trial).length;
+    const salesRevenue = salesTeamCount ? (typeof salesSubscriptionFee === "function" ? salesSubscriptionFee(salesTeamCount) : salesTeamCount * SALES_SEAT) : 0;
     const totalRevenue = round2(mainRevenue + listedRevenue + outsideRevenue + salesRevenue);
     /* The office counts every partner it holds, so these counts are exact on a
        device that has read only a page of them. */
@@ -165,7 +166,7 @@ Every Tiger Striped job is measured, priced and bid in the same system. ${c.comp
         <div>
           <div class="flex gap8 mb6">${badge("Admin only", "tiger")}${badge("Partners portal", "viking")}${badge(`${MAIN_PARTNERS_PER_TRADE} main partners per trade`, "tiger")}</div>
           <h1>Partners portal</h1>
-          <div class="lede">Appoint up to ${MAIN_PARTNERS_PER_TRADE} main partners in each of the sixteen trades. A main partner gets a full written page and a place in every Tiger Striped advertising surface. The listed partners below keep their standard ${money(SUB_PER_SEAT)} subscription and their rating. Outside-the-trades partners carry the same ${money(OUTSIDE_PARTNER_FEE)} advertising fee as a main partner.</div>
+          <div class="lede">Appoint up to ${MAIN_PARTNERS_PER_TRADE} main partners in each of the sixteen trades. A main partner gets a full written page and a place in every Tiger Striped advertising surface. The listed partners below keep their crew seat plan (1 seat ${money(SUB_PER_SEAT)} for up to 4 workers, 2 seats ${money(typeof PARTNER_TWO_SEAT_FEE === "number" ? PARTNER_TWO_SEAT_FEE : 800)} for up to 8 workers, or the 3+ seat package at ${money(typeof PARTNER_PACKAGE_FEE === "number" ? PARTNER_PACKAGE_FEE : 2500)} for 12+ workers) and their rating. Outside-the-trades partners carry the same ${money(OUTSIDE_PARTNER_FEE)} advertising fee as a main partner.</div>
         </div>
         <div class="actions">
           <button class="btn primary" type="button" data-action="main-partner-appoint">${icon("plus")}Appoint main partner</button>
@@ -176,7 +177,7 @@ Every Tiger Striped job is measured, priced and bid in the same system. ${c.comp
 
       <div class="grid g4 mb18">
         ${stat({ k: "Main partners", v: String(officeMain), s: `${openTrades.length} trade${openTrades.length === 1 ? "" : "s"} still open`, tone: "accent" })}
-        ${stat({ k: "Listed partners", v: String(officeListed), s: `${money(SUB_PER_SEAT)}/mo each` })}
+        ${stat({ k: "Listed partners", v: String(officeListed), s: `${money(listedRevenue)}/mo total` })}
         ${stat({ k: "Outside partners", v: String(outside.length), s: `${money(OUTSIDE_PARTNER_FEE)}/mo each` })}
         ${stat({ k: "Advertising + sales MRR", v: money(totalRevenue), s: "Main + listed + outside + sales" })}
       </div>
@@ -208,8 +209,8 @@ Every Tiger Striped job is measured, priced and bid in the same system. ${c.comp
       </div>
 
       <div class="card" id="listed-partners-section">
-        <div class="card-head"><h3>Listed partners \u2014 subscription users</h3><div class="right">${badge(`${listed.length} listed`, "viking")}${badge(`${money(SUB_PER_SEAT)}/mo`, "muted")}</div></div>
-        <div class="small muted mb14">Every contractor on the standard subscription appears here with their rating. A listed partner can be appointed to the main tier from this list; the office writes the page and chooses the trade.</div>
+        <div class="card-head"><h3>Listed partners \u2014 crew seat plans</h3><div class="right">${badge(`${listed.length} listed`, "viking")}${badge(`${money(SUB_PER_SEAT)} / ${money(typeof PARTNER_TWO_SEAT_FEE === "number" ? PARTNER_TWO_SEAT_FEE : 800)} / ${money(typeof PARTNER_PACKAGE_FEE === "number" ? PARTNER_PACKAGE_FEE : 2500)}`, "muted")}</div></div>
+        <div class="small muted mb14">Every contractor on a partner crew seat plan appears here with their rating. A listed partner can be appointed to the main tier from this list; the office writes the page and chooses the trade.</div>
         ${listed.length ? `<div class="tbl-wrap"><table class="tbl compact"><thead><tr><th>Partner</th><th>Trade</th><th class="r">Rating</th><th>City</th><th class="r">Plan</th><th></th></tr></thead><tbody>
           ${listed.map((c) => {
         const trade = tradeFor(c);
@@ -220,12 +221,12 @@ Every Tiger Striped job is measured, priced and bid in the same system. ${c.comp
               <td>${badge(tradeName2(trade), "muted")}</td>
               <td class="r num" style="font-weight:700;color:var(--tiger)">${rating2}\u2605</td>
               <td class="small">${esc(c.city || "Alberta")}</td>
-              <td class="r num">${money(SUB_PER_SEAT)}/mo</td>
+              <td class="r num">${money(partnerFee(c))}/mo<div class="tiny dim">${esc(typeof partnerSeatPlanText === "function" ? partnerSeatPlanText(c) : seatCountForContractor(c) + " seats")}</div></td>
               <td class="r"><button class="btn xs ${full ? "ghost" : "primary"}" type="button" data-action="main-partner-appoint" data-id="${esc(c.id)}" ${full ? 'disabled title="Both places are filled in this trade"' : ""}>${icon("star")}${full ? "Trade full" : "Appoint"}</button></td>
             </tr>`;
       }).join("")}
-        </tbody></table></div>` : emptyState("No listed partners yet", "A contractor appears here as soon as they are on the standard partner subscription.")}
-        <div class="tiny dim mt10">A main partner is billed ${money(MAIN_PARTNER_FEE)} a month; the listed-partner fee is ${money(SUB_PER_SEAT)} a month. Both are one subscription per contractor for one crew.</div>
+        </tbody></table></div>` : emptyState("No listed partners yet", "A contractor appears here as soon as they are on a partner crew seat plan: 1 seat $400, 2 seats $800, or the 3+ seat package at $2,500.")}
+        <div class="tiny dim mt10">A main partner is billed ${money(MAIN_PARTNER_FEE)} a month for the advertising appointment, separate from the crew seat plan. Listed partner crew seats are 1 seat ${money(SUB_PER_SEAT)} (up to 4 workers), 2 seats ${money(typeof PARTNER_TWO_SEAT_FEE === "number" ? PARTNER_TWO_SEAT_FEE : 800)} (up to 8 workers), or 3+ seats ${money(typeof PARTNER_PACKAGE_FEE === "number" ? PARTNER_PACKAGE_FEE : 2500)} (12+ workers and crews of 9 to 11).</div>
       </div>
     `
     };
@@ -470,7 +471,7 @@ Every Tiger Striped job is measured, priced and bid in the same system. ${c.comp
         action: "main-partner-revoke-confirm",
         submitLabel: "Revoke main partner",
         danger: true,
-        body: `<input type="hidden" id="mp-revoke-id" value="${esc(c.id)}"><div class="note">This removes ${esc(c.company || c.name)} from the main-partner section and the advertising strip. Their public page stops opening for the public. Their standard ${money(SUB_PER_SEAT)} listed-partner subscription resumes and the ${tradeName2(tradeFor(c))} place opens for another contractor.</div>`
+        body: `<input type="hidden" id="mp-revoke-id" value="${esc(c.id)}"><div class="note">This removes ${esc(c.company || c.name)} from the main-partner section and the advertising strip. Their public page stops opening for the public. Their listed-partner crew seat plan resumes (1 seat ${money(SUB_PER_SEAT)} for up to 4 workers, 2 seats ${money(typeof PARTNER_TWO_SEAT_FEE === "number" ? PARTNER_TWO_SEAT_FEE : 800)} for up to 8 workers, or the 3+ seat package at ${money(typeof PARTNER_PACKAGE_FEE === "number" ? PARTNER_PACKAGE_FEE : 2500)} for 12+ workers) and the ${tradeName2(tradeFor(c))} place opens for another contractor.</div>`
       });
     },
     "main-partner-revoke-confirm": () => {

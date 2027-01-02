@@ -63,11 +63,11 @@ try {
   await page.locator('#ad-next-btn').click();
   await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'creative', null, { timeout: 10000 });
   await page.setInputFiles('#ad-video', { name: 'roof-ad.webm', mimeType: 'video/webm', buffer: WEBM });
-  await page.waitForFunction(() => (document.getElementById('ad-video-data')?.value || '').startsWith('data:video/webm'), null, { timeout: 15000 });
-  await page.locator('#ad-video-poster-btn').scrollIntoViewIfNeeded();
-  await page.locator('#ad-video-poster-btn').click();
-  await page.waitForSelector('#modal-root .modal #ad-poster-grid', { timeout: 10000 });
-  await page.waitForFunction(() => Number(document.getElementById('ad-poster-grid')?.dataset.count || 0) >= 1, null, { timeout: 15000 });
+  for (let i = 0; i < 80; i += 1) { if ((await page.evaluate(() => document.getElementById('ad-video-data')?.value || '')).startsWith('data:video/webm')) break; await page.waitForTimeout(250); }
+  await page.waitForSelector('#ad-video-poster-btn', { state: 'visible', timeout: 15000 });
+  await page.evaluate(() => document.getElementById('ad-video-poster-btn')?.click());
+  await page.waitForSelector('#modal-root .modal #ad-poster-grid', { timeout: 30000 });
+  await page.waitForFunction(() => Number(document.getElementById('ad-poster-grid')?.dataset.count || 0) >= 1, null, { timeout: 30000 });
   await page.waitForTimeout(300);
   const picker = await page.evaluate(() => {
     const modal = document.querySelector('#modal-root .modal');
@@ -140,10 +140,10 @@ try {
   await page.setInputFiles('#ad-video', { name: 'dark-ad.webm', mimeType: 'video/webm', buffer: Buffer.from(darkB64, 'base64') });
   await page.waitForFunction((old) => { const v = document.getElementById('ad-video-data')?.value || ''; return v.startsWith('data:video/webm') && v !== old; }, picked.data, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(400);
-  await page.locator('#ad-video-poster-btn').scrollIntoViewIfNeeded();
-  await page.locator('#ad-video-poster-btn').click();
-  await page.waitForSelector('#modal-root .modal #ad-poster-grid', { timeout: 10000 });
-  await page.waitForFunction(() => Number(document.getElementById('ad-poster-grid')?.dataset.count || 0) >= 1, null, { timeout: 15000 });
+  await page.waitForSelector('#ad-video-poster-btn', { state: 'visible', timeout: 15000 });
+  await page.evaluate(() => document.getElementById('ad-video-poster-btn')?.click());
+  await page.waitForSelector('#modal-root .modal #ad-poster-grid', { timeout: 30000 });
+  await page.waitForFunction(() => Number(document.getElementById('ad-poster-grid')?.dataset.count || 0) >= 1, null, { timeout: 30000 });
   await page.waitForTimeout(300);
   const darkPicker = await page.evaluate(() => {
     const grid = document.getElementById('ad-poster-grid');

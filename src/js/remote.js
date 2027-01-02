@@ -8,10 +8,10 @@
     sso: null,
     checked: false
   };
-  var request = async (path, { method = "GET", body } = {}) => {
+  var request = async (path, { method = "GET", body, timeout = TIMEOUT } = {}) => {
     if (noServiceOn()) return { status: 0, data: { ok: false, error: "offline" } };
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT);
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const res = await fetch(`/api${path}`, {
         method,
@@ -128,7 +128,9 @@
   async function login(email, password, code = "", kind = "") {
     let answer = null;
     for (let attempt = 0; attempt <= SIGNIN_BUSY_WAITS.length; attempt += 1) {
-      answer = await request("/login", { method: "POST", body: { email, password, code, ...(kind ? { kind } : {}) } });
+      /* tb910: a slow office can take longer than 12 seconds to check a sign-in;
+         wait up to a minute before treating it as busy. */
+      answer = await request("/login", { method: "POST", body: { email, password, code, ...(kind ? { kind } : {}) }, timeout: 6e4 });
       if (answer.status === 200 && answer.data?.ok) {
         clearSessionCache();
         adopt(answer.data);
@@ -153,7 +155,7 @@
   }
   /* The second step of a sign-in for an account with two-factor on. */
   async function twoFactorLogin(pending, code) {
-    const { status: status2, data } = await request("/login/2fa", { method: "POST", body: { pending, code } });
+    const { status: status2, data } = await request("/login/2fa", { method: "POST", body: { pending, code }, timeout: 6e4 });
     if (status2 === 200 && data?.ok) {
       clearSessionCache();
       adopt(data);
@@ -322,6 +324,7 @@
       /* Whether the two-factor keys on this office are sealed. The owner sees it
          on the review screen, so the security page does not have to guess. */
       remote.accessReviewSealed = Boolean(data.sealed);
+      remote.accessReviewTotals = data.totals && typeof data.totals === "object" ? data.totals : null;
       return data.people || [];
     }
     return null;
@@ -378,12 +381,182 @@
     if (status2 === 200 && data?.ok) return { ok: true, ...data };
     return { ok: false, status: status2, error: data?.error || "The off-site copy could not be restored." };
   }
+  /* Bulk import: the dry run plans both files without writing, and the import
+     sends the same files with the dry-run token. Large files get two minutes. */
+  async function bulkImportPreview(customersCsv, jobsCsv) {
+    const { status: status2, data } = await request("/bulk-import/preview", {
+      method: "POST",
+      body: { customersCsv: String(customersCsv || ""), jobsCsv: String(jobsCsv || "") },
+      timeout: 12e4,
+    });
+    if (status2 === 200 && data?.ok) return { ok: true, preview: data.preview || null };
+    return { ok: false, status: status2, error: data?.error || "The dry run could not be read." };
+  }
+  async function bulkImportCommit(customersCsv, jobsCsv, token) {
+    const { status: status2, data } = await request("/bulk-import/commit", {
+      method: "POST",
+      body: { customersCsv: String(customersCsv || ""), jobsCsv: String(jobsCsv || ""), token: String(token || "") },
+      timeout: 12e4,
+    });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "The import did not finish." };
+  }
+  /* API keys and webhooks, for the owner only. */
+  async function apiKeysGet() {
+    const { status: status2, data } = await request("/api-keys");
+    if (status2 === 200 && data?.ok) return { ok: true, keys: data.keys || [] };
+    return { ok: false, status: status2, error: data?.error || "Could not read the API keys." };
+  }
+  async function apiKeyCreate(name) {
+    const { status: status2, data } = await request("/api-keys", { method: "POST", body: { name: String(name || "") } });
+    if (status2 === 200 || status2 === 201) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not create the API key." };
+  }
+  async function apiKeyRevoke(id) {
+    const { status: status2, data } = await request("/api-keys/revoke", { method: "POST", body: { id: String(id || "") } });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not revoke the API key." };
+  }
+  async function webhooksGet() {
+    const { status: status2, data } = await request("/webhooks");
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not read the webhooks." };
+  }
+  async function webhookSave(event, url, rotate) {
+    const { status: status2, data } = await request("/webhooks", {
+      method: "POST",
+      body: { event: String(event || ""), url: String(url || ""), rotate: rotate === true },
+    });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the webhook." };
+  }
+  /* Custom fields for jobs and customers: read the definitions, save one as an
+     administrator, retire or restore it. */
+  async function customFieldsGet() {
+    const { status: status2, data } = await request("/custom-fields");
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not read the custom fields." };
+  }
+  async function customFieldSave(input) {
+    const { status: status2, data } = await request("/custom-fields", { method: "POST", body: input || {} });
+    if (status2 === 200 || status2 === 201) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the custom field." };
+  }
+  async function customFieldRetire(id) {
+    const { status: status2, data } = await request("/custom-fields", { method: "POST", body: { action: "retire", id: String(id || "") } });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not retire the custom field." };
+  }
+  async function customFieldRestore(id) {
+    const { status: status2, data } = await request("/custom-fields", { method: "POST", body: { action: "restore", id: String(id || "") } });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not restore the custom field." };
+  }
+  /* Invoice approvals: read the rule and the requests; an administrator sets
+     the rule and approves or rejects an invoice waiting for a yes. */
+  async function approvalsGet() {
+    const { status: status2, data } = await request("/approvals");
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not read the invoice approvals." };
+  }
+  async function approvalRuleSave(input) {
+    const { status: status2, data } = await request("/approvals", {
+      method: "POST",
+      body: { action: "rule", enabled: input?.enabled === true, threshold: Number(input?.threshold) },
+    });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the approval rule." };
+  }
+  async function approvalDecide(action, id, note) {
+    const { status: status2, data } = await request("/approvals", {
+      method: "POST",
+      body: { action: String(action || "approve"), id: String(id || ""), note: String(note || "") },
+    });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save that approval decision." };
+  }
   /* The error list and its weekly summary, for the owner: what broke on a
      device, counted, and how the last seven days compare with the week before. */
   async function errorList() {
     const { status: status2, data } = await request("/errors");
     if (status2 === 200 && data?.ok) return { errors: data.errors || [], summary: data.summary || null };
     return null;
+  }
+  /* Record a vendor list review as an administrator. The office returns the
+     refreshed list so the public page shows the new date and status at once. */
+  async function vendorReviewSave(id, status, note) {
+    const { status: status2, data } = await request("/vendors/review", {
+      method: "POST",
+      body: { id: String(id || ""), status: String(status || ""), note: String(note || "") },
+    });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the vendor review." };
+  }
+  /* Record a dependency check as an administrator. The office returns the
+     refreshed watch data so the public page shows the new check at once. */
+  async function dependencyCheckSave(counts, note) {
+    const body = {
+      critical: counts && counts.critical,
+      high: counts && counts.high,
+      moderate: counts && counts.moderate,
+      low: counts && counts.low,
+      note: String(note || ""),
+    };
+    const { status: status2, data } = await request("/dependencies/check", { method: "POST", body });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the dependency check." };
+  }
+  /* Sign the yearly PCI answer as an administrator. The office returns the
+     refreshed answer so the public page shows the sign-off at once. */
+  async function pciSignSave(year, signedBy, letterRef, confirmed) {
+    const body = {
+      year,
+      signedBy: String(signedBy || ""),
+      letterRef: String(letterRef || ""),
+      confirmed: confirmed === true,
+    };
+    const { status: status2, data } = await request("/pci/sign", { method: "POST", body });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the PCI sign-off." };
+  }
+  /* Sign the yearly review of the GDPR and PIPEDA pack as an administrator.
+     The office returns the refreshed pack so the public page shows it at once. */
+  async function gdprSignSave(year, signedBy, lawyerNote, confirmed) {
+    const body = {
+      year,
+      signedBy: String(signedBy || ""),
+      lawyerNote: String(lawyerNote || ""),
+      confirmed: confirmed === true,
+    };
+    const { status: status2, data } = await request("/gdpr/sign", { method: "POST", body });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the pack review." };
+  }
+  /* Sign one written policy as an administrator. The office returns the
+     refreshed policy list so the page shows the signature at once. */
+  async function policySignSave(policyId, year, signedBy, note, confirmed) {
+    const body = {
+      policyId: String(policyId || ""),
+      year,
+      signedBy: String(signedBy || ""),
+      note: String(note || ""),
+      confirmed: confirmed === true,
+    };
+    const { status: status2, data } = await request("/policies/sign", { method: "POST", body });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the policy signature." };
+  }
+  /* Record the HIPAA decision as an administrator. */
+  async function hipaaRecordSave(decision, signedBy, note, confirmed) {
+    const body = {
+      decision: String(decision || "no"),
+      signedBy: String(signedBy || ""),
+      note: String(note || ""),
+      confirmed: confirmed === true,
+    };
+    const { status: status2, data } = await request("/policies/hipaa", { method: "POST", body });
+    if (status2 === 200 && data?.ok) return { ok: true, ...data };
+    return { ok: false, status: status2, error: data?.error || "Could not save the HIPAA decision." };
   }
   /* The office checks itself: save, backup, trail, faults, sign-ins, space. */
   async function monitorRead() {

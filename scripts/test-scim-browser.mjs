@@ -56,6 +56,7 @@ try {
   await page.goto(`${LOCAL}/#/access-review`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#scim-config', { timeout: 20_000 });
   await page.waitForFunction(() => /accounts on file/i.test(document.getElementById('app')?.innerText || ''), null, { timeout: 20_000 });
+  await page.waitForLoadState('networkidle');
   await page.waitForTimeout(300);
   const before = await page.evaluate(() => ({
     enabled: document.getElementById('scim-enabled')?.checked,
@@ -79,6 +80,8 @@ try {
   assert.equal(afterToken.hasToken, true, 'token was not saved');
   assert.ok(!JSON.stringify(afterToken).includes(token), 'token came back from the settings route');
 
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
   await page.check('#scim-enabled');
   const saveResponse = page.waitForResponse((res) => res.url().includes('/api/scim/config') && res.request().method() === 'POST', { timeout: 15_000 });
   await page.locator('[data-action="scim-config-save"]').click();
@@ -118,6 +121,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#scim-config', { timeout: 20_000 });
+  await page.waitForLoadState('networkidle');
   await page.waitForFunction((email) => (document.getElementById('app')?.innerText || '').includes(email), SCIM_PERSON, { timeout: 20_000 });
   const afterReload = await page.evaluate((email) => ({
     tokenShown: Boolean(document.getElementById('scim-new-token')),

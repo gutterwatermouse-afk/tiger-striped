@@ -353,7 +353,7 @@
     <figure class="r3d-mascot">
       <picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="./photos/3d-maker-tiger-still.svg">
-        <img src="./photos/3d-maker-tiger.svg" width="440" height="240" alt="A tiger holds a drafting pen in its mouth and draws a house roof blueprint on the drafting table" decoding="async">
+        <img src="./photos/3d-maker-tiger.svg" width="440" height="240" alt="A tiger holds a drafting pen in its mouth and draws a house roof blueprint on the drafting table" decoding="async" loading="lazy">
       </picture>
     </figure>
   </div>`;

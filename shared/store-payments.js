@@ -19,6 +19,8 @@ export function createStorePayments(env = {}) {
   const AD_TIER_TOTAL = 2625;
   const AD_TIER_CENTS = 262500;
   const AD_TIER_DAYS = 365;
+  const MARKET_BID_CENTS = 525;
+  const BUYBACK_FEE_CENTS = 10500;
 
   const status = () => ({
     ok: true,
@@ -308,5 +310,166 @@ export function createStorePayments(env = {}) {
     }
   };
 
-  return { status, start, adTierStatus, startAdTier, verifyAdTier, adTierSession, verifyWebhookSignature, verifyPaymentIntent, buybackPayout };
+  /* Tiger Market money bid fee: a fixed server price of $5.25 CAD ($5.00 +
+     5% GST). Stripe receives the listing and the bidder's login in metadata,
+     so the return check can prove the payment belongs to the signed-in bidder. */
+  const startMarketBid = async ({ listingId, listingTitle, email, origin }) => {
+    if (!stripeKey) return { ok: false, error: 'Stripe is not set up yet.' };
+    const id = String(listingId || '').trim();
+    if (!/^[A-Za-z0-9_-]{2,80}$/.test(id)) return { ok: false, error: 'The market listing is missing.' };
+    const base = String(origin || '').replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(base)) return { ok: false, error: 'The return address is not valid.' };
+    const title = (String(listingTitle || '').trim() || 'Tiger Market item').slice(0, 80);
+    const form = new URLSearchParams();
+    form.set('mode', 'payment');
+    form.set('success_url', `${base}/#/market?marketpaid=stripe&session_id={CHECKOUT_SESSION_ID}`);
+    form.set('cancel_url', `${base}/#/market?marketcancel=stripe`);
+    form.set('client_reference_id', id);
+    if (email) form.set('customer_email', String(email).slice(0, 160));
+    form.set('line_items[0][price_data][product_data][name]', `Tiger Market money bid fee — ${title}`.slice(0, 200));
+    form.set('line_items[0][price_data][currency]', 'cad');
+    form.set('line_items[0][price_data][unit_amount]', String(MARKET_BID_CENTS));
+    form.set('line_items[0][quantity]', '1');
+    form.set('metadata[kind]', 'market_bid');
+    form.set('metadata[listingId]', id.slice(0, 80));
+    form.set('metadata[bidderEmail]', String(email || '').toLowerCase().slice(0, 160));
+    try {
+      const res = await fetch(`${stripeBase}/v1/checkout/sessions`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${stripeKey}`,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) return { ok: false, error: data?.error?.message || `Stripe replied ${res.status}.` };
+      return { ok: true, url: data.url, id: data.id || '' };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  };
+
+  const marketBidSession = (data) => {
+    const raw = data && typeof data === 'object' ? data : {};
+    if (String(raw.payment_status || '') !== 'paid') return { ok: false, error: 'Stripe has not marked this payment as paid.' };
+    if (String(raw.status || '') !== 'complete') return { ok: false, error: 'Stripe has not completed this checkout.' };
+    const meta = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {};
+    if (String(meta.kind || '') !== 'market_bid') return { ok: false, error: 'That Stripe payment is not for a Tiger Market bid fee.' };
+    if (Number(raw.amount_total) !== MARKET_BID_CENTS || String(raw.currency || '').toLowerCase() !== 'cad') {
+      return { ok: false, error: 'The Stripe payment amount does not match the money bid fee.' };
+    }
+    const id = String(raw.id || '').trim();
+    if (!/^cs_[A-Za-z0-9_]{6,200}$/.test(id)) return { ok: false, error: 'The Stripe payment reference is not valid.' };
+    const listingId = String(meta.listingId || '').trim();
+    const bidderEmail = String(meta.bidderEmail || '').toLowerCase();
+    if (!/^[A-Za-z0-9_-]{2,80}$/.test(listingId) || !bidderEmail) return { ok: false, error: 'The Stripe payment is missing the listing or bidder.' };
+    return {
+      ok: true,
+      session: {
+        id,
+        paymentIntent: String(raw.payment_intent || ''),
+        paidAt: raw.created ? new Date(Number(raw.created) * 1000).toISOString() : new Date().toISOString(),
+        amountTotal: Number(raw.amount_total) || MARKET_BID_CENTS,
+        currency: 'cad',
+        listingId,
+        bidderEmail,
+      },
+    };
+  };
+
+  const verifyMarketBid = async ({ sessionId }) => {
+    if (!stripeKey) return { ok: false, error: 'Stripe is not set up yet.' };
+    const id = String(sessionId || '').trim();
+    if (!/^cs_[A-Za-z0-9_]{6,200}$/.test(id)) return { ok: false, error: 'The Stripe payment reference is not valid.' };
+    try {
+      const res = await fetch(`${stripeBase}/v1/checkout/sessions/${encodeURIComponent(id)}`, {
+        headers: { authorization: `Bearer ${stripeKey}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data?.error?.message || `Stripe replied ${res.status}.` };
+      return marketBidSession({ ...data, id: data.id || id });
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  };
+
+  /* Material Buy Back delivery fee: the partner pays Tiger Striped the flat
+     $100 + $5 GST = $105 only after Tiger Striped accepts the material. */
+  const startBuybackFee = async ({ requestId, email, origin }) => {
+    if (!stripeKey) return { ok: false, error: 'Stripe is not set up yet.' };
+    const id = String(requestId || '').trim();
+    if (!/^MBB-[0-9]{4,}$/.test(id)) return { ok: false, error: 'The buy-back request number is missing.' };
+    const base = String(origin || '').replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(base)) return { ok: false, error: 'The return address is not valid.' };
+    const form = new URLSearchParams();
+    form.set('mode', 'payment');
+    form.set('success_url', `${base}/#/material-buyback?mbbfee=paid&request=${encodeURIComponent(id)}&session_id={CHECKOUT_SESSION_ID}`);
+    form.set('cancel_url', `${base}/#/material-buyback?mbbfee=cancel&request=${encodeURIComponent(id)}`);
+    form.set('client_reference_id', id);
+    if (email) form.set('customer_email', String(email).slice(0, 160));
+    form.set('line_items[0][price_data][product_data][name]', `Material Buy Back delivery fee · ${id} · $100 + $5 GST`.slice(0, 200));
+    form.set('line_items[0][price_data][currency]', 'cad');
+    form.set('line_items[0][price_data][unit_amount]', String(BUYBACK_FEE_CENTS));
+    form.set('line_items[0][quantity]', '1');
+    form.set('metadata[kind]', 'material_buyback_fee');
+    form.set('metadata[requestId]', id);
+    form.set('metadata[partnerEmail]', String(email || '').toLowerCase().slice(0, 160));
+    try {
+      const res = await fetch(`${stripeBase}/v1/checkout/sessions`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${stripeKey}`,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) return { ok: false, error: data?.error?.message || `Stripe replied ${res.status}.` };
+      return { ok: true, url: data.url, id: String(data.id || '') };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  };
+
+  const buybackFeeSession = (data) => {
+    const raw = data && typeof data === 'object' ? data : {};
+    if (String(raw.payment_status || '') !== 'paid') return { ok: false, error: 'Stripe has not marked this payment as paid.' };
+    if (String(raw.status || '') !== 'complete') return { ok: false, error: 'Stripe has not completed this checkout.' };
+    const meta = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {};
+    if (String(meta.kind || '') !== 'material_buyback_fee') return { ok: false, error: 'That payment is not a Material Buy Back delivery fee.' };
+    const requestId = String(meta.requestId || '').trim();
+    if (!requestId) return { ok: false, error: 'That payment is missing the buy-back request number.' };
+    const amountTotal = Number(raw.amount_total) || 0;
+    if (String(raw.currency || '').toLowerCase() !== 'cad' || amountTotal < BUYBACK_FEE_CENTS) return { ok: false, error: 'That payment is less than the $105 delivery fee.' };
+    return {
+      ok: true,
+      session: {
+        id: String(raw.id || ''),
+        paymentIntent: String(raw.payment_intent || ''),
+        paidAt: raw.created ? new Date(Number(raw.created) * 1000).toISOString() : new Date().toISOString(),
+        amountTotal,
+        currency: 'cad',
+        requestId,
+      },
+    };
+  };
+
+  const verifyBuybackFee = async ({ sessionId }) => {
+    if (!stripeKey) return { ok: false, error: 'Stripe is not set up yet.' };
+    const id = String(sessionId || '').trim();
+    if (!/^cs_[A-Za-z0-9_]{6,200}$/.test(id)) return { ok: false, error: 'The Stripe payment reference is not valid.' };
+    try {
+      const res = await fetch(`${stripeBase}/v1/checkout/sessions/${encodeURIComponent(id)}`, {
+        headers: { authorization: `Bearer ${stripeKey}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data?.error?.message || `Stripe replied ${res.status}.` };
+      return buybackFeeSession({ ...data, id: data.id || id });
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  };
+
+  return { status, start, adTierStatus, startAdTier, verifyAdTier, adTierSession, verifyWebhookSignature, verifyPaymentIntent, buybackPayout, startBuybackFee, buybackFeeSession, verifyBuybackFee, startMarketBid, marketBidSession, verifyMarketBid };
 }

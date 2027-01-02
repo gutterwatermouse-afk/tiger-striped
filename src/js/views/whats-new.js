@@ -3,6 +3,852 @@
      each card keeps only what changed and which build shipped it. */
   var WHATS_NEW_BUILDS = [
   {
+    id: "tb972",
+    date: "Jan 1",
+    year: 2027,
+    title: "Accessibility statement and first WCAG 2.2 AA pass: skip link, focus ring and keyboard switches",
+    summary: "A new public Accessibility statement says what works today, the honest gaps and how to get help. Every app page now starts with a skip link to the main content, shows a clear focus ring on controls, and the display switches on Support have a name, a switch role and turn on with Space or Enter. No outside accessibility audit has been done and the page does not claim full conformance.",
+    points: [
+      "Public Accessibility statement: #/accessibility names WCAG 2.2 AA as the target and lists six things that work today, seven honest gaps and how to get help by office line, email or TTY/relay. The gaps name the missing independent audit and VPAT, no recorded manual screen reader test, canvas and drag limits, unchecked tables and contrast, and older controls without clear names. It links Support, Trust and the Change log and prints from the page. It is public and read-only, reads no customer record, and says plainly that no outside accessibility audit has been done.",
+      "Skip to main content: every app page starts with a skip link that is the first stop on Tab, is visible when focused and fits a phone screen. Enter moves focus to the main landmark without changing the page address. The sidebar navigation carries a Main navigation label and each page keeps one main heading.",
+      "Visible focus ring: links, buttons, inputs, selects, textareas, summaries and switches show a 3 pixel focus outline when reached by keyboard, including the high contrast setting. The main content does not draw a ring when the skip link lands on it.",
+      "Display switches on Support: the Accessibility switches now have a name for assistive technology, a switch role, an on/off state and keyboard focus. Space or Enter turns each switch on or off, and the choice still applies app-wide and saves on this browser. Support also links the Accessibility statement.",
+      "Tests: scripts/test-accessibility.mjs is in the default gate and package.json (test:accessibility). It covers the public statement and its gaps, the first Tab stop, the skip link with Enter, the focus ring, Print, phone fit with 0 sideways scroll, and the Support switches with names, switch state and Space and Enter toggling."
+    ]
+  },
+  {
+    id: "tb971",
+    date: "Jan 1",
+    year: 2027,
+    title: "Devices screen, every local check in the gate, and two-factor sealing turned on",
+    summary: "Phones, tablets and computers signed in to an account now have their own Devices screen. Every remaining local check is in the default gate. The Checks workflow now gives browser tests their own local server and uploads its report with a valid setting. Production holds SECRET_KEY, so two-factor secrets are sealed with AES-GCM and an existing plain-text secret is sealed the next time that person enters a code.",
+    points: [
+      "Devices screen: #/devices lists the devices signed in to this account, marks This device, and shows the device name, account, role, sign-in date and last seen time, with Print and Sign out buttons. Another account's devices never show. Linked from Privacy & account, the sidebar and the Security page; an administrator also gets the Access review link.",
+      "E9 sealing finished: SECRET_KEY is set in the host secrets for preview and production. GET /api/encryption reports twoFactorSealed true; the Encryption statement page and text say sealed with AES-GCM under the server secret. A plain-text two-factor secret set before the key was added keeps working and is sealed in place after the next correct code. No secret value is ever returned.",
+      "All remaining checks in the gate: the default gate now lists every local test, so npm run check runs them all instead of stopping at the earlier 104. The one live slow-tile check stays run with --all.",
+      "Check runner: scripts/check-all.mjs starts a fresh local app server for each test that opens PREVIEW_URL, so whats-new, release-note, session-devices and the other browser checks no longer need a server started by hand. It cleans up the server and its data after each check.",
+      "GitHub workflows: Checks now uses Node 22, builds the app before testing, runs the full local gate and uploads files/check-report.md with if-no-files-found: warn (the old warning value was invalid). Dependency watch uses the same valid upload setting.",
+      "Tests: new node scripts/test-devices-screen.mjs covers signed-out access, account isolation, marking and signing out another device, printing, links, the administrator Access review link, and phone fit. node scripts/test-secret-sealed.mjs also proves an old plain-text secret becomes sealed after the next code."
+    ]
+  },
+  {
+    id: "tb970",
+    date: "Jan 1",
+    year: 2027,
+    title: "Encryption statement: what is encrypted, by whom and with what, and what is not encrypted yet",
+    summary: "A new public Encryption statement page says what Tiger Striped encrypts in transit, at rest and in backups, who holds each key and with what method. It reads the live office and says whether two-factor secrets are sealed or still plain text, and whether an off-site backup store is connected. The gaps are named plainly, including no key rotation and no customer-managed keys. The statement downloads as plain text at /api/encryption.txt.",
+    points: [
+      "Public Encryption statement page: #/encryption lists seven areas: data in transit (HTTPS handled by Cloudflare), passwords (one-way PBKDF2-SHA256, 60,000 rounds, random salt), two-factor secrets (AES-GCM when the server holds a secret), stored records and files (host encryption at rest by Cloudflare), audit trail (SHA-256 chain for integrity, not encryption), backups and off-site copies (host at rest; PBKDF2-SHA256 100,000 rounds plus AES-256-GCM off-site), and the offline copy on a phone or computer. Each says who does it, with what, and its honest limits.",
+      "Live check from the server: GET /api/encryption reports whether two-factor secrets are sealed on this office and whether an off-site backup store is connected. The page shows Sealed or Not sealed yet and tells the owner the step to turn sealing on: add a long random SECRET_KEY in Sites -> Secrets (TSF_SECRET_KEY on a local server), then set two-factor up again so the stored secret is sealed. No secret value is ever returned.",
+      "Key policy and gaps: the page lists where the server secret, derived two-factor key, off-site passphrase and service keys live. Gaps are named: no live server secret yet on production, no key rotation screen, no customer-managed keys, no field-level encryption for customer records, no HSM, host storage encryption relies on Cloudflare's terms, the device copy and local data file are not encrypted by the app, and the audit trail is chained rather than encrypted.",
+      "Links and plain-text download: GET /api/encryption and GET /api/encryption.txt need no sign-in and read no customer record. Security page, Trust page, Security questionnaire (Q022, Q023, Q024, Q100) and the new page link to each other and to the Change log. Q024 now honestly says two-factor secrets are plain text when no server key is set. The page is not a certificate and claims no standard.",
+      "Tests: node scripts/test-encryption.mjs covers the public statement and text download, sealed and unsealed live status on two local servers, no secret value in any answer, no false claims, reading does not move the office rev, the page on desktop and phone with 0 sideways scroll, the download button, and links from Security, Trust and the questionnaire."
+    ]
+  },
+  {
+    id: "tb969",
+    date: "Jan 1",
+    year: 2027,
+    title: "Even hex bolts and hex heads that stay turned after the ratchet",
+    summary: "Every steel panel now has a hex bolt in all four corners, equal gaps along each side and matching rows on opposite sides. When the chrome ratchet tightens a bolt, the hex head turns with the strokes and stays at the angle it stopped, with no jump back when the tool leaves.",
+    points: [
+      "Even bolt rows: a bolt sits in every corner of each panel. Each side is split into the same number of equal gaps, top matches bottom and left matches right, so the corner gaps line up all the way round. Panels under 230 pixels and phone widths still use their tighter spacing.",
+      "Bolts stay clear of content: the same check leaves out any bolt that would cover a word, number, link, button or field, so labels and controls stay easy to read and press.",
+      "Hex heads stay turned: each ratchet visit turns the chosen hex head 60 degrees in four strokes and leaves it at that angle when the ratchet leaves. The next visit starts from the angle where the last one stopped, instead of jumping back to the start.",
+      "Tests: the bolt clearance audit passed for the admin account on desktop and phone (144 page views each, 0 overlaps), and a browser check confirmed equal gaps, mirrored rows, bolts in all four corners and hex heads that stay at 60 degrees after tightening."
+    ]
+  },
+  {
+    id: "tb968",
+    date: "Jan 1",
+    year: 2027,
+    title: "Written policies and the HIPAA decision: six signed policies and a recorded decision",
+    summary: "A new public Written policies and HIPAA decision page holds six short, plain policies: information security, access, backup, incident, vendor and staff device. The office owner signs each policy once a year and every signature is written into the audit trail. The same page records the HIPAA decision: the office holds no health information and offers no HIPAA business associate agreement. The page downloads as plain text at /api/policies.txt.",
+    points: [
+      "Public written policies page: #/policies holds six policies, each with its purpose, owner, review rule, plain rules and honest limits. Security covers sign-in, two-factor, the sealed audit trail, patch watching and secrets. Access covers least role, joining and leaving, quarterly access review and separation of money. Backup covers 24 hourly and 15 daily copies, restore drills and the off-site copy when connected. Incident covers contain, record, assess, tell customers, tell the regulator and fix within 30 days. Vendor covers the named list and recorded checks. Staff device covers locking the device, never typing card numbers or health details, and reporting a lost device.",
+      "Yearly owner signature for each policy: a signed-in administrator picks a policy, enters the year, types their name, may add a review note and ticks the confirmation box. Signing the same policy again replaces the earlier signature. The typed name, account, role, office time and note appear on the page and in the audit trail as Policy signed. A device save keeps the office copy, so an old copy of the office cannot wipe or rewrite a signature.",
+      "HIPAA decision recorded: the public page states the decision, the reasons, the rule for everyone and what would have to change first. A signed-in administrator records the decision with a typed name, optional note and confirmation. The record appears on the page and in the audit trail as HIPAA decision recorded. Only the decision that the office holds no health information is accepted; holding health information needs a HIPAA-ready host first.",
+      "Plain-text download and public read API: GET /api/policies and GET /api/policies.txt need no sign-in and read no customer record. Security, Trust page, GDPR and PIPEDA pack, PCI answer and Security questionnaire link to the page. Questionnaire Q004 and Q006, the PCI answer and the Security page were updated to match the signed policies and the recorded decision.",
+      "Tests: node scripts/test-policies.mjs covers the public policies and text download, signed-out refusal, validation, admin-only policy signatures and HIPAA decision, audit lines, device-save protection, the public page on desktop and phone, and signing from the page."
+    ]
+  },
+  {
+    id: "tb967",
+    date: "Jan 1",
+    year: 2027,
+    title: "GDPR and PIPEDA pack: privacy notice, breach plan, records of processing and a yearly review",
+    summary: "A new public GDPR and PIPEDA pack states the privacy notice in plain words, the breach plan with the 72-hour GDPR report and the PIPEDA significant-harm report, the records of processing and the data rights a person can use. It names the gaps plainly, including that no lawyer has read it yet, and the owner can sign a yearly review. The pack downloads as plain text at /api/gdpr.txt.",
+    points: [
+      "Public pack page: #/gdpr holds a nine-section privacy notice (who holds the data, what is kept, why, the lawful basis, who else sees it, where it goes, how long it is kept, the device copy and how to ask), six data rights with how to use each, eight records of processing with purpose, basis, keep rule and who sees them, seven honest gaps and five buyer questions. It is marked as a draft for a lawyer's read, not legal advice, and claims no certification.",
+      "Breach plan: six steps with the time and the person for each: contain it at once, write it down the same day, assess the risk within 24 hours, tell the customers without undue delay, tell the regulator where the law requires it (GDPR within 72 hours of becoming aware; PIPEDA as soon as possible for a real risk of significant harm), and fix and review within 30 days. The gaps say the plan has not been drilled and there is no 24-hour telephone line.",
+      "Yearly owner review: a signed-in administrator types their name, ticks the confirmation box and may record the lawyer's name or review date. One sign-off is kept for each year; signing the same year again replaces it. The typed name, account, role, office time and lawyer note appear on the public page and in the audit trail as GDPR and PIPEDA pack signed.",
+      "Plain-text download and public read API: GET /api/gdpr and GET /api/gdpr.txt need no sign-in and read no customer record. The review is stored beside the office settings, and a device save keeps the office copy so an old copy of the office cannot wipe or rewrite it. Privacy, Security, Trust page and Security questionnaire link to the pack.",
+      "Tests: node scripts/test-gdpr-pack.mjs covers the public pack and text download, signed-out refusal, validation, admin-only review sign-off, audit line, device-save protection, the public page on desktop and phone, and signing from the page."
+    ]
+  },
+  {
+    id: "tb966",
+    date: "Jan 1",
+    year: 2027,
+    title: "PCI answer (SAQ A): twelve answers, the honest gaps and a yearly owner sign-off",
+    summary: "A new public PCI answer page states the short answer (this office never sees a card number), the scope in an assessor's words, the twelve PCI DSS requirements answered one by one, and the gaps. The owner can sign the answer once a year with a typed name and an optional Stripe letter note; each sign-off is written to the audit trail. The page downloads as plain text at /api/pci.txt.",
+    points: [
+      "Public PCI answer page: #/pci states that the app never takes, sees, holds or stores a card number. Only the last four digits can be typed as a note, and card payments happen outside the app on Stripe's or PayPal's hosted page, a terminal, or by bank transfer. A merchant taking cards that way answers SAQ A; this app does not change that answer and no PCI DSS certificate is claimed.",
+      "Scope and twelve requirements: seven scope questions in assessor's words and all twelve PCI DSS requirements answered one by one as Not applicable to card data, Done, Host's job or Partly done, with the evidence named. The page lists the gaps plainly, including no SOC 2 report, no outside penetration test, no quarterly vulnerability scan and no signed information-security policy yet.",
+      "Yearly owner sign-off: a signed-in administrator types their name, ticks the confirmation box and may record the date or reference of Stripe's attestation letter. One sign-off is kept for each year; signing the same year again replaces it. The typed name, account, role, office time and Stripe letter note appear on the public page and in the audit trail as PCI answer signed.",
+      "Plain-text download and public read API: GET /api/pci and GET /api/pci.txt need no sign-in and read no customer record. The sign-off is stored beside the office settings, and a device save keeps the office copy so an old copy of the office cannot wipe or rewrite it.",
+      "Tests: node scripts/test-pci-answer.mjs covers the public answer and text download, signed-out refusal, validation, admin-only sign-off, audit line, device-save protection, the public page on desktop and phone, and signing from the page."
+    ]
+  },
+  {
+    id: "tb965",
+    date: "Jan 1",
+    year: 2027,
+    title: "Audit trail that stands up: read log, office clock and written retention rule",
+    summary: "The Audit trail screen now shows who opened or exported the trail, compares the office clock with the device clock and shows the written 24-month retention rule. Every new line carries the office time it was received beside the event time, and the written rule is public read-only text at /api/audit/retention.txt.",
+    points: [
+      "Read log: the office records every administrator who opens the Audit trail screen or exports the trail, with name, email, role, the action and office time. The last 200 reads are kept beside the office settings, a device save cannot change or wipe them, and the Audit trail screen lists them on the Who read the trail card.",
+      "Office clock and receive stamp: every newly sealed audit line now carries an office received time from the server clock, beside the event time on the line. The Audit trail screen shows the office clock in America/Edmonton, compares it with this device, and warns when the device clock is off by more than two minutes. The chain fingerprint is unchanged, so older lines check exactly as before.",
+      "Written retention rule: a plain-English rule published at GET /api/audit/retention and as a download at GET /api/audit/retention.txt, with no sign-in needed. It states the 24-month keep, the archive before removal, the append-only rule, the seal, the office time stamp, the read log and the honest limits. The Audit trail screen shows the same rule and links from the Security page.",
+      "Read-only public pages and admin-only records: the retention rule needs no sign-in, while the office clock, the read log and recording an open need a signed-in administrator. Reading or exporting the trail does not change the office rev.",
+      "Tests: node scripts/test-audit-standup.mjs covers the written rule, the public download, the office clock, the read log, the receive stamp, the device-save guard and the Audit trail screen on desktop and phone."
+    ]
+  },
+  {
+    id: "tb964",
+    date: "Jan 1",
+    year: 2027,
+    title: "Software and patch watch: library list, patch plan and dependency checks",
+    summary: "A new public Software and patch watch page lists the five direct libraries this build uses with their exact versions and licences, the written plan for patching a known hole, how holes are watched for and the checks recorded by the owner. A dependency watch script and GitHub workflow check the lock file and npm audit, and Dependabot asks for weekly updates once the project is in a GitHub repository.",
+    points: [
+      "Public Software and patch watch page: #/dependencies lists every direct library with exact version, licence, purpose and where it runs: worker-mailer as the one runtime package bundled into the Worker, and esbuild, nodemailer, playwright and wrangler as build and test tools. It also states that package-lock.json holds 122 packages: 1 runtime and 121 tooling.",
+      "Written patch plan: a runtime package gets a critical finding patched or blocked within 7 days, high within 14 days, moderate within 30 days and low in the next planned build. A build or test tool gets critical within 7 days, high within 30 days, moderate in the next planned build and low when the tool is next updated.",
+      "Automated watch: node scripts/dependency-watch.mjs compares package-lock.json with the published list, runs npm audit and writes files/dependency-watch-latest.json and .md. It fails a build on any high or critical finding in a runtime package and on any critical finding anywhere. .github/workflows/dependency-watch.yml runs it every Monday and on lock-file changes; .github/dependabot.yml asks for weekly npm update pull requests. Both run once the project is in a GitHub repository.",
+      "Owner checks and build audit: an administrator records the open finding counts and a short note on #/dependencies; each record writes an audit line and shows on the public page. At build tb964 npm audit found 0 runtime findings and 5 high findings, all inside wrangler and the packages it pulls in; they do not ship to the browser or the deployed Worker.",
+      "Public read-only access: GET /api/dependencies and GET /api/dependencies.txt need no sign-in and change no records. Only a signed-in administrator can record a check through POST /api/dependencies/check. Linked from the Security page, Trust page and Security questionnaire."
+    ]
+  },
+  {
+    id: "tb963",
+    date: "Dec 31",
+    title: "Change log page, Support form draft safety, work order material names and job-page dimension editors",
+    summary: "A new public Change log page lists every build in the release record with what changed, who asked and its release date. This build also fixes the tb962 review findings: the Support request form keeps a typed draft through redraws, the B2 backup card shows a clear error if status cannot be read, material name and unit edits save onto drafts and saved jobs, and the saved job page adds base rate and measured dimension editors.",
+    points: [
+      "Change log page: #/change-log lists all builds in the app's release record, newest first, with the build number, release date, title, summary and change points. Search narrows the list, and Print and Download the log work without a sign-in. The page is linked from the Trust page, Security page, Vendor list, Security questionnaire and sign-in footer. It reads no company record.",
+      "Support form draft and B2 error state: the Support request form now keeps the typed topic, priority and details through background redraws, so a status refresh no longer resets what was typed. If the B2 backup status cannot be read, the Support card says Could not read with the reason and a Refresh button instead of staying on Reading.",
+      "Work order review fixes: material name and unit edits on the builder now save onto draft and launched work orders and show on the saved job page. The saved job page material editor changes name and unit with an audit line. The saved job page adds Edit buttons for base rate and measured dimensions, and the duplicate sold-price header button is removed. The AI math refresh wording now says it recalculates totals from current values without wiping manual edits.",
+      "Backblaze B2 backup is still not connected on the live site. The owner still needs to create a private Backblaze B2 bucket and a bucket-limited key, then add the server settings in Sites → Secrets before the first encrypted copy can run. No key was requested in chat."
+    ]
+  },
+  {
+    id: "tb962",
+    date: "Dec 31",
+    title: "Work order Edit buttons and instant AI math, AI math refresh, tier delete, request resolve and B2 backup status",
+    summary: "Every material line and key figure on the work order screens now has an Edit button, and the work order math updates immediately. The estimate and work order screens also have an AI math refresh button. Owners can delete support tiers, administrators and sales can resolve or reopen support requests, and the Support screen shows the Backblaze B2 off-site backup status.",
+    points: [
+      "Work order Edit buttons: every material line in the work order builder and on the saved job page has an Edit button for quantity, unit cost or line total, with an optional save-for-every-material checkbox. The materials subtotal, base rate, measured area, pitch and roof type, sold price, highest rate and lowest rate also open editors on the builder, and the job page has Edit buttons for material prices, sold price, highest rate and lowest rate. Every save recalculates materials, sold price, commission, labour pool and auction figures immediately.",
+      "Material names and units: on the work order builder an edit can also change a material line name and unit, and the material list shows the edited values. Every work order edit is written into the audit trail on a saved job.",
+      "AI math refresh: the estimate summary and the work order builder have an AI math refresh button that recalculates every figure from the current values without wiping manual edits. The math is the built-in estimator calculator and does not call an outside AI service.",
+      "Support tier delete: an owner or administrator sees a Delete button on each support tier. Deleting removes the tier for every role and writes an audit line; at least one tier must stay, and Reset puts the three default tiers back. Controls stay admin-only.",
+      "Support request resolve controls: administrators and sales see Resolve on an open support request and Reopen on a resolved one. The status, resolver and time save on the office record with a sealed audit line, and administrators and sales keep the full inbox while other roles still see only their own requests.",
+      "B2 backup status: the Support screen shows the Backblaze B2 off-site backup status with connected or not connected, the server setting names that are still missing, the store and bucket when connected, and the last copy result. Secret values, keys and the passphrase never appear on the screen."
+    ]
+  },
+  {
+    id: "tb961",
+    date: "Dec 31",
+    title: "Editable material prices and every estimate figure with instant AI math",
+    summary: "Every material line and every figure in the estimate portal now has an Edit button. Change a material name, unit, quantity, unit cost or line total, or edit the roof takeoff facts, quote price, package price, installed rate, crew labour and extra lines. The estimate, fees, GST and totals recalculate immediately.",
+    points: [
+      "Editable material dollar figures: every material line in the in-depth takeoff and every line in the summary Material takeoff has an Edit button. The editor changes the line name, unit, quantity, unit cost or line total, and changing the line total back-calculates the unit cost. A checkbox saves the unit price for that material everywhere: supplier prices, new estimates, quotes and work orders.",
+      "Edit button on every estimate figure: measured roof area, pitch, roof type, waste allowance, squares, shingle order quantity and edge runs each have Edit buttons on the roof takeoff. The quote price, each package price, installed rate, crew labour allowance, materials takeoff prices and extra lines also open an editor. Supplier prices has an Edit button on every material row.",
+      "Instant AI math: saving an edit or typing a qty, cost, quote price or rate recalculates the material takeoff, extra lines, crew labour, gross margin, package prices, fees, GST and customer total immediately, with a live AI math status note in the summary. The math is the built-in estimator calculator and does not call an outside AI service.",
+      "Kept with the estimate: line names, units, quantities, costs and the crew labour override save with the estimate draft and record. Saved supplier prices apply to new estimates and existing estimates that still follow the list price."
+    ]
+  },
+  {
+    id: "tb960",
+    date: "Dec 31",
+    title: "Editable support tiers, support request form and Backblaze B2 reminder",
+    summary: "Support tiers can now be edited by an owner or administrator, and every signed-in role can send a written support request from the Support screen. The off-site backup reminder to create a private Backblaze B2 bucket and bucket-limited key is still open for the owner.",
+    points: [
+      "Editable support tiers: an administrator can edit the Standard, Priority and Enterprise tiers or add a tier on #/support, changing the name, price line, response time and bullet points. Tiers save on the office record and show to every role. A reset button puts back the three default tiers. Saves from other roles keep the office tiers.",
+      "Support request form: every signed-in role can send a topic, priority and details from the Support screen. The request gets a reference such as SR-0001, an office alert and a sealed audit line. Administrators and sales see all requests on the Support screen; customers, partners and crew see only their own.",
+      "Backblaze B2 reminder: the live site still has no off-site backup store connected. The owner needs to create a private Backblaze B2 bucket with a bucket-limited key and add the host secrets later. Steps are in OFFSITE-BACKUP.md; no bucket or key was created in this build."
+    ]
+  },
+  {
+    id: "tb959",
+    date: "Dec 31",
+    title: "In-app help and training guides, support tiers decided, and audit repair safety",
+    summary: "A new Help & training page has short guides by role for the office, crew, partners and customers. Support tiers and response times are published. Audit repair now refuses a missing line and keeps an old event time.",
+    points: [
+      "Help & training: #/help has 16 short guides across the office, crew, partner and customer roles. Every guide gives a few steps and buttons to the screen where the task happens, with Print and Mark as read saved on the office record. Office accounts see every role's guides so they can train their team; crew, partners and customers see only their own guides.",
+      "Support tiers decided and published: Standard is included with every paid seat and aims for a first reply within 1 business day. Priority is $149 CAD per company per month with a first reply within 4 business hours and an onboarding session. Enterprise is $399 CAD per company per month with a first reply within 2 business hours, a named contact and crew training. All run in office hours; no tier includes a 24-hour phone line, and a signed SLA is only by separate written agreement.",
+      "TB958 review fixes: audit repair now refuses a deleted or missing line and any changed line, so re-sealing cannot hide a gap. A new line with an old or backdated event time keeps its real time and gets a chainAt place after the sealed chain. Sales users no longer get dead administrator links on the onboarding checklist.",
+      "Off-site setup guide: the administrator Help & training guide walks through creating a private S3-compatible bucket (Backblaze B2 example) and adding the six host secrets from OFFSITE-BACKUP.md, then pressing Copy off-site now. No off-site store is connected on the live site yet."
+    ]
+  },
+  {
+    id: "tb958",
+    date: "Dec 31",
+    title: "First-week onboarding checklist, audit chain repair and paid text messages only",
+    summary: "A new first-week onboarding checklist walks a new company from setup to its first paid job. The audit trail now puts new lines after sealed lines and repairs a trail that is only out of time order, and text messages stay off until the office sets a Twilio account or a paid Textbelt key.",
+    points: [
+      "First-week onboarding: #/onboarding groups 18 steps into Day 1 Prepare the office, Day 2–3 Set the work up and Day 4–7 Run and check the first job. Steps tick automatically from the office record when customers, jobs, roles, partners or invoices exist; the rest save as ticks on the office record. Print and Download CSV are on the page, and Company setup links to it.",
+      "Audit chain root fix: a new line with an old or backdated time is now stamped just after the newest sealed line before it is hashed, so it cannot slip into the middle of the sealed chain and make later lines look out of place. A check that still finds a chain out of time order can be repaired by an administrator.",
+      "Administrator repair action: POST /api/audit/repair re-seals all lines in time order without changing any line text or time, writes an Audit trail repaired line, updates the seal and re-checks the chain. It refuses a changed line, a missing fingerprint or a bad seal so a real change is never hidden.",
+      "Text messages now need a site key: the free shared Textbelt key is no longer used. Text messages stay off until the office sets a Twilio account or a paid Textbelt key; GET /api/sms/status shows configured false and provider none until then. The data agreement and questionnaire wording say the same."
+    ]
+  },
+  {
+    id: "tb957",
+    date: "Dec 31",
+    title: "Security questionnaire pack: 100 buyer questions answered with evidence and gaps named",
+    summary: "A new public Security questionnaire page answers the 100 questions a buyer sends, grouped into 10 sections. Every answer links to the evidence in this build, and gaps are marked plainly. The pack downloads as a spreadsheet CSV and as plain text.",
+    points: [
+      "Public questionnaire: #/questionnaire answers 100 questions across company, access, data, hosting, backups, availability, audit, privacy, vendors and development. The same pack downloads from /api/questionnaire.csv and /api/questionnaire.txt.",
+      "Honest gaps marked: answers that name something this build does not hold yet carry a Gap named badge, including no SOC 2, no outside penetration test, no SAML, no HIPAA, no signed security policy and no signed uptime service level agreement.",
+      "Public read-only access: GET /api/questionnaire, /api/questionnaire.txt and /api/questionnaire.csv need no sign-in and change no records. The page is linked from the Trust page, Security page, Data agreement, Vendor list and sign-in footer.",
+      "Facts checked against the build: PBKDF2 password hashes, optional TOTP two-factor, enforced two-factor, OpenID Connect single sign-on, SCIM 2.0, custom roles, 24-month sealed audit trail, 24 hourly and 15 daily backup copies, draft data agreement and 9 named outside services."
+    ]
+  },
+  {
+    id: "tb956",
+    date: "Dec 31",
+    title: "Trust page: the six buyer questions answered with links to the evidence",
+    summary: "A new public Trust page answers the six questions a buyer asks, from trusting us with data to support. Each answer states what this build holds and links to the evidence. The gaps are named plainly, and the page downloads as plain text.",
+    points: [
+      "Public Trust page: #/trust answers six questions: trust with data, who did what, staying up, getting data out, meeting rules and support. Each answer links to the Security page, data agreement, vendor list, data location note, status page, privacy page or office evidence screens.",
+      "Honest gaps: the page names what is not held yet, including no SOC 2 report, no outside penetration test, no SAML single sign-on, no directory group roles, no HIPAA, no signed security policy or quarterly scan, no signed uptime service level agreement and no 24-hour telephone support.",
+      "Read-only public access: GET /api/trust and GET /api/trust.txt need no sign-in and change no records. The page is linked from Security, Data agreement, Vendor list, Data location, Privacy and the sign-in footer.",
+      "Facts checked against the build: chained and sealed audit trail kept 24 months, 24 hourly and 15 daily backup copies, 9 named outside services, one-button export, QuickBooks Online or Xero accounting export, OpenID Connect single sign-on, SCIM 2.0 user setup, custom roles, enforced two-factor and custom retention rules."
+    ]
+  },
+  {
+    id: "tb955",
+    date: "Dec 31",
+    title: "Vendor list with reviews: every outside service, what it holds and when it was last checked",
+    summary: "The public vendor list now names every outside service that can touch company data, what each one holds and when it is used. An administrator records a review after checking a service, with the date, their name, a status and a short note. The list matches the draft data agreement, now with Esri (ArcGIS) added for maps, address search and routes.",
+    points: [
+      "Public vendor list: #/vendors lists all 9 outside services in this build with purpose, data touched and when each is used. The same list downloads as plain text from /api/vendors.txt.",
+      "Reviews recorded by the owner: an administrator picks a service, marks No change, Watch or Action needed, and adds a short note. The date and name show on the public list, each review writes an audit line, and the last check dates are kept beside the office settings so a device save cannot wipe them.",
+      "Esri added to the data agreement: Esri (ArcGIS) now appears in the subprocessor list and the vendor list for map tiles, satellite roof pictures, address lookup and road routes. The draft agreement date is now 2026-12-31.",
+      "Read-only public access: GET /api/vendors and GET /api/vendors.txt need no sign-in and change no records. Only a signed-in administrator can record a review through POST /api/vendors/review; other roles and signed-out requests are refused."
+    ]
+  },
+  {
+    id: "tb954",
+    date: "Dec 31",
+    title: "Owner counter: accounts on file and devices signed in right now",
+    summary: "The Access review screen now shows a small read-only counter with two live numbers from the office: how many accounts exist and how many devices are signed in right now. It counts the real sign-in rows on the server, not the old device list, and opening the screen changes nothing.",
+    points: [
+      "Owner counter: the Access review screen shows accounts on file and devices signed in right now, plus how many accounts hold those open devices. Only a signed-in administrator can see it.",
+      "Accurate device count: the server counts open sign-in rows that have not expired and belong to active accounts, including older sign-ins kept in the office record. Expired sign-ins and removed accounts do not count.",
+      "Read-only API: GET /api/owner/counts returns the same counts to the signed-in owner only. Other roles and signed-out requests are refused, and reading the counter does not change any record.",
+      "Per-person devices: the Devices column in the account list now uses the office count too, so each account shows its open devices from the server."
+    ]
+  },
+  {
+    id: "tb953",
+    date: "Dec 31",
+    title: "Page data restores after sign-in; more page data saved on the server; portals checked",
+    summary: "A live production check found page data saved to the server but did not pull back on a fresh device after a slow sign-in. This build fixes that restore path and moves more page data to the signed-in account store: open or closed page sections, the job map street or satellite choice, notification seen history and the Reno deep web switch. Every portal was checked against the server state and row storage.",
+    points: [
+      "Fresh-device restore fixed: every page draw now pulls the account's saved page data when it has not loaded yet. A slow sign-in, a restored session or a missed sync event no longer leaves the estimator draft, map view or assistant settings on the old device only.",
+      "More page data on the server: open and closed sections on each page, the route map street or satellite choice, seen message and alert history, and the Reno deep web switch now save to the account store and restore on another device.",
+      "Live production check: the owner signed in on the live site, page data saved with the company record revision unchanged, and a second fresh browser restored it from the server. Test page data was removed after the check.",
+      "Portals server check: office, sales, partner, crew and customer portals were checked against the server workspace, row storage and per-account page data, including account isolation and signed-out refusal.",
+      "What stays on the device: the offline password vault, payment checkout state, QA undo snapshots, device notification permission and the voice chime volume stay local on purpose."
+    ]
+  },
+  {
+    id: "tb952",
+    date: "Dec 31",
+    title: "Page data saved on the server for every signed-in account",
+    summary: "Every portal page now has a server-side account store for the data that used to stay only in the browser. A signed-in person's estimator draft, map view, partner bid costs, Atlas notes and Reno memory, bot and model choice now save on the server and follow the account to another device. Signed-out browsers still keep a local copy, and a short network loss retries quietly.",
+    points: [
+      "Server account store: a new signed-in-only API saves small page items per account, with size and item limits, account isolation and delete support. Another account on the same office never reads or changes your saved page data.",
+      "Estimator draft: the estimate builder now saves its draft on the server as you work. Opening the estimator on another phone or laptop restores the customer, address, measurements and package pick.",
+      "Map and partner tools: the jobs map remembers its filter, search, trade, city and view switches for the account. The partner bid calculator remembers each trade's crew cost on the server instead of only on one device.",
+      "Assistant memory: Atlas notes and specialist switches, Reno's selected bot and model, and each bot's conversation memory now follow the account across devices. Forget clears the saved memory for that account.",
+      "First-time customer sign-in: a customer record created at first sign-in now writes to the office row storage when customer rows already exist, so it stays on file after the next reload."
+    ]
+  },
+  {
+    id: "tb951",
+    date: "Dec 31",
+    title: "Roof estimator, quotes and work orders cleaned up; packages, typed final price and satellite rates fixed",
+    summary: "Running several roofing jobs through the estimator and quote portal exposed quote link storage and pricing gaps. This build fixes the quote and work order records, adds clickable Good, Better and Best packages with a typed final pre-GST price and satellite starting rates, and removes the 3D image sections from the estimator and work order for now so both screens are less cluttered.",
+    points: [
+      "Typed final pre-GST price: typing the final price before GST on the estimate now works back to the rate per square from the measured area, pitch and finish. The rate stays editable after a satellite measure.",
+      "Starting rates from satellite: the estimator fills a starting rate of $500 per square in Medicine Hat and $600 per square in Calgary. The rate can be changed by hand after the measurement.",
+      "Good, Better and Best packages: the three shingle packages are clickable in the estimator, on the work order and on the customer quote link. A pick updates the price, product and unpaid invoice on the estimate, quote and work order. The office can switch the custom package brand and class setting.",
+      "Quote link and portal fix: package picks and signatures on the public quote link now save into the office row storage, so the quote, work order and invoice stay in step after a reload.",
+      "Cleaner layouts: the 3D studio card, 3D takeoff and print figures, 3D roof drawings and Send 3D buttons are removed from the estimator and work order for now. The satellite view and dimensioned 2D blueprint stay, and the roof camera approval button now reads Blueprint is good.",
+      "Checks: four roofing jobs in Calgary, Medicine Hat, Lethbridge and Red Deer were run through the estimator and quote portal. Desktop and phone layouts had no sideways scroll, package buttons stayed in view, and the public quote link pick and signature came back to the office."
+    ]
+  },
+  {
+    id: "tb950",
+    date: "Dec 31",
+    title: "Route line restored after smoothing change; signed-in Esri preview and map controls verified",
+    summary: "A live route window check after tb949 found the drawn road line was missing because the smoothing step received the wrong point shape. This build fixes the point shape so the smoothed road line draws on every route map. The Satellite / Street button stays in a clear corner away from the pins. The signed-in preview still uses the Esri road router.",
+    points: [
+      "Route line fix: the smoothing step now gets plain point pairs, so the drawn road line appears on the request preview, active route card, route window and trip history map. The line is smoothed with rounded corners, and the pickup and drop-off points stay exact.",
+      "Live route window check: the saved route window kept its tiles, line and pins after switching from Street map to Satellite and back. The Satellite / Street button moved to the top-left corner on the phone map and did not cover either pin.",
+      "Signed-in route preview: the live request form preview used the Esri World Route road router with no keyless fallback call. Street and Satellite tiles loaded on phone and desktop.",
+      "Live store check: active items, category and search filters, and the product page worked with no broken images or page errors."
+    ]
+  },
+  {
+    id: "tb949",
+    date: "Dec 31",
+    title: "Signed-in route previews use Esri roads; smoother driver lines and clearer map controls",
+    summary: "A signed-in route preview now uses the Esri World Route road router instead of the keyless fallback. Driver route lines are smoothed so bends look round on a phone screen. The Street map / Satellite button moves to a clear corner so it never covers the pickup or drop-off pin. Live checks verified the signed-in preview, map tiles, map controls and the Tiger Striped Store.",
+    points: [
+      "Signed-in route preview: the live request form preview called the Esri road router and returned 18.1 km, 20 min and 181 road points with no keyless fallback call. The map drew 8 of 8 street tiles and 8 of 8 satellite tiles, and the street / satellite switch worked both ways.",
+      "Smoother driver routes: the drawn road line is smoothed inside the road path. The pickup and drop-off points stay exact and the line never leaves the road corridor. This applies to the request preview, active route card, route window and trip history map.",
+      "Map control fix: the Satellite / Street button now picks a corner away from the road line and both pins. On a phone map it no longer covers the destination pin. Map tiles, pins and line stay inside the map frame on phone and desktop.",
+      "Live store check: 82 active items showed, category and search filters worked, the product page opened, and no images were broken. The live route map check found no page errors."
+    ]
+  },
+  {
+    id: "tb948",
+    date: "Dec 31",
+    title: "Satellite map switch fixed on route previews; keyless road routes checked live",
+    summary: "The Street map / Satellite switch now repaints every route map at once, including the route preview in the request form and saved route windows. Before this fix the switch saved your choice but the map tiles and button did not change. Live checks also confirm the keyless router draws a road line that follows streets, not a straight line from pickup to drop-off.",
+    points: [
+      "Satellite switch repaint fix: the route map now keeps its route data after the first draw. Pick Satellite or Street map in the request form preview, an active route card or a saved route window and the map repaints right away. The button label and map credit update too.",
+      "Live route check: the request form preview looked up two Calgary addresses and drew 403 line points over 18.1 km. The straight line between the same points is about 10.3 km, so the line follows real roads. The line came from the keyless OSRM router because the preview was not signed in.",
+      "Esri World Imagery map check: satellite tiles answer with no API key and cache beside the street tiles for offline use. Saved routes keep the layer you picked on that device."
+    ]
+  },
+  {
+    id: "tb947",
+    date: "Dec 31",
+    title: "Tool Delivery, TIGERS PAW-N and Tiger Store sync from customer to administrator; satellite map layer for drivers",
+    summary: "Tool Delivery requests, TIGERS PAW-N submissions, offers, layaways and shop buys, and Tiger Store orders now save to the office from customer, partner and crew accounts. The office updates come back to the account. Tiger Store now offers Tool Delivery Driver for same-city orders. The driver route map adds an Esri satellite layer with no API key, and its tiles cache offline with the route.",
+    points: [
+      "Tool Delivery sync: a customer, partner or crew request now reaches the office Tool Delivery desk. Office distance confirmation, driver assignment and signatures come back to the account. An approved driver sees open jobs, can accept one and sign pickup and drop-off. Office rate, payout and approval fields stay on the office copy.",
+      "TIGERS PAW-N sync: a customer submission reaches the office desk. The office offer comes back to the seller, and the seller can accept, sign, send Canada Post proof, buy from the shop and start or pay a layaway. Offers, funding and loan statuses stay under office control.",
+      "Tiger Store sync: a customer or partner order reaches the office and lowers shelf stock. The customer sees their own orders, cart, gift cards and saved addresses. Other customers never see those rows.",
+      "Tool Delivery in Tiger Store: the cart now has a delivery method choice. Pick Tool Delivery Driver when the delivery city matches Calgary. Checkout creates a flat $100 + GST $5 = $105 Tool Delivery job with the order reference, so the office and drivers see it beside store orders. Tiger Striped keeps $20 and the driver gets $80.",
+      "Satellite route map for drivers: every route map has a Street map / Satellite switch. Satellite uses Esri World Imagery, which needs no API key. The service worker caches both street and satellite tiles, so a saved route still opens with no service. The route line uses rounded joins and geometric precision for a cleaner drive view."
+    ]
+  },
+  {
+    id: "tb946",
+    date: "Dec 31",
+    title: "Material Buy Back split timing clarified in the terms and office request card",
+    summary: "Every Material Buy Back place that shows the $20 / $80 split now says it applies only when Tiger Striped accepts the materials and the driver makes the delivery. A declined request has no fee, no driver and no payout. This covers the terms and conditions, the office request card, the fee receipt and the fee paid messages.",
+    points: [
+      "Terms section 5: Tiger Striped keeps $20 and the driver gets $80 only when Tiger Striped accepts the material and the driver makes the delivery. If Tiger Striped declines the request, there is no fee, no driver and no payout.",
+      "Office request card: the Delivery line now says the $105 is paid by the partner only if accepted and delivered. The $20 / $80 split applies only then. A declined request has no fee, no driver and no payout.",
+      "Fee receipt, fee paid notices and the Tool Delivery job note now say the driver gets $80 only when the driver makes the delivery."
+    ]
+  },
+  {
+    id: "tb945",
+    date: "Dec 31",
+    title: "Material Buy Back fee note clarified: no fee, no driver and no payout when declined",
+    summary: "The Material Buy Back delivery fee note now says Tiger Striped keeps $20 and the driver gets $80 only when Tiger Striped accepts the materials and the driver makes the delivery. A declined request has no fee, no driver and no payout. The same wording is used in the delivery picker, status notes and submission message.",
+    points: [
+      "Clear decline rule: the fee note, Tool Delivery Driver choice, picked-driver note and send confirmation now say a declined request has no fee, no driver and no payout.",
+      "Clear split timing: Tiger Striped keeps $20 and the driver gets $80 only when Tiger Striped accepts and the driver makes the delivery. With no delivery, neither is paid."
+    ]
+  },
+  {
+    id: "tb944",
+    date: "Dec 31",
+    title: "Material Buy Back: partner pays $105 only if accepted, condition photos, load check, quick material picker and owner invoices",
+    summary: "Material Buy Back now works as a reviewed deal. The partner attaches condition photos, picks materials, brand and colour quickly, adds notes and passes a truck box and legal load check using Alberta pickup load rules. Tiger Striped accepts or declines. If accepted and Tool Delivery Driver is chosen, the partner pays the flat $100 + GST $5 = $105 delivery fee before the driver takes the materials; Tiger Striped keeps $20 and the driver gets $80. If declined, the partner pays $0. After drop-off Stripe pays the partner 50% of the accepted material value plus GST. The partner page now sends PDF invoices and receipts to Tiger Striped; they go to gutterwatermouse@gmail.com and create owner notifications on site.",
+    points: [
+      "Partner pays the delivery fee only if accepted: the $105 Tool Delivery charge is now paid by the selling partner after Tiger Striped accepts the materials. A declined request costs the partner $0. The step 3 delivery card and terms now say this plainly.",
+      "Condition photos and notes: the partner attaches 1 to 6 condition photos of the material and writes notes for the office. Office review cards and the partner request list show the photos, notes and load check.",
+      "Quick material picker: a dropdown bar picks the roofing material, brand, colour and quantity in one step, fills the matching material card and adds it to the return. The full 17-material list stays available.",
+      "Truck box and legal load check: the partner confirms the load fits inside the truck box, enters box length, longest piece, width and overhang, and confirms payload, GVWR/axle limits, secure tie-downs and the 300 mm flag for overhang of 1.5 m or more. Rules come from Alberta Vehicle Equipment Regulation ss. 16, 65 and 66, the federal GVWR/GAWR label rule and NSC Standard 10, with source links in the form. The server also refuses loads that do not fit or are over 2.6 m wide or over payload.",
+      "Office accept or decline: the office reviews each request, can lower accepted quantities per material, then accepts or declines. Accepting makes the $105 fee due when Tool Delivery Driver was chosen; the office can also record a cash or e-transfer fee. Drop-off confirmation is blocked until the request is accepted and any fee is paid.",
+      "50% payout on accepted material: the partner is paid 50% of the accepted material value plus 5% GST by Stripe after drop-off. Accepted quantities update the stock ledger, filing, partner book and Tiger Striped books.",
+      "Partner invoices and receipts as PDF: the partner page has buttons to invoice finished work, invoice a Material Buy Back that Tiger Striped bought, and send receipts for buyback payouts, finished work and the $105 delivery fee. Each PDF is emailed to the owner at gutterwatermouse@gmail.com, stored on site and shown in the office owner notifications list with a PDF download button."
+    ]
+  },
+  {
+    id: "tb943",
+    date: "Dec 31",
+    title: "Phone layout fixes on Material Buy Back and Tool Delivery driver payout explained",
+    summary: "Material Buy Back now fits the 390px phone screen cleanly: the driver buttons and payout note use compact type and the full card width, and the quick buttons sit in two columns at the top. Tool Delivery now explains the driver payout in plain words on the portal and in the request form. The delivery screens were checked at the 390px phone width.",
+    points: [
+      "Material Buy Back phone layout: the Step 3 delivery card now uses the full width of the return builder, so the option buttons and payout note are wider. Each option button has a short heading, a separate price line and compact description text. The driver payout note is now a short bulleted list at a readable size and weight.",
+      "Top driver buttons: the Use Tool Delivery Driver, I drive it myself and Refresh buttons at the top of the return builder no longer stack as three tall full-width bars. The two delivery buttons share one row and Refresh sits below them, so the card head is shorter on a phone.",
+      "Tool Delivery payout explained: the Tool Delivery portal now has a Driver payout explained note. A per-km job pays the driver the distance charge (km x city rate) plus $35 pickup labour and $35 drop-off labour. Example: 10 km at $1.91/km = $19.10 + $70 = $89.10. A flat same-city job from Tiger Market, TIGERS PAW-N or Material Buy Back pays the driver $80 from the $105 total and Tiger Striped keeps $20.",
+      "When the driver is paid: after all four signatures on file and no damage or shortage note. A damage or shortage note holds the payout for office review. When the tools move to a new job site, the payout is released on job completion. Otherwise the office marks the driver paid. Tiger Premium lowers the Tiger Striped fee only. The driver payout stays the same. The request form also explains the driver payout.",
+      "Delivery screens on a 390px phone: Material Buy Back partner and office, Tiger Market delivery options, TIGERS PAW-N sign window delivery choices, the Tool Delivery portal and the Tool Delivery request form were checked for sideways scroll and cramped text. The phone browser check now covers the Material Buy Back layout sizes and the Tool Delivery payout note."
+    ]
+  },
+  {
+    id: "tb942",
+    date: "Dec 31",
+    title: "Material Buy Back driver buttons, driver payout note and clean delivery option words",
+    summary: "Material Buy Back now has Use Tool Delivery Driver and I drive it myself buttons, with a clear note that explains the driver payout. The delivery option cards in Tiger Market, TIGERS PAW-N and Material Buy Back no longer use the carved caps button font that squished the words on a phone.",
+    points: [
+      "Material Buy Back buttons: the return builder now uses buttons like Tiger Market and TIGERS PAW-N. Press Use Tool Delivery Driver to pick the same-city flat $100 + GST $5 = $105 delivery, or press I drive it myself. The buttons sit in Step 3 and at the top of the return builder. A hidden field holds the saved choice, so the button you press is the option that saves.",
+      "Driver payout explained: the flat $105 delivery is separate from the buy-back payout and is not taken off it. Tiger Striped pays the delivery and keeps $20. The driver gets $80, paid when the run is complete with all four signatures on file and no damage or shortage note. A damage or shortage note holds the $80 for office review. The partner payout is still 50% of new cost plus 5% GST by Stripe after the office confirms drop-off.",
+      "Delivery option words fixed: the delivery option cards in Tiger Market, TIGERS PAW-N and Material Buy Back are content buttons, not action buttons. A global button style was giving them the carved caps font, forced capitals and a narrow text column. They now use the normal readable font and wrap across the full card, so no words sit squished to one side.",
+      "Same city only: Tool Delivery Driver needs the job city and the yard city to match. If they do not match, the app shows the Same city only message and keeps the self-drive option.",
+      "Phone check: npm run test:delivery-driver-buttons now covers Material Buy Back at the 390x844 phone width. It checks the option buttons, the hidden saved method, the flat delivery job, the driver payout note, the readable option font and no sideways scroll in all three portals."
+    ]
+  },
+  {
+    id: "tb941",
+    date: "Dec 31",
+    title: "Office override name fix and map save audit fixes",
+    summary: "A check-in override in the office now logs the signed-in office account name instead of the typed signature name. The audit of tb939 found three map save gaps and all are fixed: a new modal map or resized map now warms its own tiles, a forced save no longer waits a second 8 second budget behind a slow save, and the service worker 8 second tile timeout now also covers a tile that stalls after its headers arrive.",
+    points: [
+      "Office override name: the request override log and audit row now name the signed-in office account. The typed signature name is still saved on the request and in the override entry as the signed name. The pickup and drop-off override paths both use the office account name.",
+      "Modal and new map size: the save job now includes every planned tile URL in its job signature. Opening a saved route map or changing the map size while a save is still running starts a new save for the new tiles, so the new map is not left out.",
+      "Forced save time: pressing Save map or starting a newer save now starts at once and does not wait behind a slow warm. Each save keeps its own 8 second limit, and the older save cannot overwrite the newer status or snapshot.",
+      "Service worker body timeout: the tile fetch timeout now stays active while the tile body downloads. A tile server that sends headers and then stops sending the picture is cut off at 8 seconds, so the saved copy or fallback stripes show.",
+      "New checks: unit tests cover the office account name, a modal map added during a save, a forced save during a slow save, and a stalled tile body. The phone viewport live review checks the override log on the live site."
+    ]
+  },
+  {
+    id: "tb940",
+    date: "Dec 31",
+    title: "Delivery driver buttons in Tiger Market and TIGERS PAW-N",
+    summary: "Tiger Market and TIGERS PAW-N now have buttons to choose the Tool Delivery Driver. Sold Tiger Market items show a Use Tool Delivery Driver button that opens delivery options with the driver already picked. TIGERS PAW-N sent offers show a Use Tool Delivery Driver button, and the sign window has clear Canada Post and Tool Delivery Driver choice buttons.",
+    points: [
+      "Tiger Market buttons: delivery options are now buttons, not small radio circles. Press Use Tool Delivery Driver to pick the same-city flat rate of $100 + GST $5 = $105. Sold rows and sold item details show a Use Tool Delivery Driver button beside Delivery options. The saved option comes from a hidden field, so the button you press is always the option that saves.",
+      "TIGERS PAW-N buttons: a sent offer shows Accept, Use Tool Delivery Driver and Decline. The sign window has a Use Canada Post button and a Use Tool Delivery Driver button, and the next-step note changes to match your pick. This also fixes an old bug where the driver choice was never read when the contract was signed.",
+      "Same city only: Tool Delivery Driver needs the seller and buyer cities to match Calgary. Pick the button, enter matching cities, then save or sign. If the cities do not match, the app shows the Same city only message.",
+      "New browser check: npm run test:delivery-driver-buttons clicks the new buttons in both portals, checks the selected state and hidden field, and signs a TIGERS PAW-N contract with the Tool Delivery Driver to create a flat delivery job."
+    ]
+  },
+  {
+    id: "tb939",
+    date: "Dec 31",
+    title: "Route map slow tile and failed tile fixes",
+    summary: "A live test with slow tiles and one failed tile found three gaps. Fallback stripes now clear when a late tile loads. A tile fetch that times out still counts as covered by a saved parent tile. A slow map save finishes within 8 seconds instead of showing Saving map for a minute, and two renders no longer start duplicate save jobs.",
+    points: [
+      "Offline stripes: a late tile that finally loads, or a tile filled from a saved copy, now clears the stripes only when every tile on the map has a picture. One loaded tile can no longer hide a missing tile, and a missing tile no longer leaves stripes behind a complete map.",
+      "Slow route save: a map save stops waiting after 8 seconds of slow or failed tile fetches. A tile that times out counts as covered when a saved parent tile exists, so the route stays Offline ready. A tile with no saved copy counts as missing.",
+      "No duplicate save jobs: two renders of the same route no longer start a second map save that waits behind the first one. The Offline ready status no longer sits on Saving map... while slow tiles are pending.",
+      "One failed tile: a live check on the live site made one tile fail, all tiles fail, and all tiles slow. With no saved copy the map shows stripes for the missing tile and still draws the route line and pins. With a saved copy the map shows the saved tile.",
+      "New live test: npm run test:tool-delivery-slow-tiles-live checks a slow tile, one failed tile, all failed tiles and saved copy fallback on the live site. The service worker 8 second tile timeout has its own unit test."
+    ]
+  },
+  {
+    id: "tb938",
+    date: "Dec 31",
+    title: "Offline map cache gaps, office override sign-in and slow tiles",
+    summary: "Saved route maps now fill a missing tile from a saved lower-zoom parent tile, so cache gaps show map tiles instead of empty stripes. Office check-in overrides need a signed-in office account. Slow map tiles time out and use the saved copy.",
+    points: [
+      "Cache gaps: when an exact route tile is not saved, the map fills that box from a saved parent tile one or two zoom levels out, cropped to the exact tile box so there is no seam. The route warm also saves those parent tiles and more map widths, so the active route card and the saved route modal have coverage.",
+      "Offline status: a saved parent tile counts as coverage for the route. A route with one missing exact tile still reads Offline ready when its area can be drawn from a saved parent tile.",
+      "Override login: an office check-in override now needs a signed-in office account. A signed-out browser that still carries an office role can no longer release a pickup or accept a drop-off, and the message says to sign in to the office account.",
+      "Slow tiles: a map tile that is still blank after 10 seconds loads the saved tile copy instead. If no saved copy exists, the map shows the offline fallback stripes after a second wait. The service worker stops a slow tile request after 8 seconds and returns an error so the page can use its saved copy or fallback stripes without waiting.",
+      "The phone offline test covers the parent tile fill and the signed-out override refusal. The slow tile checks and stripe fixes are covered by the live slow tile test added in tb939."
+    ]
+  },
+  {
+    id: "tb936",
+    date: "Dec 31",
+    title: "Same-city Tool Delivery Driver, offline map fixes and test scripts",
+    summary: "Tiger Market, TIGERS PAW-N and Material Buy Back now offer the Tool Delivery Driver option when the buyer and seller are in the same city. The flat rate is $100 plus GST ($5) = $105. Tiger Striped keeps $20 and the driver gets $80. The offline map cache audit fixes are included.",
+    points: [
+      "Tiger Market: the Delivery options screen adds Tool Delivery Driver when the buyer and seller city match. The contract shows the flat $100 + GST $5 = $105 rate, $20 Tiger Striped and $80 driver, and the sale creates a Tool Delivery job.",
+      "TIGERS PAW-N: when the seller city matches the Tiger Striped receiving city (Calgary), the contract signing screen offers Canada Post or same-city Tool Delivery Driver. Tool Delivery creates the flat-rate job and skips the Canada Post fee and fronting fee.",
+      "Material Buy Back: partners can choose Tool Delivery Driver when the work order city matches the selected yard city. The server rejects a mismatch, the flat $100 + GST $5 = $105 rate is recorded, and a Tool Delivery job is created.",
+      "Offline saving explained: the driver saves the route snapshot and map tiles on the device before the run. The route line, pins and map tiles open with no service. The snapshot stays for up to 8 routes, the map tile cache holds up to 320 tiles, and the saved map is removed when the device is reset.",
+      "Offline audit fixes: Device reset now removes Tool Delivery route snapshots and saved map tiles. A new route size, modal map or forced save no longer gets dropped by an old in-flight save, and an older save cannot overwrite a newer route. Tile fetches time out after 15 seconds and failed images retry after the cache fills. Saved route tiles are protected from global eviction and a route that loses tiles no longer shows Offline ready. Saving again updates the saved time, and completed or reassigned jobs remove their saved map.",
+      "Check-in fixes: the drop-off office override now logs the office actor, and an office pickup override with an unconfirmed geofence is logged. New npm test scripts run the flat-delivery unit test, audit browser test, check-in browser test, guards browser test, offline browser test and live review."
+    ]
+  },
+  {
+    id: "tb935",
+    date: "Dec 31",
+    title: "Tool Delivery offline map and active route cache",
+    summary: "Active Tool Delivery routes now save their map tiles and route snapshot on the device. Drivers can open the active route and see the saved map tiles, route line and pins with no service.",
+    points: [
+      "The Driver desk shows an Active route card for each active assigned job. It has Open active route and Save map for offline buttons and an offline status pill.",
+      "Active route map tiles from Esri World Street Map save in a bounded on-device cache (up to 320 tiles), and the route snapshot saves for up to 8 active routes. The service worker handles cached map tiles and the page falls back to the saved tile cache when a tile cannot load.",
+      "When service is off, map tiles load from the saved cache and the route line, pins and metrics still draw from the saved route. The status pill reads Offline ready, Offline map partial or Map not saved. Offline ready now covers the exact size of the drawn map, and device storage errors show Map not saved.",
+      "Office check-in overrides now write a check-in override log entry with the latest check-in detail, signer and time. The request check-in log shows the office override line.",
+      "Focused unit tests cover the tile plan, route snapshot cache and service worker tile cache. Local phone 390x844 and desktop checks reload with the network off and open the active route and route modal with cached map tiles, route line and pins."
+    ]
+  },
+  {
+    id: "tb934",
+    date: "Dec 31",
+    title: "Tool Delivery route and trip access guards fail closed",
+    summary: "Route and trip history guards now fail closed if the access helper is missing. A missing helper cannot open a saved route or trip map.",
+    points: [
+      "The saved route action in Tool Delivery now stops with a Route access unavailable message when the route access helper is missing. It does not open the route map.",
+      "The trip history action now stops with a Trip access unavailable message when the trip access helper is missing. It does not open the trip map.",
+      "The Trip history card renderer also hides precise trip data when the access helper is missing or no signed-in view is present. Existing office, requester and assigned driver access rules are unchanged.",
+      "Focused unit tests cover missing access helpers, denied users and allowed office, requester and assigned driver access."
+    ]
+  },
+  {
+    id: "tb933",
+    date: "Dec 31",
+    title: "Tool Delivery check-in precision, driver alerts on Today and check-in stage rules",
+    summary: "Tool Delivery check-ins now respect the saved route address precision, the assigned driver sees driver alerts on Today, and check-in actions reject out-of-stage check-ins.",
+    points: [
+      "Check-in geofence uses the saved route address precision. Only an exact address match is compared; a street-level or unknown saved route point saves the check-in time without a false outside alert.",
+      "Driver stop and outside-geofence alerts now appear on Today for the assigned driver as well as the bell. Other drivers, partners and customers still do not see them.",
+      "Check-in actions now enforce the same stage rules as the Driver desk buttons. Drop-off check-in is rejected until both pickup signatures are on file, and pickup check-in closes after pickup release or when drop-off starts.",
+      "Pickup release and drop-off actions reject out-of-order or repeated signatures, and the check-in gates fail closed if the rules module is missing. Focused unit tests cover saved precision, the Today alert filter for the assigned driver, and rejected out-of-stage check-ins."
+    ]
+  },
+  {
+    id: "tb932",
+    date: "Dec 31",
+    title: "Tool Delivery privacy, phone tracking watchdog and check-in rules",
+    summary: "Tool Delivery location data is limited to the office and the assigned driver. A 20 second location check helps still phones record stops, check-ins now gate pickup release and drop-off signing, and the phone request card is easier to read.",
+    points: [
+      "Stop alerts, outside-geofence alerts, trip history, trip maps and saved trip points are visible only to Tiger Striped office roles and the assigned driver. Customers and partners no longer see precise trip points, check-in distances or driver alert details.",
+      "Opening a saved route or trip history now checks ownership. Trip history and maps open only for the office or the assigned driver. A saved route opens only for the office, the requester or the assigned driver.",
+      "While a trip is active, the browser asks for a location fix every 20 seconds when watchPosition is quiet. This keeps stop detection working when the phone sits still. The check stops when tracking ends.",
+      "Check-in rules: pickup release needs an inside pickup check-in, drop-off signing needs a drop-off check-in, and an outside check-in alerts the office and blocks the signature unless the office overrides it. Only saved route points or an exact address match are used for the geofence, so a coarse street lookup cannot create a false outside alert.",
+      "The phone request card uses compact padding, stacked route and signature rows and full-width buttons so text has more room. Tool Delivery tracking code is split into smaller modules, and focused unit tests cover stop timing, geofence checks, access rules and Esri route parsing."
+    ]
+  },
+  {
+    id: "tb931",
+    date: "Dec 30",
+    title: "Tool Delivery trip history, geofence check-ins, stop alerts and route pricing",
+    summary: "Completed Tool Delivery runs keep every saved trip with its points, km driven and route map. Drivers check in inside a 150 m geofence, stops alert the office, and route km and pickup time set the price and ETA.",
+    points: [
+      "Each request with a saved trip has a Trip history card with an Open trip map button. The map shows the saved route line and location points, with km driven, point count, stops and the full saved point list. Completed runs keep earlier trips too.",
+      "The Driver desk has a Site check-in geofence card. Check in at pickup and drop-off compares the device location with the saved route address. A check-in inside 150 m passes; an outside check-in is saved and alerts the office. The request shows both check-ins.",
+      "When a tracked vehicle stays in one small area for 2 minutes, the trip saves a stop and the office gets one stop alert with the driver, time, place and distance from pickup or drop-off.",
+      "The saved request route has an Open saved route button. The route preview ETA is now set from the requested pickup time, and the route distance in km sets the price, driver payout, fee and customer total on new requests.",
+      "Road routing now uses Esri World Route through the app server. If the server has no Esri routing key, the route preview falls back to the public OSRM route service so quotes still work."
+    ]
+  },
+  {
+    id: "tb930",
+    date: "Dec 30",
+    title: "Driver tracking for Tool Delivery active runs",
+    summary: "Drivers can share vehicle location points on an active run. Tool Delivery and the office Job map show the latest point and km driven, and tracking keeps working offline.",
+    points: [
+      "On the Driver desk, each active job has a Driver tracking card. Tap Start trip tracking to share vehicle location points for that run. It shows km driven, the latest point, the time and the number of saved points.",
+      "The office sees every active run in a Driver tracking card on Tool Delivery. The Job map also shows the driver's latest point as a teal T pin and the saved trip as a trail, with a tracking card for the latest point and km driven.",
+      "Points and the km driven save on the device with the request trip. In No service mode or offline, tracking stays on and saves points locally; they sync to the office when service returns. Tap End tracking when the run ends."
+    ]
+  },
+  {
+    id: "tb929",
+    date: "Dec 30",
+    title: "Esri map and route preview on Tool Delivery requests",
+    summary: "A new request now shows the pickup-to-drop-off route on an Esri map, with distance in km, drive time and ETA, and the route is saved with the request.",
+    points: [
+      "Type the pickup and drop-off addresses in the request form. The route preview finds both addresses, draws the road route on an Esri World Street Map with A and B pins, and shows the distance in km, drive time and ETA (leaving now).",
+      "Send the request and the route preview is saved with it. The request card shows the saved map and numbers again without looking them up a second time.",
+      "The map tiles and address lookup use Esri services. The road line, drive time and ETA come from the public OSRM driving route service because the app has no Esri Routing key yet."
+    ]
+  },
+  {
+    id: "tb928",
+    date: "Dec 30",
+    title: "Driver and date range in the Tool delivery PDF file name",
+    summary: "When the Driver filter is on, the Tool delivery accounting PDF file name now includes the driver's name and the payout date range.",
+    points: [
+      "With the Driver filter on and dates set, the PDF is saved as Tiger-Striped-Accounting-<driver>-<from>-to-<to>.pdf, for example Tiger-Striped-Accounting-bea-roadrunner-2025-01-01-to-2027-12-31.pdf.",
+      "When only the Driver filter is on and no dates are set, the name ends with all-dates, for example Tiger-Striped-Accounting-bea-roadrunner-all-dates.pdf.",
+      "With Driver on All drivers, the PDF file name stays Tiger-Striped-Accounting-<today>.pdf. The inside of the PDF is unchanged."
+    ]
+  },
+  {
+    id: "tb927",
+    date: "Dec 30",
+    title: "Driver name in the payouts CSV file name",
+    summary: "When the Driver filter is on, the Tool delivery payouts CSV file name now includes the selected driver's name.",
+    points: [
+      "A driver-filtered CSV is saved with the driver name in the file, for example Tiger-Striped-tool-delivery-payouts-bea-roadrunner-2025-01-01-to-2027-12-31.csv.",
+      "The file name carries the driver name and the payout date range, so two exports for different drivers or dates do not overwrite each other.",
+      "With Driver on All drivers, the CSV file name stays as before."
+    ]
+  },
+  {
+    id: "tb926",
+    date: "Dec 30",
+    title: "Accounting PDF clearly shows the selected driver filter",
+    summary: "When the Driver filter is on, the accounting PDF now names the driver in the Tool Delivery payouts heading, the summary and the driver totals.",
+    points: [
+      "The Tool Delivery section heading now reads TOOL DELIVERY DRIVER PAYOUTS — DRIVER FILTER: with the selected driver's name.",
+      "A note under the heading says the report is filtered to that driver, and the Payout summary adds a Driver filter line that names the driver and says only this driver's payouts are included.",
+      "The Driver totals heading and footer also name the driver, so the PDF cannot be mistaken for the whole report."
+    ]
+  },
+  {
+    id: "tb925",
+    date: "Dec 30",
+    title: "Driver filter on the Tool delivery payouts report",
+    summary: "The Tool delivery payouts report now has a Driver filter next to the From and To dates.",
+    points: [
+      "Pick a driver from the Driver list and apply the filters. The report then shows only that driver's payouts. Leave it on All drivers to see every driver.",
+      "The driver filter works with the payout date filter. The Payout summary, totals, Driver payout totals, both payout tables, CSV and PDF all follow the same driver and dates.",
+      "When a driver is picked, the Payout summary adds a Driver line and says Driver filter on. Clear filters brings back every driver and every payout date."
+    ]
+  },
+  {
+    id: "tb924",
+    date: "Dec 30",
+    title: "Payout summary in the PDF, date ranges with years, phone check with the filter on",
+    summary: "The Tool delivery payouts report now shows the year in every payout date range, puts the payout summary in the accounting PDF, and keeps the summary easy to read on a phone with the date filter on.",
+    points: [
+      "The payout date range now shows the year, for example Jan 1, 2026 to Dec 31, 2026. The summary card, date filter badge, tables, CSV and PDF use the same range.",
+      "The accounting PDF now has a Payout summary with total payouts, completion payout count, manual payout count and the date range, before the payout breakdown and job table.",
+      "With the date filter on, the phone report stacks each summary line as a label above its value, so the total, counts and full date range wrap cleanly and fit the screen."
+    ]
+  },
+  {
+    id: "tb923",
+    date: "Dec 30",
+    title: "Compact payout summary at the top of the Tool delivery payouts report",
+    summary: "The Tool delivery payouts report in Accounting now opens with a compact payout summary you can read on a phone.",
+    points: [
+      "The top of the report now shows total payouts, the completion payout count, the manual payout count and the active date range in one short card.",
+      "The summary follows the payout date filter and sits above the filter card, so the figures and dates are the first thing you see.",
+      "Each line reads as a label on the left and its value on the right, so it stays easy to read on a phone."
+    ]
+  },
+  {
+    id: "tb922",
+    date: "Dec 30",
+    title: "Faster pictures plus a fuller Tool Delivery payouts report",
+    summary: "Pages and photos now load much faster. The Tool delivery payouts report in Accounting also gains a driver totals summary, a payout date filter, work order links, CSV export and a place in the accounting PDF.",
+    points: [
+      "Store and page photos were shrunk to web size. The product and job photos fall from about 75 MB to under 8 MB together, with no visible change on screen. Pictures and the app files now show from the phone's saved copy at once on a return visit, and pictures below the fold wait until they are scrolled into view.",
+      "The Tool delivery payouts report now has a payout date filter with From and To dates. The totals, both payout tables, the driver summary, the CSV and the PDF all follow the dates you pick. Clear the filter to see every payout date again.",
+      "A new Driver payout totals card sums each driver's completion payouts, manual payouts and total paid, with the count of payouts and the last paid date. New summary cards show total payouts, paid on completion, paid manually and drivers paid.",
+      "Each job row in the report now links to its work order when the job address matches a work order, or when the job already stores a work order number. The report exports to CSV with both payout types and totals, and it is included in the accounting PDF export."
+    ]
+  },
+  {
+    id: "tb921",
+    date: "Dec 30",
+    title: "Manual Tool Delivery payouts now listed separately",
+    summary: "The Tool delivery payouts report in Accounting now has a separate Manual payouts section for driver payouts the office marked paid by hand.",
+    points: [
+      "A new Manual payouts section sits below the completion payouts in the Tool delivery payouts report. It is labelled Manual with a manual badge and shows the date paid, the Tool Delivery job, the driver and the amount paid.",
+      "The section shows the total paid manually at the bottom. Completion payouts stay in their own table above, so the two kinds of payout do not mix.",
+      "Only payouts the office marked paid by hand are in the Manual section. Held payouts that are not paid yet stay out of both tables."
+    ]
+  },
+  {
+    id: "tb920",
+    date: "Dec 30",
+    title: "Accounting report: Tool Delivery driver payouts released on completion",
+    summary: "Accounting has a new Tool delivery payouts report. It lists every Tool Delivery driver payout released automatically on job completion, with the Tool Delivery job, the driver and the amount paid.",
+    points: [
+      "The new Tool delivery payouts tab in Accounting lists each completion payout with the date paid, the Tool Delivery job and route, the driver and the amount paid.",
+      "The top of the report shows the total paid on completion, the number of delivery jobs and drivers paid, and the latest completion payout. The table ends with the total paid on completion.",
+      "Only payouts released automatically when the job was completed for a new job move are listed. Payouts the office marked paid by hand are not in this report. The same amounts post to 5110 Tool delivery driver pay and 1000 Cash in the journal."
+    ]
+  },
+  {
+    id: "tb919",
+    date: "Dec 30",
+    title: "Tool Delivery: $35 pickup and drop-off labour, driver payout on completion, partner payout deduction",
+    summary: "Tool Delivery driver pickup labour and drop-off labour are now $35 each ($70 total). A clean tool delivery moving tools to a new job releases the driver payout when the job is completed. When a partner books tool delivery, the charge is added up and taken off the partner's payout, paid to Tiger Striped, posted to Tool Delivery on the books, and a receipt goes to the partner.",
+    points: [
+      "Driver pickup labour is $35 and drop-off labour is $35, so driver labour is $70. The driver is paid the distance charge plus the $70 labour. Tiger Striped keeps 25% of the distance charge plus 15% of the $70 labour ($10.50).",
+      "When the tools are moving to a new job site, the driver payout is released automatically when the buyer signs drop-off acceptance and all four signatures are complete. A damage or shortage note holds the payout for review. Unchecking the new-job box keeps the office Mark driver paid step.",
+      "When a partner books tool delivery, the completed delivery charge is taken off what Tiger Striped owes the partner on their next contractor payout, from the job page or a partner invoice. If the partner used it two or more times, all the completed charges are added together and subtracted once.",
+      "A tool delivery deduction receipt lists every ride, the driver payout, the Tiger Striped fee and the customer total for each ride, the total added up, the payout before and after, and the net deposit. It is filed in the partner's payment papers and Documents, and the partner gets an alert.",
+      "The books now carry Tool delivery revenue (4280), Tool delivery driver pay (5110) and tool delivery charges clearing (2350). The partner payout entry credits the clearing account for the deduction; each ride clears it to Tool delivery revenue; and the driver payout debits Tool delivery driver pay and credits cash."
+    ]
+  },
+  {
+    id: "tb918",
+    date: "Dec 30",
+    title: "Tool Delivery driver labour fee cut to 15%",
+    summary: "The Tiger Striped fee on delivery driver labour is now 15% instead of 40%. The fee on the distance stays at 25%, and the driver payout does not change.",
+    points: [
+      "Tiger Striped takes 15% of the $100 driver labour on every tool delivery job. That is $15 on the $50 pickup labour and $50 drop-off labour, down from $40.",
+      "The fee on the per-kilometre distance stays at 25%. The driver is still paid the per-kilometre charge plus the full $100 labour.",
+      "The estimates, request cards, acceptance contract and driver agreement PDFs all show the new 15% labour fee. Tiger Premium members still get 15% off the whole Tiger Striped fee."
+    ]
+  },
+  {
+    id: "tb917",
+    date: "Dec 30",
+    title: "New Tiger Striped Store storefront photo in 4K",
+    summary: "The Tiger Striped Store page opens with a new photorealistic storefront photo. It shows a black and orange big-box store with a large copper and black TS logo where the store sign goes, Store below it, and smiling people walking in and out with shopping bags and tools.",
+    points: [
+      "The top photo on the Tiger Striped Store page is now a wide, photo-realistic black and orange storefront built like a big-box store, with orange roof trim and orange-framed glass entrance doors.",
+      "A large copper and black TS logo with tiger stripes sits high on the front wall where the store sign goes, and the word Store is directly below it in bold white letters.",
+      "Smiling people walk in and out of the doors carrying shopping bags, toolboxes and a power drill. Cars fill the parking lot under a clear evening sky.",
+      "The full 4K photo is saved at photos/store-storefront-4k.jpg. The page uses a smaller web copy so the page still opens fast."
+    ]
+  },
+  {
+    id: "tb916",
+    date: "Dec 30",
+    title: "Crew bundle graphs with click-to-note reasons, and Tiger Market live chat and delivery contracts",
+    summary: "Every crew member gets a 7, 14, 30, 60, 120, 240 and 365 day bundle installation graph, with daily amounts and a note on any bar or day to explain why it went higher or lower. Tiger Market auctions now have live chat, and a sold item has pickup, drop off, Canada Post Regular Parcel or Canada Post Xpresspost delivery, with names and addresses, a TBD Canada Post price, and a buy and sell and delivery option contract signed by both parties.",
+    points: [
+      "Crew graphs: open a partner card or the worker portal to see each crew member's rolling bundle totals for 7, 14, 30, 60, 120, 240 and 365 days, plus a 14 day daily strip. Each window is compared with the prior equal period, and an automatic reading names the top jobs and busiest day.",
+      "Click any bar or day amount to open a note window. It shows the automatic reading and lets the crew member, partner or office write why the amount went higher or lower. Notes save with that crew and exact day or window and show on the partner card, worker portal and office copy.",
+      "Tiger Market live chat: every live auction card has a chat box and message count. Open chat to read the whole thread; messages show on the card for everyone signed in and refresh live while the auction runs. Chat closes when the item sells, and the record stays with the sale.",
+      "After a sale: buyer and seller choose pickup in person, drop off in person, Canada Post Regular Parcel or Canada Post Xpresspost. Each side enters their own name and address; the office can edit either side. Pickup and drop off have no shipping charge; Canada Post shipping price is TBD via Canada Post until the quote.",
+      "Buy and sell and delivery option contract: the contract sets out the parties, item, price, condition, title, delivery option, Canada Post TBD quote approval, packing, risk, claims, defaults, Tiger Striped's role and Alberta governing law. Each party signs by typing their name and agreeing in their own account. Changing the option or an address clears both signatures so both sign again.",
+      "Saved in the portals: sold items and their delivery status, option, price label and contract signatures show in the buyer and seller Market sections and in the office Market ledger, where the office can also update delivery details and view the signed contract."
+    ]
+  },
+  {
+    id: "tb915",
+    date: "Dec 30",
+    title: "Subscription invoices and receipts, and a unique top photo on every page",
+    summary: "Subscription billing now makes a due invoice for each month and a numbered receipt when it is paid. Every screen also gets its own wide top photo that matches the page, and no two screens share the same picture.",
+    points: [
+      "Partner cards, outside partner cards and the sales desk show the current subscription invoice with its due date and status. A due invoice has a Download due invoice PDF button; the company, month, seat plan, GST and total are on the sheet.",
+      "When a partner pays from partner funds, or the office runs subscription billing, the invoice is marked paid and a numbered receipt is saved with the payment. The partner card, sales card and the office Subscriptions page list receipts with a Download receipt PDF button.",
+      "The office Subscriptions page has Invoices and Receipts lists for every month. Running billing keeps earlier invoices instead of replacing them, links each seat payment to its invoice and does not add the same payment twice. The office invoice export includes the subscription invoices.",
+      "Every page now has its own top photo: accounting, crew, sales, partner, store, customer portal and technical pages each use a different sharp picture that fits the screen. The shared office, finance, crew, sales, partner, store and tech photos are gone, and the duplicate quote photos and customer portal photos were replaced. A photo check confirms 124 pages use 124 different top photos, plus the pawn page's own hero, with all files present."
+    ]
+  },
+  {
+    id: "tb914",
+    date: "Dec 30",
+    title: "Tiger Market takes money bids by e-Transfer or Stripe",
+    summary: "Tiger Market now has a fourth bid tier: Money bid. Pay $5.25 CAD ($5.00 plus 5% GST) by Interac e-Transfer or Stripe card instead of spending XP, Super XP or a super token. A money bid is the top tier, so it beats every lower tier at the same dollar.",
+    points: [
+      "The Place a bid window now lists four tiers: XP, Super XP, super token and Money bid.",
+      "Pick Money bid, then choose Interac e-Transfer or Stripe card. The e-Transfer screen shows the office email, the fee and the listing number to put in the message. The Stripe choice opens Stripe's secure checkout and places the bid only after Stripe confirms the $5.25 payment.",
+      "A money bid pays no XP reward. Tiger Striped keeps the $5.00 fee; the $0.25 is GST. XP and floor boosts stay XP, Super XP or super tokens, so a money bid does not add a boost.",
+      "The market rules, tier cards, bid badges, profit card, roofing bid rules and help text all show dollars beside the XP tiers. The office needs its Stripe key connected to turn on the Stripe card choice; e-Transfer works now."
+    ]
+  },
+  {
+    id: "tb913",
+    date: "Dec 30",
+    title: "Quote and work order PDFs use the house photos instead of blueprints",
+    summary: "Quote and work order PDFs now show the front-of-house picture and the overhead picture. They no longer print the blueprint or the 3D blueprint. The pictures sit at full width at the top of each sheet, with the street front first and the overhead view second.",
+    points: [
+      "Quote PDFs and work order PDFs use the saved front-of-house photo and overhead photo.",
+      "The dimensioned roof blueprint and the 3D roof drawing no longer print on these two sheets.",
+      "The drawings remain in the app on the estimate, job page and Roof Studio."
+    ]
+  },
+  {
+    id: "tb912",
+    date: "Dec 30",
+    title: "Crew and sales seat tiers, and a Store that opens without freezing",
+    summary: "Partner crew seats and sales seats now follow crew and team size: 1 seat at $400, 2 seats at $800, and a 3+ seat package at $2,500. The Store no longer paints every decorative bolt at once, so tapping Store stays responsive. Every page, agreement, invoice and help answer now explains the same seat system.",
+    points: [
+      "Partner crews: 1 seat at $400 a month for up to 4 workers; 2 seats at $800 a month for up to 8 workers; 3+ seats use the $2,500 package for 12+ workers, which also covers crews of 9 to 11.",
+      "Sales seats: 1 salesman is 1 seat at $400 a month; 2 salesmen are 2 seats at $800 a month; 3+ salesmen are 3 seats at the $2,500 package. The team plan is charged once a month and covers every sales account on the roster.",
+      "Billing runs, invoices, Stripe payment links, partner cards, contracts, hiring letters, the pricing page, support answers, the calculator, sales desk and admin screens all use the new seat tiers.",
+      "The Store paints decorative panel bolts only when they come near the screen, instead of painting every bolt on the page at once. Opening the Store is much lighter on large pages."
+    ]
+  },
+  {
+    id: "tb911",
+    date: "Dec 30",
+    title: "Real steel bolts, a working ratchet, new page photos and a market win popup",
+    summary: "Every panel bolt now uses a lifelike brushed steel flange bolt image, and every few minutes a realistic chrome ratchet tightens one bolt you can see. The remaining pages get wide top photos like the sixteen trade portals. Tiger Market opens with a white tiger holding a solid TIGER STRIPED sign, and a market auction win plays a roofing nail-gun popup that nails out SOLD TO THE WINNER.",
+    points: [
+      "Every panel on every page uses the new high-detail steel flange bolt image. The bolt spacing stays at the wider tb910 setting, so the bolts look real without crowding words or buttons.",
+      "A realistic chrome ratchet comes onto the page every few minutes, finds one bolt in view, makes four tightening strokes and leaves. It never blocks taps or scrolling, and it stops on phones that ask for reduced motion.",
+      "Pages that had no top picture now show a wide photo at the top like the sixteen trade pages: a new office desk, accounting desk, roofing crew, kitchen sales visit, contractor truck handshake, workshop gear and 3D design bench, with the office photo as the fallback for every remaining page.",
+      "The Tiger Market banner now shows a white tiger gripping a solid carved wooden sign that reads TIGER STRIPED.",
+      "When a Tiger Market auction closes with a winner, a 4K roofing popup plays: a nail gun fires steel nails into a sheet of plywood while the nails and letters hammer out SOLD TO THE WINNER, with the winner, price and item underneath."
+    ]
+  },
+  {
+    id: "tb910",
+    date: "Dec 30",
+    title: "Fewer panel bolts and a sign-in that waits longer",
+    summary: "The decorative steel panel bolts are spaced further apart, so pages show fewer of them. Sign-in now waits longer for the office to answer, and the cloud office keeps a small sign-in list per account instead of scanning every session in the bucket.",
+    points: [
+      "The silver hex bolts around steel panels now sit about two thirds further apart on phones and computers, so every page shows fewer bolts while keeping the same edge spacing and clear space around words and controls.",
+      "The sign-in request now waits up to 60 seconds instead of 12 seconds, so a slow office answer does not turn into an office busy message.",
+      "The cloud office keeps a small sign-in list for each account in its storage, so a new sign-in reads only that person's sessions instead of scanning every session in the bucket. Older sessions are added to the list the first time that account signs in after this build."
+    ]
+  },
+  {
+    id: "tb909",
+    date: "Dec 30",
+    title: "Whole-site audit: every page, every role, desktop and phone",
+    summary: "Every page was checked for every role on desktop and phone: public pages, the office and sales tools, partner and worker screens, and the customer portal. The audit fixed layout overflows, hidden saved documents and audit lines that were saved but missed by the audit trail.",
+    points: [
+      "Job documents opened for editing now show up to 60 filed documents in a scrolling list instead of the first six, so a saved or kept copy is no longer hidden behind a '+1 more' line.",
+      "When a document is filed again while another copy is being edited, the kept copy now moves to the top of the versions list instead of being pushed to the end.",
+      "Role, SCIM, SSO, retention and network audit lines now update the audit index after they save, so each new line appears in the audit trail straight away.",
+      "Phone and desktop layout fixes: Tiger Store action buttons stack on phones; the Material Buy Back banner, Roof3D finish labels and the map job list no longer clip or squeeze their text; the staff role row wraps its Save buttons instead of running past the card; the password hint stays readable beside the show-password button on phones."
+    ]
+  },
+  {
+    id: "tb908",
+    date: "Dec 30",
+    title: "Document versions and in-app signatures",
+    summary: "Documents now keep their earlier copies when the same document is filed again, and signed contracts, quote acceptances, permit authorizations and completion acceptances carry an in-app signature record with the typed name, time, account and a text fingerprint. No outside e-sign provider is used.",
+    points: [
+      "Every document keeps up to ten versions: the current copy plus nine earlier copies. When the same document is filed again with new words or a new file, the copy it replaces is saved as an earlier version. Office uploads and typed documents also get a New version button on Documents, so a revised file or revised text can be filed over the old copy. A Versions button lists the current copy and earlier copies, and opens or downloads any of them. Older copies beyond ten are trimmed.",
+      "The audit trail gets a Document version kept line each time a copy is replaced, naming the version kept, the version filed and who filed it. A Signing in the app record is saved on the signed file: typed name, signed time, method, signed-in account role and email, what was agreed, any recorded on-behalf consent, and a text fingerprint that checks the signed words match that copy. It is the app's own typed-name signature under the Electronic Transactions Act (Alberta), not an outside certificate or identity check.",
+      "Contracts, escrow agreements, contractor, sales and foreman agreements, quote acceptances, permit authorizations and completion acceptances use the existing in-app signature flow: type your full legal name, tick the agreement box, and save. Completion acceptances now ask for the typed full legal name too. npm run test:document-versions checks the version limit, the unchanged save, the audit line, the signature record, filing a new version on Documents, the Versions view, signing a quote and a permit in Firefox, and the phone layout."
+    ]
+  },
+  {
+    id: "tb907",
+    date: "Dec 30",
+    title: "Approvals: an invoice over the owner's limit needs the owner's yes",
+    summary: "A new admin screen, Approvals, lets the owner set a dollar limit above which a customer invoice needs an administrator's approval before the office issues it. A held invoice does not reach the office until the owner approves it at that amount.",
+    points: [
+      "The rule starts off with a default limit of $5,000 including GST. The owner turns it on and sets the limit on Approvals (Help & controls), from $100 to $500,000. When the rule is on, a new invoice whose total including GST is over the limit, or an invoice changed to a new total over the limit, is held back: the office keeps its own copy, writes one pending request, and the phone that sent it drops its copy and invoice sheets and shows an Owner approval needed message. Small invoices and invoices already in the office at the same total go through as before.",
+      "Only an administrator sets the rule and approves or rejects a request, with an optional note. An approval covers that invoice at that exact total including GST; a later change to the total needs a new yes. The sales team reads the rule and the requests but cannot decide. The audit trail records Invoice approval rule changed, Invoice approved and Invoice rejected. A device save cannot change the rule or the decisions.",
+      "npm run test:approvals checks the permissions, the rule limits, the hold on a new invoice and on a raised total, the approval and rejection flow, the audit lines, that a device save cannot approve or switch the rule off, and the Approvals screen on desktop and phone."
+    ]
+  },
+  {
+    id: "tb906",
+    date: "Dec 30",
+    title: "Custom fields: your own fields on jobs and customers",
+    summary: "Administrators can now add custom fields to jobs and customers, like Site contact, PO number or Billing contact, without a new build. Values are filled on the job edit form and the customer edit form, then show on the job page and the customer file.",
+    points: [
+      "A new admin screen under Help & controls, Custom fields, adds fields for jobs or customers. Choose a label and a type: text, long text, number, date, yes / no or a choice list with up to 12 choices. The office can hold up to 20 active fields, labels up to 60 characters and each choice up to 40 characters. Fields are optional, so a blank field never blocks a save.",
+      "Only an administrator adds, edits, retires or restores a field. The sales team and administrators fill the values on jobs (Edit job) and customers (Edit customer); the job page has a Custom fields card and the customer file lists the customer fields under Customer details. A field's record and type stay fixed after it is made; its label and choices can change. Retiring hides a field on forms and records but keeps the values already saved, and restoring brings them back. The office record keeps the definitions, so a device save cannot rename or drop a field.",
+      "The audit trail records Custom field added, Custom field changed, Custom field retired and Custom field restored. Every change to a field needs an administrator and a signed-in office account; customers cannot read custom field definitions. npm run test:custom-fields checks the limits, permissions, edit / retire / restore, audit lines, values saved on a job and a customer, the job and customer screens on desktop and phone, and this What's new card."
+    ]
+  },
+  {
+    id: "tb905",
+    date: "Dec 30",
+    title: "Accounting export: one zip for QuickBooks Online or Xero",
+    summary: "Accounting now has a QuickBooks Online or Xero download. One zip holds invoices.csv, payments.csv, payroll.csv and a short README, built from the same invoices, payments and pay runs the books hold.",
+    points: [
+      "The Exports tab in Accounting has a new QuickBooks or Xero card. Choose the program and, if wanted, a from and to date, then download one zip. QuickBooks invoices use the invoice import columns with one Services item, GST at 5% and the customer email; QuickBooks payments use the payment import columns, go to Undeposited Funds and match the invoice by number. Xero invoices use the sales invoice template (account 200 Sales, tax type GSTON); Xero payments use a bank statement layout (date, amount, payee, description, reference) for matching the bank.",
+      "Payroll is a register by pay run and employee for either program, with gross, CPP, CPP2, EI, federal and Alberta tax, net pay and the employer CPP and EI shares. Voided pay runs are left out. A date range filters invoices by invoice date, payments by payment date and payroll by pay day. The download is administrator only, and the audit trail gets an Accounting export downloaded line with the counts and period.",
+      "Amounts are in Canadian dollars. Check the account codes, item names and tax names against your own QuickBooks or Xero company before you import. npm run test:accounting-export checks both zip layouts, row values, date ranges, refusals, the audit line and the export card on desktop and phone."
+    ]
+  },
+  {
+    id: "tb904",
+    date: "Dec 30",
+    title: "API keys and webhooks: other systems read the office and hear about changes",
+    summary: "The owner can now make read-only keys for customers, jobs and invoices, and set an address that receives a signed message when a job is created, a job changes, or an invoice becomes paid.",
+    points: [
+      "A new owner screen, API & webhooks, makes up to 20 active keys. The full key is shown once and the office keeps only a SHA-256 hash of it. A key reads GET /api/v1/customers, /api/v1/jobs and /api/v1/invoices with an Authorization: Bearer header, one page at a time (limit 1 to 500, nextCursor for the next page), plus GET /api/v1/me. Revoking a key stops it at once. Signed-out callers, other roles and other administrators are refused; the owner's address is the only account that manages keys and webhooks.",
+      "Webhooks cover job.created, job.updated and invoice.paid, with one https address for each event (localhost is allowed for tests). Each delivery is a POST of JSON signed with HMAC-SHA256 in X-Tiger-Signature over X-Tiger-Timestamp + '.' + body, with X-Tiger-Event and X-Tiger-Delivery headers. The signing secret is sealed on the office record when a server secret key is set, and only the owner can read it on the screen. A failed delivery is retried 3 times (30 seconds, then 2 minutes, then 5 minutes); the last 30 tries show on the screen. Webhooks fire on ordinary office saves; a bulk import does not send one per row.",
+      "npm run test:api-webhooks checks key creation, hashing, read paging, revocation, owner-only access, webhook setup and sealing, signature checks, job created, job updated and invoice paid delivery, retry logging on a failing address, and the owner screen on desktop and phone."
+    ]
+  },
+  {
+    id: "tb903",
+    date: "Dec 29",
+    title: "Bulk import: thousands of customers and jobs in one go, with a dry run first",
+    summary: "The Import & bulk edit screen now takes a customers CSV and a jobs CSV together, checks every row against the office without writing anything, and imports only after you confirm the dry run.",
+    points: [
+      "Choose or paste a customers file (name and email needed; phone, address, city, company optional) and a jobs file (customer_email and title needed; id, address, city, status, total, notes, trade, created_at optional). The dry run shows what will be added, updated, skipped or rejected, row by row, before anything is written.",
+      "The import needs the dry-run token and repeats the check at write time. If the files or the office changed in between, it stops and asks for a new dry run. Customers are matched by email and updated in place; jobs are linked to their customer by email or customer id, and blank job ids get a stable id so a second run skips duplicates. Invalid rows are reported and left out; nothing is deleted.",
+      "Large files are written to the office row store in batches (D1 batches on Cloudflare, one file per row on the laptop server) and the audit trail gets one Bulk import finished line with the counts. Limits: 60,000 rows and 12 MB per file; jobs need their customer in the office or in the same customers file. npm run test:bulk-import checks a 4,000-customer / 12,000-job import, the dry-run gate, duplicates, updates, permissions and the phone/desktop screen."
+    ]
+  },
+  {
     id: "tb902",
     date: "Dec 29",
     title: "Off-site backup: an encrypted copy in a second place, ready to connect",

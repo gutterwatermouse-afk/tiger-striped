@@ -293,7 +293,7 @@ async function waitStatus(cookie, test, timeout = 15000) {
   }
   throw new Error('Jobber status did not show the expected change: ' + JSON.stringify(last?.data || {}).slice(0, 800));
 }
-async function waitForText(page, pattern, timeout = 20000) {
+async function waitForText(page, pattern, timeout = 60000) {
   await page.waitForFunction((source) => new RegExp(source, 'i').test(document.querySelector('#app')?.innerText || ''), pattern.source, { timeout });
 }
 async function runSync(page, expectPattern) {
@@ -357,7 +357,7 @@ try {
   const pricingText = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
   assert.ok(/Solo/.test(pricingText) && /\$400\.00/.test(pricingText), 'Pricing page must show Solo at $400.00: ' + pricingText.slice(0, 300));
   assert.ok(/Crew/.test(pricingText) && /\$800\.00/.test(pricingText), 'Pricing page must show Crew at $800.00');
-  assert.ok(/Multi-crew/.test(pricingText) && /\$2,000\.00/.test(pricingText), 'Pricing page must show Multi-crew at $2,000.00');
+  assert.ok(/multi-crew/i.test(pricingText) && /\$2,500(?:\.00)?/.test(pricingText), 'Pricing page must show Multi-crew at $2,500.00');
   assert.ok(/\$4,000\.00/.test(pricingText), 'Annual Solo price must show $4,000.00');
   assert.ok(/GST/.test(pricingText) && /5%/.test(pricingText), 'Pricing page must explain 5% GST');
   if (process.env.JOBBER_SHOTS) await page.screenshot({ path: process.env.JOBBER_SHOTS + '-pricing.png', fullPage: true });

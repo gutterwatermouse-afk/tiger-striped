@@ -1,6 +1,45 @@
   // files/js/views/support.js
   var selectedCaseId = null;
   var openFaq = null;
+  var supportB2 = null;
+  var supportB2AskedAt = 0;
+  var supportB2Error = "";
+  var supportReqDraft = { topic: "Account or sign-in", priority: "Normal", details: "" };
+  var rememberSupportReqField = (el) => {
+    if (!el || !el.id) return;
+    if (el.id === "sr-topic") supportReqDraft.topic = String(el.value || "Account or sign-in");
+    else if (el.id === "sr-priority") supportReqDraft.priority = String(el.value || "Normal");
+    else if (el.id === "sr-details") supportReqDraft.details = String(el.value || "");
+  };
+  document.addEventListener("input", (ev) => rememberSupportReqField(ev.target));
+  document.addEventListener("change", (ev) => rememberSupportReqField(ev.target));
+  function askSupportB2(force = false) {
+    const s2 = get();
+    if (s2.role !== "admin") return;
+    if (!String(location.hash || "").startsWith("#/support")) return;
+    if (!force && Date.now() - supportB2AskedAt < 6e4) return;
+    supportB2AskedAt = Date.now();
+    if (force) supportB2Error = "";
+    if (typeof backupOffsiteGet !== "function") {
+      supportB2 = null;
+      supportB2Error = "The office backup status reader is not available.";
+      return;
+    }
+    backupOffsiteGet().then((res) => {
+      if (res && res.ok && res.offsite) {
+        supportB2 = res.offsite;
+        supportB2Error = "";
+      } else {
+        supportB2 = null;
+        supportB2Error = (res && res.error) || "The office could not be reached.";
+      }
+      if (String(location.hash || "").startsWith("#/support")) render();
+    }).catch((err) => {
+      supportB2 = null;
+      supportB2Error = err && err.message ? `The office could not be reached (${err.message}).` : "The office could not be reached.";
+      if (String(location.hash || "").startsWith("#/support")) render();
+    });
+  }
   var SYN = /* @__PURE__ */ new Map();
   var addSyn = (canonical, words) => words.forEach((w) => SYN.set(w, canonical));
   addSyn("balance", ["balance", "balances", "funds", "money", "cash"]);
@@ -114,15 +153,15 @@ Each payout is tied to a work order and recorded in the audit trail, so the cont
     { id: "weather", domain: "roofing", phrases: ["the weather", "weather like", "rain", "wind", "workable", "forecast"], tokens: ["weather", "rain", "wind", "snow", "cold"], answer: () => `The portal shows a seven-day forecast for the selected city. Roof work is flagged as not recommended when wind is above 40 km/h or the rain chance is 60% or higher.
 
 Below 5\xB0C, ice and water membrane is recommended, and shingle sealing can be affected. The forecast is advisory \u2014 the crew lead still makes the call on site.` },
-    { id: "contractorsub", domain: "contractor", phrases: ["375 subscription", "400 subscription", "2500 subscription", "main partner", "worker subscription", "contractor subscription", "per worker", "what does the subscription cover", "my plan"], tokens: ["subscription", "worker", "seat"], answer: (s2) => `The listed partner plan is $400 per contractor partner per month, paid from your partner funds balance. One partner seat covers one crew \u2014 there is no charge per worker; a second crew needs a second partner seat. It includes the auction feed, bidding, crew logs, progress reports and direct deposit for payouts. A main partner is the premium advertising tier: $2,500 a month, a full written page and placement across Tiger Striped advertising, with two main partners per trade. Outside-the-trades partners pay the same $2,500 a month for their advertising page and placement. Only an administrator can appoint either from the Partners portal.
+    { id: "contractorsub", domain: "contractor", phrases: ["375 subscription", "400 subscription", "2500 subscription", "main partner", "worker subscription", "contractor subscription", "per worker", "what does the subscription cover", "my plan"], tokens: ["subscription", "worker", "seat"], answer: (s2) => `Partner crew seats follow crew size: 1 seat is $400 a month for up to 4 workers, 2 seats are $800 a month for up to 8 workers, and 3+ seats use the $2,500 package for 12+ workers (it also covers crews of 9 to 11). The fee is paid from your partner funds balance and includes the auction feed, bidding, crew logs, progress reports and direct deposit for payouts. A main partner is the premium advertising tier: $2,500 a month, a full written page and placement across Tiger Striped advertising, with two main partners per trade. Outside-the-trades partners pay the same $2,500 a month for their advertising page and placement. Only an administrator can appoint either from the Partners portal.
 
-Your portal has one partner subscription, billed monthly; a past-due subscription pauses bidding until it is paid. Partners see their own plan and invoices, not the whole company's revenue.` },
-    { id: "salesseat", domain: "sales", phrases: ["sales seat", "sales subscription", "per sales", "seat cost", "sales plan"], tokens: ["sales", "seat"], answer: (s2) => `A sales seat is $400 per month and includes work-order creation, quantity visibility on every job, auction launching and the sales dashboard. The company has ${s2.roofing?.salesSeats ?? 0} sales seat(s).
+Your portal shows your crew seat plan, billed monthly; a past-due plan pauses bidding until it is paid. Partners see their own plan and invoices, not the whole company's revenue.` },
+    { id: "salesseat", domain: "sales", phrases: ["sales seat", "sales subscription", "per sales", "seat cost", "sales plan"], tokens: ["sales", "seat"], answer: (s2) => `Sales seats follow the size of the sales team: 1 salesman is 1 seat at $400 a month, 2 salesmen are 2 seats at $800 a month, and 3+ salesmen are 3 seats at the $2,500 package. The plan includes work-order creation, quantity visibility on every job, auction launching and the sales dashboard. The company has ${s2.roofing?.salesSeats ?? 0} sales seat(s) on a team of ${(s2.roofing?.salesStaff || []).length} salesmen.
 
-Seats are billed monthly through the subscription portal. Sales staff do not see company-wide revenue or bid-fee controls \u2014 those are admin-only.` },
-    { id: "adminsubs", domain: "admin", phrases: ["mrr", "subscription revenue", "run billing", "billing run", "invoice register", "subscription portal"], tokens: ["mrr", "revenue", "billing", "invoice"], answer: (s2) => `The admin-only subscription portal shows recurring revenue, seats, invoices and billing runs. Current MRR is ${money(s2.roofing?.subscriptions?.mrr ?? 0)} with ${(s2.roofing?.subscriptions?.invoices || []).length} invoices on file.
+Sales seats are billed monthly through the subscription portal. Sales staff do not see company-wide revenue or bid-fee controls \u2014 those are admin-only.` },
+    { id: "adminsubs", domain: "admin", phrases: ["mrr", "subscription revenue", "run billing", "billing run", "invoice register", "subscription portal"], tokens: ["mrr", "revenue", "billing", "invoice"], answer: (s2) => `The admin-only subscription portal shows recurring revenue, seats, invoices and billing runs. Current MRR is ${money(s2.roofing?.subscriptions?.mrr ?? 0)} with ${(s2.roofing?.subscriptions?.invoices || []).length} invoices on file. Partner seats are 1 seat $400 for up to 4 workers, 2 seats $800 for up to 8 workers, and the 3+ seat package at $2,500 for 12+ workers. Sales seats are 1 salesman $400, 2 salesmen $800, and 3+ salesmen $2,500 as 3 seats.
 
-Run monthly billing creates invoices for every active seat and records a billing run. Export gives the invoice register. The portal is hidden and route-gated for every other role.` },
+Run monthly billing creates invoices for every active plan and records a billing run. Export gives the invoice register. The portal is hidden and route-gated for every other role.` },
     { id: "bidfeeset", domain: "admin", phrases: ["change the bid fee", "change bid fees", "change bid fee", "edit bid fees", "set the bid fee", "bid fee settings", "who can change bid fees", "who can change fees"], tokens: ["bid", "fee", "admin"], answer: (s2) => `Only an administrator can change bid fees, from Subscription revenue \u2192 Bid fee options. The current fee is ${money(withGst(s2.roofing?.bidFee ?? 8.5).total)} per bid (${money(s2.roofing?.bidFee ?? 8.5)} + GST).
 
 Changes apply to future bids and new auctions; bids already placed keep the fee they were charged. Each change writes an audit record with the old and new values.` },
@@ -419,11 +458,112 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
     }
     return { text: best.answer(s2, role, t), topic: best.id };
   };
+  var SUPPORT_TIERS = [
+    {
+      id: "standard",
+      name: "Standard",
+      price: "Included with every paid seat",
+      response: "First reply within 1 business day",
+      points: [
+        "Support screen, Reno assistant and every Help & training guide",
+        "Email office@tigerstriped.ca",
+        "Office line 1-587-914-6423 in office hours",
+        "Site emergency: call 911 first, then the office line"
+      ]
+    },
+    {
+      id: "priority",
+      name: "Priority",
+      price: "$149 CAD per company / month",
+      response: "First reply within 4 business hours",
+      points: [
+        "Everything in Standard",
+        "One 60-minute remote onboarding session",
+        "30-minute review each quarter",
+        "No 24-hour telephone line"
+      ]
+    },
+    {
+      id: "enterprise",
+      name: "Enterprise",
+      price: "$399 CAD per company / month",
+      response: "First reply within 2 business hours",
+      points: [
+        "Everything in Priority",
+        "Named support contact",
+        "90-minute onboarding plus two crew training sessions",
+        "Quarterly service review; signed SLA or 24/7 phone only by separate written agreement"
+      ]
+    }
+  ];
+
+  var DEFAULT_TIER_IDS = SUPPORT_TIERS.map((tier) => tier.id);
+  function cleanSupportTier(raw, fallbackId) {
+    if (!raw || typeof raw !== "object") return null;
+    const id = String(raw.id || fallbackId || "").trim().slice(0, 40);
+    const name = String(raw.name || "").trim().slice(0, 60);
+    const price = String(raw.price || "").trim().slice(0, 100);
+    const response = String(raw.response || "").trim().slice(0, 120);
+    if (!id || !name || !price || !response) return null;
+    const points = (Array.isArray(raw.points) ? raw.points : String(raw.points || "").split("\n")).map((point) => String(point || "").trim().slice(0, 200)).filter(Boolean).slice(0, 12);
+    return { id, name, price, response, points };
+  }
+  function supportTiersOf(s2) {
+    const held = Array.isArray(s2?.supportTiers) ? s2.supportTiers.map((tier) => cleanSupportTier(tier)).filter(Boolean) : [];
+    if (!held.length) return SUPPORT_TIERS;
+    /* Once a tier list is saved, that list is the truth. That is what lets an
+       owner delete a default tier and keeps the order they set. Reset clears
+       the saved list and brings the three defaults back. */
+    return held.slice(0, 8);
+  }
+
+  function supportB2CardHtml(isAdmin) {
+    let statusBadge = badge("Owner only", "muted");
+    let body = `<p class="small muted">Only an administrator can see the B2 off-site backup status. The owner can check it on this screen and in Import &amp; bulk edit.</p>`;
+    if (isAdmin) {
+      if (!supportB2 && supportB2Error) {
+        statusBadge = badge("Could not read", "warn");
+        body = `<div class="note warn">${icon("alert")} Could not read the B2 backup status. ${esc(supportB2Error)} Press Refresh to try again.</div>`;
+      } else if (!supportB2) {
+        statusBadge = badge("Reading", "muted");
+        body = `<p class="small muted">Reading the B2 backup status from the office…</p>`;
+      } else if (!supportB2.configured) {
+        statusBadge = badge("Not connected", "muted");
+        const missing = (supportB2.missing || []).length ? supportB2.missing.map((key) => `<b>${esc(key)}</b>`).join(", ") : "OFFSITE_BACKUP_ENDPOINT, OFFSITE_BACKUP_BUCKET, OFFSITE_BACKUP_KEY_ID, OFFSITE_BACKUP_APP_KEY, OFFSITE_BACKUP_PASSPHRASE";
+        body = `<p class="small muted">Backblaze B2 off-site copies are not connected yet. No encrypted copy leaves this host for a second place.</p>
+          <div class="note warn mt10">${icon("shield")} Add these server settings on the host to turn it on: ${missing}. The settings and passphrase stay on the server and are never shown on this screen. Steps are in OFFSITE-BACKUP.md and the owner reminder.</div>`;
+      } else {
+        const store = esc(supportB2.store || "the second store");
+        const bucket = esc(supportB2.bucket || "bucket");
+        if (supportB2.last && supportB2.last.ok) {
+          statusBadge = badge("On", "ok");
+          body = `<p class="small muted">Connected to ${store} (${bucket}). Last off-site copy: ${esc(fmtDateTime(supportB2.last.lastAt))} · ${Math.max(1, Math.round((Number(supportB2.last.bytes) || 0) / 1024))} KB · read back and unlocked · ${Number(supportB2.last.kept) || 1} of 30 kept.</p>`;
+        } else if (supportB2.last) {
+          statusBadge = badge("Needs a look", "warn");
+          body = `<p class="small muted">Connected to ${store} (${bucket}). Last try failed: ${esc(fmtDateTime(supportB2.last.tryAt))} · ${esc(supportB2.last.error || "Try again.")}${supportB2.last.lastAt ? ` Last good copy: ${esc(fmtDateTime(supportB2.last.lastAt))}.` : ""}</p>`;
+        } else {
+          statusBadge = badge("Connected", "ok");
+          body = `<p class="small muted">Connected to ${store} (${bucket}). No copy has been sent yet.</p>`;
+        }
+        body += `<div class="btn-row mt10"><a class="btn ghost sm" href="#/data-tools">${icon("archive")}Open backups</a></div>`;
+      }
+      body += `<div class="tiny dim mt10">${supportB2 && supportB2Error ? `${esc(supportB2Error)} ` : ""}Rule: one encrypted copy each day, last 30 daily copies kept. Keys and passphrase stay on the server, never on this screen.</div>`;
+    }
+    return `<div class="card mt18" id="support-b2" data-support-b2>
+      <div class="card-head"><h3>${icon("cloud")}Backblaze B2 off-site backup</h3><div class="right">${statusBadge}${isAdmin ? `<button class="btn xs ghost" type="button" data-action="support-b2-refresh">${icon("settings")}Refresh</button>` : ""}</div></div>
+      ${body}
+    </div>`;
+  }
   function index2() {
     const s2 = get();
     /* A partner session can arrive without the assistant's history or the
        accessibility settings. The page still has to open. */
     const chats = Array.isArray(s2.supportChat) ? s2.supportChat : [];
+    const tiers = supportTiersOf(s2);
+    const isAdmin = s2.role === "admin";
+    if (isAdmin) askSupportB2();
+    const canSeeAllRequests = isAdmin || s2.role === "sales";
+    const requests = (Array.isArray(s2.supportRequests) ? s2.supportRequests : []).slice(0, 12);
     s2.preferences = s2.preferences || {};
     const suggestions = suggestionsFor(s2.role);
     const ranked = rankedShingles();
@@ -443,6 +583,7 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
       <div class="page-head">
         <div><h1>Support</h1><div class="lede">Ask the assistant about auctions, materials, product quality, safety and pay. Accessibility settings and a real person are on this page too.</div></div>
         <div class="actions">
+          <a class="btn ghost" href="#/help">${icon("file")}Help &amp; training</a>
           ${s2.role === "customer" ? `<a class="btn primary" href="#/customer-auctions">${icon("gavel")}My auction board</a><a class="btn ghost" href="#/customer">${icon("home")}My portal</a>` : `<a class="btn ghost" href="#/jobs-in-progress">${icon("check")}Current jobs</a><a class="btn primary" href="#/auctions">${icon("gavel")}Auction feed</a>`}
         </div>
       </div>
@@ -480,7 +621,7 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
           <div class="card">
             <div class="card-head"><h3>Talk to a person</h3></div>
             <figure class="support-art">
-              <img src="./photos/support-tiger-help.jpg" alt="A white-grey ghost tiger reaching a paw down to a young mother carrying her small boy, on a rooftop at dusk" loading="lazy">
+              <img src="./photos/support-tiger-help.jpg" alt="A white-grey ghost tiger reaching a paw down to a young mother carrying her small boy, on a rooftop at dusk" loading="lazy" decoding="async">
               <figcaption>Somebody answers. If the day has gone sideways, start with a call \u2014 a real person picks up.</figcaption>
             </figure>
             <div class="list support-contact">
@@ -495,10 +636,50 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
             <div class="card-head"><h3>Accessibility</h3><div class="right">${badge("Applies app-wide", "muted")}</div></div>
             ${[["largeText", "Larger text", "Increase body and table text"], ["highContrast", "High contrast", "Stronger borders and brighter text"], ["reduceMotion", "Reduce motion", "Turn off animations and transitions"], ["copperShine", "Copper shine", "Moving copper light on buttons, cards and sign-in"]].map(([key, label, desc]) => {
               const on = key === "copperShine" ? s2.preferences[key] !== false : Boolean(s2.preferences[key]);
-              return `<div class="switch"><div class="txt"><b>${label}</b><span>${desc}</span></div><div class="toggle ${on ? "on" : ""}" data-action="a11y-toggle" data-id="${key}" role="switch" aria-checked="${on ? "true" : "false"}" tabindex="0"></div></div>`;
+              return `<div class="switch"><div class="txt"><b>${label}</b><span>${desc}</span></div><div class="toggle ${on ? "on" : ""}" data-action="a11y-toggle" data-id="${key}" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${label}" tabindex="0"></div></div>`;
             }).join("")}
           </div>
+          <div class="btn-row mt10"><a class="btn xs ghost" href="#/accessibility" id="support-accessibility-link">${icon("access")}Accessibility statement</a></div>
         </div>
+      </div>
+
+      <div class="card mt18" id="support-tiers">
+        <div class="card-head"><h3>Support tiers and response times</h3><div class="right">${badge("Owner editable", "tiger")}${isAdmin ? `<button class="btn xs ghost" type="button" data-action="support-tier-new">${icon("plus")}Add tier</button>` : ""}${isAdmin && Array.isArray(s2.supportTiers) && s2.supportTiers.length ? `<button class="btn xs ghost" type="button" data-action="support-tier-reset-open">Reset</button>` : ""}</div></div>
+        <p class="small muted">Support runs from the office in Mountain Time. Every tier includes the Support screen, the Reno assistant and the short Help &amp; training guides. Response times are targets during office hours, Mon–Fri 7am–7pm MT and Sat 8am–4pm MT, and are not a signed service level agreement. No tier includes a 24-hour telephone line.</p>
+        <div class="grid g3 mt14" data-support-tiers>
+          ${tiers.map((tier) => `<div class="card" data-support-tier="${esc(tier.id)}">
+            <div class="card-head"><h3>${esc(tier.name)}</h3><div class="right">${badge(tier.id === "standard" ? "Included" : "Add-on", tier.id === "standard" ? "ok" : "tiger")}${isAdmin ? `<button class="btn xs ghost" type="button" data-action="support-tier-edit" data-id="${esc(tier.id)}" aria-label="Edit ${esc(tier.name)} tier">Edit</button>` : ""}${isAdmin && tiers.length > 1 ? `<button class="btn xs ghost" type="button" data-action="support-tier-delete-open" data-id="${esc(tier.id)}" aria-label="Delete ${esc(tier.name)} tier">Delete</button>` : ""}</div></div>
+            <div class="small" style="font-weight:700;color:var(--tiger)">${esc(tier.price)}</div>
+            <div class="small mt6"><b>${esc(tier.response)}</b></div>
+            <ul class="small muted mt10" style="padding-left:18px;display:grid;gap:5px;line-height:1.5">${tier.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ul>
+          </div>`).join("")}
+        </div>
+        <div class="note mt14">${icon("shield")} Prices are CAD before tax. ${isAdmin ? "Edit a tier to change its name, price, response time or what is included. Delete removes a tier, as long as at least one tier stays. Changes show to every role on this screen." : "An administrator can edit tiers. Ask the office at office@tigerstriped.ca to add or change a tier."} This build does not charge support tiers in the app. A signed SLA or 24/7 phone line is only by separate written agreement.</div>
+      </div>
+
+      ${supportB2CardHtml(isAdmin)}
+
+      <div class="card mt18" id="support-request">
+        <div class="card-head"><h3>Request support</h3><div class="right">${badge(canSeeAllRequests ? "Office inbox" : "Your requests", "muted")}</div></div>
+        <p class="small muted">Send a written request to the office. It is saved with a reference and appears below. For a site emergency call 911 first, then the office line.</p>
+        <form class="grid g2 mt12" data-action="support-request-submit">
+          <div class="col gap12">
+            ${field({ label: "Topic", id: "sr-topic", type: "select", value: supportReqDraft.topic, options: ["Account or sign-in", "Billing or subscription", "Auction or bid", "Work order or job", "Payroll or payout", "Technical problem", "Accessibility request", "Other"] })}
+            ${field({ label: "Priority", id: "sr-priority", type: "select", value: supportReqDraft.priority, options: ["Normal", "High \u2014 a job or payment is at risk"] })}
+          </div>
+          <div class="col gap12">
+            ${field({ label: "What do you need help with?", id: "sr-details", type: "textarea", rows: 4, value: supportReqDraft.details, placeholder: "Tell us what happened, the job or invoice number if any, and what you would like us to do", attrs: 'maxlength="2000"' })}
+            <div class="btn-row"><button class="btn primary" type="submit">${icon("send")}Send request</button></div>
+          </div>
+        </form>
+        <div class="mb10 mt16"><b class="small">${canSeeAllRequests ? "Recent support requests" : "Your support requests"}</b></div>
+        ${requests.length ? `<div class="list" data-support-requests>${requests.map((r) => `<div class="list-item" data-support-request="${esc(r.id)}">
+          <div class="ico">${icon("chat")}</div>
+          <div class="main"><div class="t">${esc(r.id)} \xB7 ${esc(r.topic)} ${badge(String(r.priority || "Normal"), r.priority === "High" ? "warn" : "muted")} ${badge(String(r.status || "Open"), r.status === "Resolved" ? "ok" : "tiger")}</div>
+          <div class="s">${esc(r.details)}</div>
+          <div class="tiny dim">${esc(r.byName || r.byEmail || "Account")} \xB7 ${timeAgo(r.at)}${r.resolvedAt ? ` \xB7 Resolved ${timeAgo(r.resolvedAt)}${r.resolvedBy ? ` by ${esc(r.resolvedBy)}` : ""}` : ""}</div></div>
+          ${canSeeAllRequests ? `<div class="right"><button class="btn xs ${r.status === "Resolved" ? "ghost" : "primary"}" type="button" data-action="support-request-resolve" data-id="${esc(r.id)}" aria-label="${r.status === "Resolved" ? "Reopen" : "Resolve"} support request ${esc(r.id)}">${icon(r.status === "Resolved" ? "arrow-left" : "check")}${r.status === "Resolved" ? "Reopen" : "Resolve"}</button></div>` : ""}
+        </div>`).join("")}</div>` : `<div class="tiny dim" data-support-requests-empty>No support requests yet.</div>`}
       </div>
 
       <div class="card mt18">
@@ -523,7 +704,7 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
       </div>
 
       <div class="card mt18">
-        <div class="card-head"><h3>Frequently asked questions</h3><div class="right">${badge("Auctions & jobs", "muted")}</div></div>
+        <div class="card-head"><h3>Frequently asked questions</h3><div class="right">${badge("Auctions & jobs", "muted")}<a class="btn xs ghost" href="#/help">${icon("file")}Help &amp; training</a></div></div>
         ${faqs.map(([id, q, a]) => `<div class="accordion">
           <button class="acc-btn ${openFaq === id ? "open" : ""}" data-action="faq-toggle" data-id="${id}"><span>${esc(q)}</span><span class="chev">${icon("plus")}</span></button>
           <div class="acc-body ${openFaq === id ? "open" : ""}">${esc(a)}</div>
@@ -546,10 +727,73 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
   var auditSealToday = null;
   /* The newest line the office holds, not the newest this phone has read. */
   var auditSealLast = null;
+  /* E10: the office clock, the read log and the written retention rule. */
+  var auditClock = null;
+  var auditClockAt = 0;
+  var auditClockAskedAt = 0;
+  var auditReads = null;
+  var auditReadsLoaded = false;
+  var auditOpenedAt = 0;
+  var auditRetention = null;
+  var auditRetentionAsked = false;
+  var auditRetentionFailed = false;
+  function loadAuditRetention() {
+    if (auditRetention || auditRetentionAsked) return;
+    auditRetentionAsked = true;
+    fetch("/api/audit/retention", { credentials: "same-origin", cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((out) => {
+        if (out && out.ok) auditRetention = out;
+        else auditRetentionFailed = true;
+      })
+      .catch(() => { auditRetentionFailed = true; })
+      .finally(() => render());
+  }
+  function openAuditReads() {
+    if (get().role !== "admin") return;
+    if (Date.now() - auditClockAskedAt < 1e4) return;
+    auditClockAskedAt = Date.now();
+    fetch("/api/audit/clock", { credentials: "same-origin", cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((out) => {
+        if (out && out.ok && out.at) {
+          auditClock = out;
+          auditClockAt = Date.now();
+        }
+      })
+      .catch(() => null)
+      .finally(() => render());
+    fetch("/api/audit/reads", { credentials: "same-origin", cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((out) => {
+        if (out && out.ok) {
+          auditReads = Array.isArray(out.reads) ? out.reads : [];
+          auditReadsLoaded = true;
+        }
+      })
+      .catch(() => null)
+      .finally(() => render());
+    /* Opening the screen is written into the read log once. Two opens inside two
+       minutes are one read; the office applies the same rule. */
+    if (Date.now() - auditOpenedAt > 120000) {
+      auditOpenedAt = Date.now();
+      fetch("/api/audit/opened", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((out) => {
+          if (out && out.ok) {
+            auditReads = Array.isArray(out.reads) ? out.reads : auditReads;
+            auditReadsLoaded = true;
+            render();
+          }
+        })
+        .catch(() => null);
+    }
+  }
   function openAuditSeal() {
     if (get().role !== "admin") return;
     if (Date.now() - auditSealAskedAt < 1e4) return;
     auditSealAskedAt = Date.now();
+    openAuditReads();
     fetch("/api/audit/freeze", { credentials: "same-origin", cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((out) => {
@@ -570,6 +814,7 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
   function audit() {
     const sealHeld = auditSeal && auditSeal.at ? auditSeal : null;
     const s2 = get();
+    loadAuditRetention();
     /* Every time the screen opens, ask the office again, so the figures are the
        office's and not a copy read when the trail first opened. The ask itself
        waits ten seconds, so opening and closing the screen cannot flood it. */
@@ -616,6 +861,16 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
     const topAction = topCount(actionCounts);
     const weekAgo = nowMs - 7 * 24 * 60 * 60 * 1e3;
     const weekCount = records.filter((a) => new Date(a.at).getTime() >= weekAgo).length;
+    /* Office clock against this device clock: the office time at the moment the
+       office answered, carried forward by the time since it answered. */
+    const clock = auditClock && auditClock.at ? auditClock : null;
+    const clockNowMs = clock ? Date.parse(clock.at) + Math.max(0, Date.now() - auditClockAt) : 0;
+    const skewMs = clock ? Date.now() - clockNowMs : 0;
+    const skewMin = Math.round(Math.abs(skewMs) / 60000);
+    const skewWarn = Boolean(clock && Math.abs(skewMs) > 120000);
+    const officeTimeText = clock ? new Date(clockNowMs).toLocaleString("en-CA", { timeZone: "America/Edmonton" }) : "";
+    const deviceTimeText = new Date().toLocaleString("en-CA");
+    const reads = Array.isArray(auditReads) ? auditReads : [];
     return {
       title: "Audit trail",
       eyebrow: "Controls",
@@ -637,6 +892,31 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
           : `<div class="btn-row mt12"><button class="btn ghost" data-action="freeze-audit">${icon("lock")}${sealHeld ? "Freeze it now" : "Freeze the trail"}</button><a class="btn subtle" href="#/monitor">${icon("activity")}Monitor</a></div>
         <div class="tiny dim mt10">Only an administrator can freeze it. A frozen trail can be read but not unfrozen: a freeze that could be undone would not be worth much.</div>`}
       </div>
+
+      <div class="grid g2 mt18">
+        ${s2.role === "admin" ? `<div class="card" id="audit-clock">
+          <div class="card-head"><h3>${icon("clock")}Office clock</h3>${badge(clock ? (skewWarn ? "Device clock off" : "Matched") : "Reading", clock ? (skewWarn ? "warn" : "ok") : "muted")}</div>
+          <p class="small muted">The office stamps every new line with the office time it received it, beside the event time on the line. This card compares the office clock with this device.</p>
+          <div class="grid g2 mt10">
+            ${stat({ k: "Office time", v: clock ? esc(officeTimeText) : "\u2014", s: "America/Edmonton" })}
+            ${stat({ k: "This device", v: clock ? esc(deviceTimeText) : "\u2014", s: clock ? (skewWarn ? `Off by about ${skewMin} min` : "Within two minutes of the office") : "", tone: skewWarn ? "warn" : "" })}
+          </div>
+        </div>` : ""}
+        <div class="card" id="audit-retention">
+          <div class="card-head"><h3>${icon("file")}Written retention rule</h3>${badge(auditRetention ? `Version ${esc(String(auditRetention.version || "1"))}` : auditRetentionFailed ? "Not read" : "Reading", auditRetention ? "ok" : "muted")}</div>
+          ${auditRetention ? `<div class="tiny dim">Updated ${esc(String(auditRetention.updated || ""))} \xB7 keeps ${esc(String(auditRetention.keepMonths || 24))} months \xB7 last ${esc(String(auditRetention.readLogKeep || 200))} reads kept</div>
+          <div class="setup-list mt10">${(Array.isArray(auditRetention.facts) ? auditRetention.facts : []).map((f) => `<div class="setup-row" data-policy-fact="${esc(String(f.id || ""))}"><div><b>${esc(f.label || "")}</b><div class="small muted mt6">${esc(f.text || "")}</div></div></div>`).join("")}</div>
+          <div class="btn-row mt12"><a class="btn ghost sm" id="audit-retention-download" href="/api/audit/retention.txt" download>${icon("file")}Download the rule</a><a class="btn subtle sm" href="#/security">${icon("shield")}Security page</a></div>`
+          : auditRetentionFailed ? `<div class="note warn">${icon("alert")}The written rule could not be read from the office. <a href="/api/audit/retention.txt" download>Download the rule</a></div>`
+          : `<div class="small muted">Reading the written retention rule from the office\u2026</div>`}
+        </div>
+      </div>
+
+      ${s2.role === "admin" ? `<div class="card mt18" id="audit-reads">
+        <div class="card-head"><h3>${icon("eye")}Who read the trail</h3><div class="right">${badge(auditReads ? `${reads.length} read${reads.length === 1 ? "" : "s"} on file` : "Reading", "muted")}</div></div>
+        <p class="small muted">The office records who opens this screen and who exports the trail, with office time. The last 200 reads are kept beside the office settings and cannot be changed or wiped by a device save.</p>
+        ${reads.length ? `<div class="mt10">${reads.slice(0, 12).map((r) => `<div class="audit-read-row" data-audit-read="1"><b>${esc(r.action || "Trail read")}</b> \xB7 ${esc(r.by || r.byEmail || "Office")} <span class="tiny dim">\xB7 ${esc(fmtDateTime(r.at))}${r.detail ? ` \xB7 ${esc(r.detail)}` : ""}</span></div>`).join("")}</div>${reads.length > 12 ? `<div class="tiny dim mt8">Showing 12 of ${reads.length} reads.</div>` : ""}` : `<div class="tiny dim mt10">${auditReadsLoaded ? "No reads recorded yet." : "Reading the read log\u2026"}</div>`}
+      </div>` : ""}
 
       ${wheelAudit ? `<div class="card mt18" id="audit-wheel">
         <div class="card-head"><h3>${icon("star")}XP Spin Wheel records</h3><div class="right">${badge(wheelAudit.total ? (wheelAudit.ok ? `All ${wheelAudit.total} spin${wheelAudit.total === 1 ? "" : "s"} match` : `${wheelAudit.problems.length} need${wheelAudit.problems.length === 1 ? "s" : ""} a look`) : "No spins yet", wheelAudit.total ? (wheelAudit.ok ? "ok" : "warn") : "muted")}</div></div>
@@ -686,7 +966,7 @@ Try: "${suggestionsFor(role)[0]}" \u2014 or call the office at 1-587-914-6423.`,
           ${visible.map((a) => `<div class="audit-row">
             <div class="audit-act">${esc(a.action)}</div>
             <div class="audit-when">${fmtDateTime(a.at)}<span class="dim"> \xB7 ${timeAgo(a.at)}</span></div>
-            <div class="audit-meta"><code>${esc(a.ref)}</code> \xB7 ${esc(a.actor)} \xB7 <span class="mono">${esc(a.subject)}</span></div>
+            <div class="audit-meta"><code>${esc(a.ref)}</code> \xB7 ${esc(a.actor)} \xB7 <span class="mono">${esc(a.subject)}</span>${a.officeAt ? ` \xB7 <span class="audit-office">Office received ${esc(fmtDateTime(a.officeAt))}</span>` : ""}</div>
             <div class="audit-out">${esc(a.outcome)}</div>
           </div>`).join("")}
         </div>
@@ -848,6 +1128,146 @@ Your job page shows the crew lead, the safety sign-off, progress photos and the 
 For reference, your newest request is ${newest.id} (${newest.trade}, ${newest.status || "New"}).` : ""}`, topic: "capabilities" };
   };
   var handlers7 = {
+    "support-tier-edit": (id) => {
+      const s2 = get();
+      if (s2.role !== "admin") return toast("Admins only", "Only an administrator can edit support tiers.", "warn");
+      const tier = supportTiersOf(s2).find((t) => t.id === id);
+      if (!tier) return;
+      openModal({
+        title: `Edit ${tier.name} tier`,
+        subtitle: "Shown to every role on the Support screen.",
+        submitLabel: "Save tier",
+        action: "support-tier-save",
+        body: `<input type="hidden" id="st-id" value="${esc(tier.id)}">${field({ label: "Tier name", id: "st-name", value: tier.name })}${field({ label: "Price line", id: "st-price", value: tier.price })}${field({ label: "Response time", id: "st-response", value: tier.response })}${field({ label: "What is included (one point per line)", id: "st-points", type: "textarea", rows: 6, value: tier.points.join("\n") })}`
+      });
+    },
+    "support-tier-new": () => {
+      const s2 = get();
+      if (s2.role !== "admin") return toast("Admins only", "Only an administrator can add support tiers.", "warn");
+      if (supportTiersOf(s2).length >= 8) return toast("Tier limit", "Support can show up to 8 tiers.", "warn");
+      openModal({
+        title: "Add support tier",
+        subtitle: "Shown to every role on the Support screen.",
+        submitLabel: "Add tier",
+        action: "support-tier-save",
+        body: `${field({ label: "Tier name", id: "st-name", placeholder: "Example: Same-day" })}${field({ label: "Price line", id: "st-price", placeholder: "Example: $249 CAD per company / month" })}${field({ label: "Response time", id: "st-response", placeholder: "Example: First reply within 2 hours" })}${field({ label: "What is included (one point per line)", id: "st-points", type: "textarea", rows: 6, required: false, placeholder: "One point per line" })}`
+      });
+    },
+    "support-tier-save": () => {
+      const s2 = get();
+      if (s2.role !== "admin") { closeModal(); return toast("Admins only", "Only an administrator can edit support tiers.", "warn"); }
+      const id = val("st-id");
+      const clean = cleanSupportTier({ id: id || `tier-${Date.now().toString(36)}`, name: val("st-name"), price: val("st-price"), response: val("st-response"), points: val("st-points").split("\n") });
+      if (!clean) return toast("Check the tier", "A tier needs a name, price line and response time.", "warn");
+      const held = supportTiersOf(s2);
+      const at = held.findIndex((t) => t.id === clean.id);
+      const next = at >= 0 ? held.map((t) => t.id === clean.id ? clean : t) : [...held, clean];
+      s2.supportTiers = next.slice(0, 8);
+      addAudit({ action: id ? "Support tier updated" : "Support tier added", subject: clean.name, outcome: `${clean.price} \xB7 ${clean.response}` });
+      save();
+      closeModal();
+      render();
+      toast(id ? "Tier updated" : "Tier added", `${clean.name} shows to every role.`, "ok");
+    },
+    "support-tier-delete-open": (id) => {
+      const s2 = get();
+      if (s2.role !== "admin") return toast("Admins only", "Only an administrator can delete support tiers.", "warn");
+      const tiers = supportTiersOf(s2);
+      const tier = tiers.find((t) => t.id === id);
+      if (!tier) return;
+      if (tiers.length <= 1) return toast("Keep at least one tier", "Support needs one tier on the screen. Add another tier before deleting this one.", "warn");
+      openModal({
+        title: `Delete ${tier.name} tier?`,
+        subtitle: "This removes the tier from the Support screen for every role.",
+        submitLabel: "Delete tier",
+        action: "support-tier-delete",
+        danger: true,
+        body: `<input type="hidden" id="st-del-id" value="${esc(tier.id)}"><p class="small muted">${esc(tier.name)} · ${esc(tier.price)} · ${esc(tier.response)} is removed from the Support screen for every role. Reset puts the three default tiers back if you change your mind.</p>`
+      });
+    },
+    "support-tier-delete": () => {
+      const s2 = get();
+      if (s2.role !== "admin") { closeModal(); return toast("Admins only", "Only an administrator can delete support tiers.", "warn"); }
+      const id = val("st-del-id");
+      const held = supportTiersOf(s2);
+      const tier = held.find((t) => t.id === id);
+      if (!tier) { closeModal(); return; }
+      if (held.length <= 1) { closeModal(); return toast("Keep at least one tier", "Support needs one tier on the screen. Add another tier before deleting this one.", "warn"); }
+      const next = held.filter((t) => t.id !== id);
+      s2.supportTiers = next;
+      addAudit({ action: "Support tier deleted", subject: tier.name, outcome: `${tier.price} \xB7 ${tier.response}` });
+      save();
+      closeModal();
+      render();
+      toast("Tier deleted", `${tier.name} is off the Support screen. ${next.length} tier${next.length === 1 ? "" : "s"} remain.`, "ok");
+    },
+    "support-tier-reset-open": () => {
+      const s2 = get();
+      if (s2.role !== "admin") return toast("Admins only", "Only an administrator can reset support tiers.", "warn");
+      openModal({
+        title: "Reset support tiers?",
+        subtitle: "This puts back the three default tiers.",
+        submitLabel: "Reset tiers",
+        action: "support-tier-reset",
+        danger: true,
+        body: `<p class="small muted">Every custom name, price, response time and point is replaced with the default Standard, Priority and Enterprise tiers.</p>`
+      });
+    },
+    "support-tier-reset": () => {
+      const s2 = get();
+      if (s2.role !== "admin") { closeModal(); return toast("Admins only", "Only an administrator can reset support tiers.", "warn"); }
+      delete s2.supportTiers;
+      addAudit({ action: "Support tiers reset", subject: "Support tiers", outcome: "Default Standard, Priority and Enterprise restored" });
+      save();
+      closeModal();
+      render();
+      toast("Tiers reset", "The default tiers are back.", "ok");
+    },
+    "support-request-resolve": async (id) => {
+      const s2 = get();
+      if (!["admin", "sales"].includes(s2.role)) return toast("Office only", "Administrators and sales resolve support requests.", "warn");
+      const req = (Array.isArray(s2.supportRequests) ? s2.supportRequests : []).find((r) => r.id === id);
+      if (!req) return toast("Request not found", "That support request is no longer on file.", "warn");
+      const status = req.status === "Resolved" ? "Open" : "Resolved";
+      let out = null;
+      try {
+        const res = await fetch("/api/support/request/resolve", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, status }) });
+        out = await res.json().catch(() => null);
+        if (!res.ok || !out || !out.ok) return toast("Request not updated", out?.error || "The office could not be reached. Try again when you are online.", "warn");
+      } catch (err) {
+        return toast("Request not updated", "The office could not be reached. Try again when you are online.", "warn");
+      }
+      s2.supportRequests = (Array.isArray(s2.supportRequests) ? s2.supportRequests : []).map((r) => r && r.id === id ? out.request : r);
+      if (typeof render === "function") render();
+      toast(status === "Resolved" ? "Request resolved" : "Request reopened", `${req.id} \xB7 ${req.topic}`, status === "Resolved" ? "ok" : "info");
+    },
+    "support-b2-refresh": () => {
+      const s2 = get();
+      if (s2.role !== "admin") return toast("Admins only", "Only an administrator can check the B2 backup status.", "warn");
+      supportB2AskedAt = 0;
+      askSupportB2(true);
+    },
+    "support-request-submit": async () => {
+      const s2 = get();
+      const topic = val("sr-topic") || "Other";
+      const priority = (val("sr-priority") || "Normal").startsWith("High") ? "High" : "Normal";
+      const details = val("sr-details");
+      if (details.length < 10) return toast("Add a few details", "Tell the office what you need help with (at least 10 characters).", "warn");
+      let out = null;
+      try {
+        const res = await fetch("/api/support/request", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topic, priority, details }) });
+        out = await res.json().catch(() => null);
+        if (!res.ok || !out || !out.ok) return toast("Request not sent", out?.error || "The office could not be reached. Try again when you are online.", "warn");
+      } catch (err) {
+        return toast("Request not sent", "The office could not be reached. Try again when you are online.", "warn");
+      }
+      s2.supportRequests = [out.request, ...(Array.isArray(s2.supportRequests) ? s2.supportRequests : []).filter((r) => r && r.id !== out.request.id)].slice(0, 50);
+      supportReqDraft = { topic: "Account or sign-in", priority: "Normal", details: "" };
+      const box = document.getElementById("sr-details");
+      if (box) box.value = "";
+      if (typeof render === "function") render();
+      toast("Request sent", `${out.request.id} \xB7 the office has it`, "ok");
+    },
     "ai-send": () => {
       const s2 = get();
       const q = (val("ai-input") || "").trim() || "Hello";

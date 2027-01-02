@@ -12,13 +12,16 @@
 // written into the audit trail.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { firefox } from 'playwright';
 
 const PORT = 3132;
 const LOCAL = `http://127.0.0.1:${PORT}/`;
-const DATA = `/tmp/tsf-access-review-${process.pid}.json`;
+const DIR = mkdtempSync(path.join(os.tmpdir(), 'tsf-access-review-'));
+const DATA = path.join(DIR, 'store.json');
 const OWNER = 'gutterwatermouse@gmail.com';
 const PASSWORD = 'AccessReview2026!';
 
@@ -28,7 +31,7 @@ const server = spawn(process.execPath, ['server/index.mjs'], {
 });
 const stop = () => {
   try { server.kill('SIGTERM'); } catch {}
-  try { rmSync(DATA, { force: true }); } catch {}
+  try { rmSync(DIR, { recursive: true, force: true }); } catch {}
 };
 process.on('exit', stop);
 
@@ -117,12 +120,22 @@ try {
   assert.ok(text.includes(OWNER), 'the owner is not in the file');
   assert.ok(/admin/.test(text), 'no role is in the file');
 
-  await page.waitForTimeout(1500);
+  for (let i = 0; i < 60; i += 1) {
+    const saved = await page.evaluate(async () => {
+      try {
+        const r = await fetch('/api/state', { credentials: 'same-origin', cache: 'no-store' });
+        const j = await r.json();
+        return JSON.stringify((j && j.data && j.data.audit) || []);
+      } catch (err) { return ''; }
+    });
+    if (/Access review taken/i.test(saved)) break;
+    await page.waitForTimeout(250);
+  }
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#app .shell', { timeout: 20_000 });
   await page.goto(`${LOCAL}#/audit`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#app .shell', { timeout: 20_000 });
-  await page.waitForTimeout(1200);
+  await page.waitForFunction(() => /Access review taken/i.test(document.getElementById('app')?.innerText || ''), null, { timeout: 20_000 }).catch(() => {});
   const trail = await page.locator('#app').innerText();
   assert.ok(/Access review taken/i.test(trail), 'the review was not written into the audit trail');
   console.log('the review is written into the audit trail');

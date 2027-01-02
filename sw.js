@@ -1,12 +1,104 @@
 /* Tiger Striped — installable app shell.
    The app is already local-first; this makes the shell open without a network.
-   API responses are never cached because they contain company records. */
-const VERSION = 'tradesbook-902';
+   API responses are never cached because they contain company records.
+   Tool Delivery route map tiles have their own bounded cache so saved routes
+   still draw with no service. */
+const VERSION = 'tradesbook-972';
 const CACHE = `tiger-striped-${VERSION}`;
+const MAP_TILE_CACHE = 'tiger-striped-route-tiles-v1';
+const MAP_TILE_META_CACHE = 'tiger-striped-route-tiles-meta-v1';
+const MAP_TILE_LIMIT = 320;
+const MAP_TILE_TIMEOUT_MS = 8000;
+const MAP_TILE_HOST = 'server.arcgisonline.com';
+const MAP_TILE_PATHS = [
+  '/ArcGIS/rest/services/World_Street_Map/MapServer/tile/',
+  '/ArcGIS/rest/services/World_Imagery/MapServer/tile/',
+];
+const isRouteTile = (url) => url && url.hostname === MAP_TILE_HOST && MAP_TILE_PATHS.some((path) => url.pathname.startsWith(path));
+const keyUrl = (key) => { try { return typeof key === 'string' ? key : String(key && key.url || key || ''); } catch { return ''; } };
+const protectedTileUrls = async () => {
+  try {
+    const meta = await caches.open(MAP_TILE_META_CACHE);
+    const hit = await meta.match('/__td-route-protected');
+    if (!hit) return new Set();
+    const data = await hit.json();
+    return new Set(Array.isArray(data && data.urls) ? data.urls.map(String) : []);
+  } catch { return new Set(); }
+};
+/* Protect tiles used by saved routes first, so the worker never evicts another
+   route that still shows Offline ready while the page is working on one route. */
+const trimRouteTileCache = async (cache) => {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAP_TILE_LIMIT) return;
+    const protect = await protectedTileUrls();
+    let over = keys.length - MAP_TILE_LIMIT;
+    for (const key of keys) {
+      if (over <= 0) break;
+      const url = keyUrl(key);
+      if (!protect.has(url)) { await cache.delete(key).catch(() => null); over -= 1; }
+    }
+    if (over > 0) {
+      const left = await cache.keys();
+      for (const key of left.slice(0, over)) await cache.delete(key).catch(() => null);
+    }
+  } catch {}
+};
+/* Route map tiles are cached first so the active route map opens with no
+   network. A missing tile is fetched and stored; a failed fetch returns an
+   error so the page can fall back to its saved copy. */
+const routeTileResponse = async (request) => {
+  /* Cache storage errors never block an online map tile. */
+  let cache = null;
+  try {
+    cache = await caches.open(MAP_TILE_CACHE);
+    let cached = null;
+    try {
+      cached = cache && (await cache.match(request) || await cache.match(request.url) || await cache.match(request, { ignoreVary: true }));
+    } catch {}
+    /* Only a readable tile goes back to the page fallback; refresh an old opaque copy. */
+    if (cached && cached.type !== 'opaque') return cached;
+  } catch {
+    cache = null;
+  }
+  /* A slow tile network request stops after 8 seconds, so the page can fall
+     back to the saved tile copy at once. */
+  let response = null;
+  let ctrl = null;
+  let timer = 0;
+  try {
+    const init = { mode: 'cors', credentials: 'omit', cache: 'no-store' };
+    if (typeof AbortController === 'function') {
+      ctrl = new AbortController();
+      init.signal = ctrl.signal;
+      timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, MAP_TILE_TIMEOUT_MS);
+    }
+    const fetched = await fetch(new Request(request.url, init));
+    /* Read the whole tile while the timeout is armed, so a tile that sends
+       headers and then stalls its body also stops after 8 seconds. */
+    if (fetched && fetched.ok && fetched.type !== 'opaque') {
+      const body = await fetched.arrayBuffer();
+      response = new Response(body, { status: fetched.status, statusText: fetched.statusText, headers: fetched.headers });
+    } else {
+      response = fetched;
+    }
+  } catch {
+    return Response.error();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  if (response && response.ok && response.type !== 'opaque' && cache) {
+    try {
+      await cache.put(request.url, response.clone());
+      await trimRouteTileCache(cache);
+    } catch {}
+  }
+  return response;
+};
 const CORE = [
   './',
-  `./styles.tb902.css`,
-  `./js/app.tb902.bundle.js`,
+  `./styles.tb972.css`,
+  `./js/app.tb972.bundle.js`,
   './manifest.webmanifest',
   './js/jsqr.min.js',
   './icons/logo-192.png?v=ts3',
@@ -30,7 +122,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE && key !== MAP_TILE_CACHE && key !== MAP_TILE_META_CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
@@ -69,6 +161,10 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  if (isRouteTile(url)) {
+    event.respondWith(routeTileResponse(request));
+    return;
+  }
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
@@ -85,6 +181,32 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => caches.match('./index.html').then((cached) => cached || caches.match('./')))
+    );
+    return;
+  }
+
+  /* Photos, icons and the build-stamped script and stylesheet keep the same
+     address. Show the cached copy straight away and refresh it in the
+     background, so pictures appear at once on a return visit. */
+  const staticAsset = /^\/(photos|icons)\//.test(url.pathname) || /^\/js\/[^/]+\.js$/.test(url.pathname) || /^\/styles(\.tb\d+)?\.css$/.test(url.pathname);
+  if (staticAsset) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const fresh = fetch(request)
+          .then((response) => {
+            if (response && response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => cached);
+        if (cached) {
+          event.waitUntil(fresh.catch(() => null));
+          return cached;
+        }
+        return fresh;
+      })
     );
     return;
   }

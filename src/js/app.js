@@ -166,6 +166,29 @@
      the thumb to stop, so the screen is never rebuilt under a moving scroll. */
   var scrollQuietRender = false;
   var scrollQuietTimer = 0;
+  /* A quiet redraw must not wipe a field a person is typing in. Wait until the
+     field loses focus before the screen is rebuilt. */
+  function fieldBeingEdited() {
+    const el = typeof document !== 'undefined' ? document.activeElement : null;
+    return Boolean(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''));
+  }
+  function cancelScrollQuietRender() {
+    scrollQuietRender = false;
+    clearTimeout(scrollQuietTimer);
+  }
+  function flushScrollQuietRender() {
+    if (!scrollQuietRender) return;
+    if (fieldBeingEdited() || (typeof lastFieldTouch === 'number' && Date.now() - lastFieldTouch < 3500)) {
+      clearTimeout(scrollQuietTimer);
+      scrollQuietTimer = setTimeout(flushScrollQuietRender, 350);
+      return;
+    }
+    scrollQuietRender = false;
+    render();
+  }
+  ["pointerdown", "mousedown", "keydown", "input", "change"].forEach((ev) => {
+    document.addEventListener(ev, cancelScrollQuietRender, true);
+  });
   /* True while the page is being scrolled, and the time of the last scroll
      step. A plain flag, not a class on the page root: a class on the root
      restyles every element on a long phone page, which froze the start and
@@ -356,7 +379,7 @@
     el.className = phone ? "install-banner inline" : "install-banner";
     el.setAttribute("role", "region");
     el.setAttribute("aria-label", "Install Tiger Striped");
-    el.innerHTML = `<img class="install-banner-tile" src="./icons/logo-192.png?v=ts3" alt="" width="28" height="28" decoding="async">
+    el.innerHTML = `<img class="install-banner-tile" src="./icons/logo-192.png?v=ts3" alt="" width="28" height="28" decoding="async" loading="lazy">
     <div class="install-banner-copy"><b>${ios ? "Add to Home Screen" : "Install app"}</b></div>
     <button type="button" class="install-banner-go" data-install-go aria-label="${ios ? "Show me how to add Tiger Striped to your home screen" : "Install Tiger Striped"}">${ios ? "Show me" : "Install"}</button>
     <button type="button" class="install-banner-close" data-install-later aria-label="Dismiss install prompt" title="Dismiss">\xD7</button>`;
@@ -455,6 +478,7 @@
     "roof-finishes": { view: roofFinishesPage, nav: "roofing" },
     "data-tools": { view: dataTools, nav: "data-tools" },
     setup: { view: setup, nav: "setup" },
+    onboarding: { view: onboardingPlanPage, nav: "onboarding" },
     "email-settings": { view: emailSettingsPage, nav: "email-settings" },
     inbox: { view: inbox, nav: "inbox" },
     "customer-timeline": { view: customerTimeline, nav: "customer-timeline" },
@@ -495,15 +519,29 @@
     codes: { view: codesPage, nav: "codes" },
     cloud: { view: cloudPage, nav: "cloud" },
     privacy: { view: privacyPage, nav: "privacy" },
+    devices: { view: devicesPage, nav: "devices" },
     erasure: { view: erasurePage, nav: "erasure" },
     errors: { view: errorsPage, nav: "errors" },
     monitor: { view: monitorPage, nav: "monitor" },
+    "api-access": { view: apiAccessPage, nav: "api-access" },
+    "custom-fields": { view: customFieldsPage, nav: "custom-fields" },
+    approvals: { view: approvalsPage, nav: "approvals" },
     jobber: { view: jobberPage, nav: "jobber" },
     incident: { view: incidentPage, nav: "incident" },
     status: { view: statusPage, nav: "status" },
     security: { view: securityPage, nav: "security" },
     dpa: { view: dpaPage, nav: "dpa" },
     location: { view: locationPage, nav: "location" },
+    vendors: { view: vendorPage, nav: "vendors" },
+    dependencies: { view: dependencyPage, nav: "dependencies" },
+    pci: { view: pciPage, nav: "pci" },
+    gdpr: { view: gdprPage, nav: "gdpr" },
+    policies: { view: policiesPage, nav: "policies" },
+    encryption: { view: encryptionPage, nav: "encryption" },
+    accessibility: { view: accessibilityPage, nav: "accessibility" },
+    trust: { view: trustPage, nav: "trust" },
+    questionnaire: { view: questionnairePage, nav: "questionnaire" },
+    "change-log": { view: changeLogPage, nav: "change-log" },
     scan: { view: scanPage, nav: "scan" },
     disputes: { view: customerDisputes, nav: "disputes" },
     contract: { view: contract, nav: "job" },
@@ -533,6 +571,7 @@
     quote: { view: quote, nav: "quote" },
     ballpark: { view: ballparkPage, nav: "ballpark" },
     support: { view: index2, nav: "support" },
+    help: { view: helpCenterPage, nav: "help" },
     audit: { view: audit, nav: "audit" },
     usage: { view: usagePage, nav: "usage" },
     roles: { view: rolesPage, nav: "roles" },
@@ -710,11 +749,16 @@
         { key: "pricing", label: "Plans & pricing", href: "#/pricing", icon: "card" },
         { key: "calculator", label: "Cost calculator", href: "#/calculator", icon: "chart" },
         { key: "whats-new", label: "What's new", href: "#/whats-new", icon: "spark", roles: ["sales", "admin"] },
+        { key: "help", label: "Help & training", href: "#/help", icon: "file" },
         { key: "support", label: "Support", href: "#/support", icon: "chat" },
         { key: "privacy", label: "Privacy & account", href: "#/privacy", icon: "lock", roles: ["sales", "admin", "contractor", "customer", "worker"] },
+        { key: "devices", label: "Devices", href: "#/devices", icon: "phone", roles: ["sales", "admin", "contractor", "customer", "worker"] },
         { key: "erasure", label: "Deletion & erasure", href: "#/erasure", icon: "trash", roles: ["admin"] },
         { key: "errors", label: "Errors", href: "#/errors", icon: "alert", roles: ["admin"] },
         { key: "monitor", label: "Monitor", href: "#/monitor", icon: "activity", roles: ["admin"] },
+        { key: "api-access", label: "API & webhooks", href: "#/api-access", icon: "send", roles: ["admin"] },
+        { key: "custom-fields", label: "Custom fields", href: "#/custom-fields", icon: "file", roles: ["admin"] },
+        { key: "approvals", label: "Approvals", href: "#/approvals", icon: "shield", roles: ["admin"] },
         { key: "jobber", label: "Jobber sync", href: "#/jobber", icon: "send", roles: ["admin"] },
         { key: "incident", label: "Incident plan", href: "#/incident", icon: "alert", roles: ["admin"] },
         { key: "audit", label: "Audit trail", href: "#/audit", icon: "shield", roles: ["sales", "admin"] },
@@ -752,6 +796,7 @@
     roof3d: ["admin", "sales", "contractor", "worker"],
     "data-tools": ["sales", "admin"],
     setup: ["sales", "admin"],
+    onboarding: ["sales", "admin"],
     "email-settings": ["admin"],
     inbox: ["sales", "admin", "contractor", "customer", "worker"],
     "customer-timeline": ["sales", "admin"],
@@ -779,11 +824,24 @@
     codes: ["sales", "admin"],
     cloud: ["sales", "admin"],
     privacy: ["sales", "admin", "contractor", "customer", "worker"],
+    devices: ["sales", "admin", "contractor", "customer", "worker"],
     dpa: ["sales", "admin", "contractor", "customer", "worker"],
     location: ["sales", "admin", "contractor", "customer", "worker"],
+    vendors: ["sales", "admin", "contractor", "customer", "worker"],
+    dependencies: ["sales", "admin", "contractor", "customer", "worker"],
+    pci: ["sales", "admin", "contractor", "customer", "worker"],
+    gdpr: ["sales", "admin", "contractor", "customer", "worker"],
+    policies: ["sales", "admin", "contractor", "customer", "worker"],
+    encryption: ["sales", "admin", "contractor", "customer", "worker"],
+    trust: ["sales", "admin", "contractor", "customer", "worker"],
+    questionnaire: ["sales", "admin", "contractor", "customer", "worker"],
+    "change-log": ["sales", "admin", "contractor", "customer", "worker"],
     erasure: ["admin"],
     errors: ["admin"],
     monitor: ["admin"],
+    "api-access": ["admin"],
+    "custom-fields": ["admin"],
+    approvals: ["admin"],
     jobber: ["admin"],
     incident: ["admin"],
     status: ["sales", "admin", "contractor", "customer"],
@@ -853,6 +911,7 @@
     "escrow-register": ["sales", "admin"],
     escrow: ["sales", "admin"],
     support: ["sales", "admin", "contractor", "customer", "worker"],
+    help: ["sales", "admin", "contractor", "customer", "worker"],
     "customer-help": ["customer", "worker"],
     "customer-progress": ["customer", "sales", "admin", "worker"],
     "customer-documents": ["customer", "sales", "admin", "worker"],
@@ -899,6 +958,13 @@
     return /escrow|customer paid|contract signed|invoice|material|refund|supplier|purchase order|job complete|sold price|profit|commission/i.test(String(a.title || "")) || /escrow|customer (paid|signed|contract)|refund|sold price|profit|margin/i.test(String(a.body || ""));
   };
   var visibleAlerts = (s2) => (s2.alerts || []).filter((a) => {
+    /* Driver tracking and geofence alerts go only to office roles and the
+       assigned driver. Other partners, crew and customers never see them. */
+    if (a.driverId) {
+      const driver = typeof tdActiveDriverForView === "function" ? tdActiveDriverForView(s2) : null;
+      const driverVisible = typeof tdAlertDriverVisible === "function" ? tdAlertDriverVisible(a, s2, driver) : (["admin", "sales"].includes(s2.role) ? (!a.roles || a.roles.includes(s2.role)) : Boolean(driver && driver.id === a.driverId));
+      if (driverVisible !== null) return driverVisible;
+    }
     if (a.roles && !a.roles.includes(s2.role)) return false;
     if (s2.role === "contractor" && officeMoneyAlert(a)) return false;
     /* A crew login is not the office and not the partner: only a notice written
@@ -957,6 +1023,16 @@
     "security",
     "dpa",
     "location",
+    "vendors",
+    "dependencies",
+    "pci",
+    "gdpr",
+    "policies",
+    "encryption",
+    "accessibility",
+    "trust",
+    "questionnaire",
+    "change-log",
     "status"
   ]);
   var PUBLIC_FORM_ROUTES = /* @__PURE__ */ new Set(["contractor-apply", "driver-apply", "quote", "booking"]);
@@ -1161,7 +1237,7 @@
       <nav class="nav">${linksHtml}</nav>
     </details>`;
     if (s2.role === "customer") {
-      const storeKeys = ["premium", "tiger-store-track", "gift-card", "support", "pricing", "privacy"];
+      const storeKeys = ["premium", "tiger-store-track", "gift-card", "support", "pricing", "privacy", "devices"];
       const homeOpen = !storeKeys.includes(def.nav) || navOpenKeys.has("your-home");
       const storeOpen = storeKeys.includes(def.nav) || navOpenKeys.has("store-help");
       return `
@@ -1192,7 +1268,7 @@
     </nav>
     </details>
     <details class="nav-fold" data-nav-group="store-help"${storeOpen ? " open" : ""}>
-    <summary class="nav-bar"><span class="nav-bar-name">${icon("star")}<span>Store &amp; help</span></span><span class="nav-bar-count">6 links</span></summary>
+    <summary class="nav-bar"><span class="nav-bar-name">${icon("star")}<span>Store &amp; help</span></span><span class="nav-bar-count">7 links</span></summary>
     <nav class="nav">
       <a href="#/premium" class="${def.nav === "premium" ? "active" : ""}">${icon("star")}<span>Tiger Premium</span></a>
       <a href="#/tiger-store-track" class="${def.nav === "tiger-store-track" ? "active" : ""}">${icon("search")}<span>Store order tracking</span></a>
@@ -1200,6 +1276,7 @@
       <a href="#/support" class="${def.nav === "support" ? "active" : ""}">${icon("chat")}<span>Support</span></a>
       <a href="#/pricing" class="${def.nav === "pricing" ? "active" : ""}">${icon("card")}<span>Plans &amp; pricing</span></a>
       <a href="#/privacy" class="${def.nav === "privacy" ? "active" : ""}">${icon("lock")}<span>Privacy &amp; account</span></a>
+      <a href="#/devices" class="${def.nav === "devices" ? "active" : ""}">${icon("phone")}<span>Devices</span></a>
     </nav>
     </details>`;
     }
@@ -1601,11 +1678,12 @@
       ["customer", "Customer"]
     ];
     return `
+    <a class="ts-skip-link" href="#view" id="ts-skip-link" data-action="skip-main">Skip to main content</a>
     <div class="shell">
       <div class="nav-backdrop" data-action="nav-close"></div>
       <aside class="sidebar" aria-label="Main navigation">
         <a class="brand brand-btn" href="${guest ? "#/welcome" : "#/today"}" title="${guest ? "Open the welcome page" : "Open the dashboard"}" aria-label="${guest ? "Welcome" : "Dashboard"}">
-          <img class="brand-menu-logo" src="./icons/ts-logo-copper-black.webp?v=tb821" alt="" width="62" height="62" decoding="async">
+          <img class="brand-menu-logo" src="./icons/ts-logo-copper-black.webp?v=tb821" alt="" width="62" height="62" decoding="async" loading="lazy">
           <span class="brand-lockup"><span class="brand-name">Tiger Striped</span><span class="brand-sub">Dashboard</span></span>
         </a>
         <div class="sidebar-app-actions">
@@ -1642,7 +1720,7 @@
 
       <div class="main">
         <a class="ts-top-mark" href="${guest ? "#/welcome" : "#/today"}" aria-label="Tiger Striped home" title="Tiger Striped">
-          <img src="./icons/ts-logo-copper-black.webp?v=tb821" alt="Tiger Striped TS monogram" width="34" height="34" decoding="async">
+          <img src="./icons/ts-logo-copper-black.webp?v=tb821" alt="Tiger Striped TS monogram" width="34" height="34" decoding="async" loading="lazy">
           <span class="ts-top-mark-word">Tiger Striped</span>
         </a>
         ${s2.adminView ? adminViewBanner(s2) : ""}
@@ -1682,8 +1760,8 @@
         ${!guest && s2.remote ? `<div class="acct-note-wrap"><div class="note" style="margin:0;background:rgba(226,149,63,.08);border:1px solid rgba(226,149,63,.28)">${icon("shield")} <b>${esc(s2.remote.email)}</b> \xB7 ${s2.remote.role === "customer" ? "Homeowner account" : ["hired", "active"].includes(s2.remote.status) ? "Hired account" : "Application in review"} \u2014 stored on the Tiger Striped server, so this account opens on any phone or laptop.</div></div>` : ""}
         ${ADVERTISING_NAV.has(def.nav) && def.nav !== "welcome" ? mainPartnerAdStrip({ compact: true }) : ""}
         ${typeof tigerStoreAdBanner === "function" ? tigerStoreAdBanner(def.nav) : ""}
-        ${pageArt(def.nav) || (CREST_NAV.has(def.nav) ? tsCrest(def.nav === "welcome" ? "xl" : "lg") : "")}
-        <main class="view" id="view">${view2.html || ""}</main>
+        ${pageArt(def.nav) || (CREST_NAV.has(def.nav) ? tsCrest(def.nav === "welcome" ? "xl" : "lg") : pageArtFallback(def.nav))}
+        <main class="view" id="view" tabindex="-1">${view2.html || ""}</main>
         ${guest ? "" : mobileTabs(s2, def)}
       </div>
     </div>`;
@@ -1712,7 +1790,24 @@
       localStorage.setItem(FOLDS_KEY, JSON.stringify(map));
     } catch {
     }
+    if (typeof accountDataPut === "function" && typeof accountDataState === "object" && accountDataState.loaded) accountDataPut("ui.folds", map);
   };
+  var applyOpenFoldsValue = (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    try {
+      localStorage.setItem(FOLDS_KEY, JSON.stringify(value));
+    } catch (err) { /* in-memory still works */ }
+    if (foldRoute || document.querySelector("#app details")) restoreOpenFolds();
+  };
+  if (typeof accountDataRegister === "function") {
+    accountDataRegister("ui.folds", {
+      apply: applyOpenFoldsValue,
+      read: () => {
+        const saved = readOpenFolds();
+        return Object.keys(saved).length ? saved : null;
+      },
+    });
+  }
   var foldLabel = (details) => {
     const summary2 = details.querySelector(":scope > summary");
     if (!summary2) return "section";
@@ -1840,7 +1935,7 @@
      A size watcher draws the row again only when its panel changes size, so
      scrolling and clicking stay fast and a bolt never crosses the panel edge. */
   var BOLT_PANELS = ".card:not(.fold):not(.flush):not(.ts-stock-panel):not(.trade-art-app):not(.reno-ai-panel), .mk-card, .stat, .acct-stat, .page-head, .hero, .today-hero, .acct-hero, .mk-hero, .modal, .ts-store-card, .deck-card, .ask-box, .job-card, .box, .panel, .auth-card, .receipt, .ts-gov-tile";
-  var boltRO = null, boltSeen = null, boltNarrow = null, boltQueue = null, boltFrame = 0;
+  var boltRO = null, boltIO = null, boltSeen = null, boltNarrow = null, boltQueue = null, boltFrame = 0;
   function boltPaintOne(el) {
     if (!el || !el.isConnected) return;
     /* tb883: a closed <details> card shows only its summary. A layer put
@@ -1861,23 +1956,29 @@
     var x0 = INSET + half, y0 = INSET + half, x1 = w - x0, y1 = h - y0;
     var innerW = x1 - x0, innerH = y1 - y0;
     if (innerW < 8 || innerH < 8) return;
-    var S = narrow ? 135 : 160;
-    if (Math.min(w, h) < 230) S = narrow ? 100 : 112;
-    var P = 2 * (innerW + innerH);
-    var n = Math.max(4, Math.round(P / S));
-    var gap = P / n;
+    /* tb910: fewer bolts, spaced further apart round every panel. */
+    /* tb969: a bolt sits in every corner, and each side is split into the
+       same number of equal gaps, with the same count on opposite sides, so
+       the row mirrors left to right and top to bottom and the corner gaps
+       match along each side. */
+    var S = narrow ? 225 : 260;
+    if (Math.min(w, h) < 230) S = narrow ? 150 : 165;
+    var nH = Math.max(1, Math.round(innerW / S));
+    var nV = Math.max(1, Math.round(innerH / S));
+    var gapH = innerW / nH, gapV = innerH / nV;
     box = document.createElement("div");
     box.className = "tb-bolts";
     box.setAttribute("aria-hidden", "true");
     var dots = [];
-    for (var k = 0; k < n; k++) {
-      var d = k * gap;
-      var bx, by;
-      if (d <= innerW) { bx = x0 + d; by = y0; }
-      else if (d <= innerW + innerH) { bx = x1; by = y0 + (d - innerW); }
-      else if (d <= 2 * innerW + innerH) { bx = x1 - (d - innerW - innerH); by = y1; }
-      else { bx = x0; by = y1 - (d - 2 * innerW - innerH); }
-      dots.push([bx, by]);
+    for (var hc = 0; hc <= nH; hc++) {
+      var px = x0 + hc * gapH;
+      dots.push([px, y0]);
+      dots.push([px, y1]);
+    }
+    for (var vc = 1; vc < nV; vc++) {
+      var py = y0 + vc * gapV;
+      dots.push([x0, py]);
+      dots.push([x1, py]);
     }
     /* tb881: leave out any bolt that would sit on a word or a control. */
     var pad = 2;
@@ -1954,6 +2055,7 @@
     el.__tbBoltN = narrow;
   }
   function boltQueueOne(el) {
+    if (!el || el.__tbNear === false) return;
     if (!boltQueue) boltQueue = new Set();
     boltQueue.add(el);
     if (boltFrame) return;
@@ -1982,23 +2084,194 @@
       return;
     }
     if (!boltSeen) boltSeen = new Set();
-    if (!boltRO) boltRO = new ResizeObserver((entries) => { entries.forEach((en) => boltQueueOne(en.target)); });
+    /* tb912: a long Store shelf has dozens of panels. Only paint the panels
+       near the visible screen; the rest get their bolts when they scroll close.
+       This keeps the first Store click quick on a phone or a slow computer. */
+    var hasIO = typeof IntersectionObserver !== "undefined";
+    if (hasIO && !boltIO) {
+      boltIO = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          var el = en.target;
+          el.__tbNear = en.isIntersecting;
+          if (en.isIntersecting) {
+            el.__tbBoltW = -1;
+            boltQueueOne(el);
+          }
+        });
+      }, { root: null, rootMargin: "360px 0px 360px 0px" });
+    }
+    if (!boltRO) boltRO = new ResizeObserver((entries) => {
+      entries.forEach((en) => {
+        if (en.target.__tbNear === false) return;
+        boltQueueOne(en.target);
+      });
+    });
     boltSeen.forEach((el) => {
       if (!el.isConnected) {
         try { boltRO.unobserve(el); } catch (err) {}
+        if (boltIO) { try { boltIO.unobserve(el); } catch (err) {} }
         boltSeen.delete(el);
       }
     });
     var narrow = window.innerWidth <= 720;
     if (boltNarrow !== narrow) {
       boltNarrow = narrow;
-      boltSeen.forEach((el) => { el.__tbBoltW = -1; boltQueueOne(el); });
+      boltSeen.forEach((el) => {
+        if (el.__tbNear === false) return;
+        el.__tbBoltW = -1;
+        boltQueueOne(el);
+      });
     }
     nodes.forEach((el) => {
       if (boltSeen.has(el)) return;
       boltSeen.add(el);
+      if (hasIO) el.__tbNear = false;
       try { boltRO.observe(el); } catch (err) {}
+      if (hasIO) { try { boltIO.observe(el); } catch (err) {} }
     });
+  }
+  /* tb911: now and then a realistic chrome ratchet visits one bolt that is on
+     screen, sweeps it tight with four ratchet strokes, and leaves. It runs every
+     few minutes and never blocks a tap or a scroll. */
+  var RATCHET_SVG = `<svg viewBox="0 0 280 140" width="280" height="140" aria-hidden="true">
+    <defs>
+      <linearGradient id="rtChrome" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fbfdff"/><stop offset=".18" stop-color="#d9e1e8"/>
+        <stop offset=".42" stop-color="#8e99a3"/><stop offset=".58" stop-color="#f0f4f7"/>
+        <stop offset=".8" stop-color="#707b85"/><stop offset="1" stop-color="#343c43"/>
+      </linearGradient>
+      <radialGradient id="rtHead" cx=".35" cy=".28" r=".78">
+        <stop offset="0" stop-color="#ffffff"/><stop offset=".30" stop-color="#dde4ea"/>
+        <stop offset=".62" stop-color="#8f9aa4"/><stop offset=".86" stop-color="#555f68"/>
+        <stop offset="1" stop-color="#20262b"/>
+      </radialGradient>
+      <linearGradient id="rtGrip" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#59626a"/><stop offset=".3" stop-color="#2b3137"/>
+        <stop offset=".7" stop-color="#15191c"/><stop offset="1" stop-color="#050607"/>
+      </linearGradient>
+      <radialGradient id="rtSocket" cx=".4" cy=".35" r=".7">
+        <stop offset="0" stop-color="#3e464d"/><stop offset=".65" stop-color="#171b1f"/>
+        <stop offset="1" stop-color="#050607"/>
+      </radialGradient>
+    </defs>
+    <g transform="rotate(15 44 70)">
+      <rect x="49" y="58" width="176" height="24" rx="12" fill="url(#rtChrome)" stroke="#15191c" stroke-width="2"/>
+      <path d="M66 63 H198" stroke="rgba(255,255,255,.75)" stroke-width="2.5" stroke-linecap="round" opacity=".8"/>
+      <rect x="176" y="53" width="88" height="34" rx="17" fill="url(#rtGrip)" stroke="#07090a" stroke-width="2"/>
+      <path d="M188 59 V81 M196 59 V81 M204 59 V81 M212 59 V81 M220 59 V81 M228 59 V81 M236 59 V81 M244 59 V81 M252 59 V81" stroke="rgba(255,255,255,.16)" stroke-width="2"/>
+      <rect x="254" y="57" width="15" height="26" rx="7" fill="url(#rtChrome)" stroke="#1c2227" stroke-width="1.5"/>
+      <circle cx="266" cy="70" r="5" fill="#20262b" stroke="#99a4ad" stroke-width="1.5"/>
+    </g>
+    <circle cx="44" cy="70" r="31" fill="url(#rtHead)" stroke="#101417" stroke-width="3"/>
+    <circle cx="44" cy="70" r="26" fill="none" stroke="#e7edf2" stroke-width="5" stroke-dasharray="4.5 3.5" opacity=".85"/>
+    <circle cx="44" cy="70" r="20.5" fill="url(#rtChrome)" stroke="#545f68" stroke-width="1.8"/>
+    <circle cx="44" cy="70" r="12" fill="url(#rtSocket)" stroke="#b9c4cd" stroke-width="2"/>
+    <polygon points="44,61 51.5,65.5 51.5,74.5 44,79 36.5,74.5 36.5,65.5" fill="#171c20" stroke="#7d8993" stroke-width="1.3"/>
+    <circle cx="44" cy="70" r="4" fill="#050607"/>
+    <path d="M18 56 A31 31 0 0 1 58 40" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="2.5" stroke-linecap="round"/>
+    <rect x="59" y="39" width="24" height="11" rx="5.5" transform="rotate(24 59 39)" fill="url(#rtChrome)" stroke="#1b2126" stroke-width="1.5"/>
+    <circle cx="60" cy="44" r="2.4" fill="#1e2429"/>
+    <path d="M71 48 Q84 50 82 62" fill="none" stroke="#c8d2da" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+  </svg>`;
+  var ratchetTimer = 0, ratchetBusy = false, ratchetLast = null;
+  function ratchetSchedule(wait) {
+    clearTimeout(ratchetTimer);
+    var ms = typeof wait === "number" ? wait : 120000 + Math.random() * 120000;
+    ratchetTimer = setTimeout(function () { ratchetOnce(); }, ms);
+  }
+  function ratchetOnce(force) {
+    if (ratchetBusy) return false;
+    if (typeof document === "undefined" || !document.body) { ratchetSchedule(20000); return false; }
+    if (document.visibilityState === "hidden") { if (!force) ratchetSchedule(30000); return false; }
+    if (!force && (document.getElementById("market-win-cut") || document.getElementById("celebration-cut"))) { ratchetSchedule(30000); return false; }
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches && !force) {
+      ratchetSchedule(180000); return false;
+    }
+    var vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
+    var list = [];
+    document.querySelectorAll("#app .tb-bolt").forEach(function (b) {
+      var r = b.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return;
+      if (r.left < -4 || r.top < -4 || r.right > vw + 4 || r.bottom > vh + 4) return;
+      var host = b.closest(".tb-bolts");
+      if (!host || host.offsetParent === null && getComputedStyle(host).position !== "fixed") return;
+      list.push(b);
+    });
+    if (!list.length) { if (!force) ratchetSchedule(45000); return false; }
+    var pick = list[Math.floor(Math.random() * list.length)];
+    if (list.length > 1 && pick === ratchetLast) pick = list[(list.indexOf(pick) + 1) % list.length];
+    ratchetLast = pick;
+    var rc = pick.getBoundingClientRect();
+    var bx = rc.left + rc.width / 2, by = rc.top + rc.height / 2;
+    ratchetBusy = true;
+    var pos = document.createElement("div");
+    pos.className = "tb-ratchet-pos";
+    pos.setAttribute("aria-hidden", "true");
+    pos.style.left = bx.toFixed(1) + "px";
+    pos.style.top = by.toFixed(1) + "px";
+    var spin = document.createElement("div");
+    spin.className = "tb-ratchet-spin";
+    spin.innerHTML = RATCHET_SVG;
+    pos.appendChild(spin);
+    document.body.appendChild(pos);
+    var total = 3900, enter = 480, stroke = 560, tighten = 360, strokes = 4;
+    var frames = [
+      { transform: "translate(140px, 72px) rotate(-34deg)", opacity: 0, offset: 0 },
+      { transform: "translate(0px, 0px) rotate(-18deg)", opacity: 1, offset: enter / total }
+    ];
+    for (var i = 0; i < strokes; i++) {
+      var base = enter + i * stroke;
+      frames.push({ transform: "translate(0px, 0px) rotate(-18deg)", offset: base / total });
+      frames.push({ transform: "translate(0px, 0px) rotate(13deg)", offset: (base + tighten) / total });
+      frames.push({ transform: "translate(0px, 0px) rotate(-18deg)", offset: (base + stroke - 10) / total });
+    }
+    var outAt = enter + strokes * stroke;
+    frames.push({ transform: "translate(0px, 0px) rotate(-18deg)", opacity: 1, offset: outAt / total });
+    frames.push({ transform: "translate(110px, 54px) rotate(-34deg)", opacity: 0, offset: 1 });
+    var finish = function () {
+      try { pos.remove(); } catch (e) {}
+      ratchetBusy = false;
+      ratchetLast = pick;
+      if (!force) ratchetSchedule();
+      else ratchetSchedule();
+    };
+    try {
+      var anim = spin.animate(frames, { duration: total, easing: "linear", fill: "both" });
+      /* tb969: the hex head keeps the angle the ratchet leaves it at. It no
+         longer jumps back to its old angle when the tool leaves, and the next
+         visit starts from the angle it stopped at. */
+      var fromRot = Number(pick.__tbRot) || 0;
+      var toRot = fromRot + 60;
+      pick.__tbRot = toRot;
+      pick.style.rotate = toRot + "deg";
+      if (pick.animate) {
+        try {
+          var deg = function (turn) { return (fromRot + turn) + "deg"; };
+          pick.animate([
+            { rotate: deg(0), offset: 0 },
+            { rotate: deg(0), offset: enter / total },
+            { rotate: deg(15), offset: (enter + tighten) / total },
+            { rotate: deg(15), offset: (enter + stroke) / total },
+            { rotate: deg(30), offset: (enter + stroke + tighten) / total },
+            { rotate: deg(30), offset: (enter + 2 * stroke) / total },
+            { rotate: deg(45), offset: (enter + 2 * stroke + tighten) / total },
+            { rotate: deg(45), offset: (enter + 3 * stroke) / total },
+            { rotate: deg(60), offset: (outAt - (stroke - tighten)) / total },
+            { rotate: deg(60), offset: 1 }
+          ], { duration: total, easing: "ease-out", fill: "none" });
+        } catch (e2) {}
+      }
+      anim.finished.then(finish, finish);
+      setTimeout(function () { if (ratchetBusy && pos.isConnected) finish(); }, total + 900);
+    } catch (e3) {
+      spin.style.transition = "transform .4s";
+      setTimeout(finish, 900);
+    }
+    return true;
+  }
+  if (typeof window !== "undefined") {
+    window.__tsfTightenBolt = function () { return ratchetOnce(true); };
+    document.addEventListener("tsf:tighten-bolt", function () { ratchetOnce(true); });
   }
   /* The install offer and the Voice control belong to the page, not to the shell,
      which is drawn again on every screen. Keep both seated after any redraw. */
@@ -2072,6 +2345,9 @@
     if (sideStart) sidebarScrollTop = sideStart.scrollTop;
     const s2 = get();
     applyPrefs(s2);
+    /* A page draw also asks for the account's saved page data when it has not
+       loaded yet, so a fresh device restores it even after a slow sign-in. */
+    if (typeof accountDataTouch === "function") accountDataTouch();
     trackSession();
     /* Reno waves hello when the session changes to a signed-in one. */
     if (typeof renoWatchSignIn === "function") renoWatchSignIn(s2);
@@ -2099,11 +2375,7 @@
     if (!pageChanged && pageScrolling && !forceRedrawForAction) {
       scrollQuietRender = true;
       clearTimeout(scrollQuietTimer);
-      scrollQuietTimer = setTimeout(() => {
-        if (!scrollQuietRender) return;
-        scrollQuietRender = false;
-        render();
-      }, 450);
+      scrollQuietTimer = setTimeout(flushScrollQuietRender, 450);
       return;
     }
     lastViewKey = viewKey;
@@ -2148,7 +2420,7 @@
     }
     if (s2.role === "customer" && signedCustomer()) {
       const typed = (location.hash || "").replace(/^#\/?/, "").split("/")[0] || "customer";
-      const mine = ["welcome", "pricing", "calculator", "today", "inbox", "customer", "customer-auctions", "customer-contractor", "customer-sales", "job-chat", "customer-inside", "customer-stats", "customer-help", "customer-contracts", "customer-estimates", "customer-3d", "customer-progress", "customer-documents", "customer-disputes", "market", "tigers-pawn", "tool-delivery", "quote", "booking", "contractor-apply", "driver-apply", "tiger-store", "premium", "premium-product", "product", "tiger-store-track", "gift-card", "health-safety", "outside-partner", "main-partner", "advertising", "support", "ballpark", "privacy", "dpa", "location", ""];
+      const mine = ["welcome", "pricing", "calculator", "today", "inbox", "customer", "customer-auctions", "customer-contractor", "customer-sales", "job-chat", "customer-inside", "customer-stats", "customer-help", "customer-contracts", "customer-estimates", "customer-3d", "customer-progress", "customer-documents", "customer-disputes", "market", "tigers-pawn", "tool-delivery", "quote", "booking", "contractor-apply", "driver-apply", "tiger-store", "premium", "premium-product", "product", "tiger-store-track", "gift-card", "health-safety", "outside-partner", "main-partner", "advertising", "support", "ballpark",     "privacy", "devices", "dpa", "location", "vendors", "dependencies", "pci", "gdpr", "policies", "encryption", "trust", "questionnaire", "change-log", ""];
       if (!mine.includes(typed)) {
         /* A homeowner who opens the app at another address, or who launches the
            installed app at the root, lands on their own welcome page \u2014 not on
@@ -2192,7 +2464,7 @@
       window.scrollTo({ top: 0, behavior: "auto" });
       return;
     }
-    if (!isSignedOut(s2) && s2.role === "customer" && !["welcome", "pricing", "calculator", "today", "inbox", "customer", "customer-auctions", "customer-contractor", "customer-sales", "job-chat", "customer-inside", "customer-stats", "customer-help", "customer-contracts", "customer-estimates", "customer-3d", "customer-progress", "customer-documents", "customer-disputes", "market", "tigers-pawn", "tool-delivery", "quote", "booking", "contractor-apply", "driver-apply", "tiger-store", "premium", "premium-product", "product", "tiger-store-track", "gift-card", "health-safety", "outside-partner", "main-partner", "advertising", "support", "ballpark", "privacy"].includes(route)) {
+    if (!isSignedOut(s2) && s2.role === "customer" && !["welcome", "pricing", "calculator", "today", "inbox", "customer", "customer-auctions", "customer-contractor", "customer-sales", "job-chat", "customer-inside", "customer-stats", "customer-help", "customer-contracts", "customer-estimates", "customer-3d", "customer-progress", "customer-documents", "customer-disputes", "market", "tigers-pawn", "tool-delivery", "quote", "booking", "contractor-apply", "driver-apply", "tiger-store", "premium", "premium-product", "product", "tiger-store-track", "gift-card", "health-safety", "outside-partner", "main-partner", "advertising", "support", "ballpark", "privacy", "devices"].includes(route)) {
       location.hash = "#/customer";
       return;
     }
@@ -2425,7 +2697,7 @@
     const remove = document.getElementById("feedback-photo-remove");
     const hint = document.getElementById("feedback-photo-hint");
     if (label) label.textContent = feedbackPhoto ? "Use a different picture" : "Attach a screenshot or photo";
-    if (preview) preview.innerHTML = feedbackPhoto ? `<img class="fb-attach-preview" src="${esc(feedbackPhoto)}" alt="Attached picture">` : "";
+    if (preview) preview.innerHTML = feedbackPhoto ? `<img class="fb-attach-preview" src="${esc(feedbackPhoto)}" alt="Attached picture" loading="lazy" decoding="async">` : "";
     if (remove) remove.hidden = !feedbackPhoto;
     if (hint) hint.textContent = feedbackPhoto ? "This picture goes with the note. Remove it if it shows something private." : "Optional. A screenshot of the screen, or a photo of what is wrong. It is resized before it is sent.";
   };
@@ -2447,7 +2719,7 @@
             <label class="btn sm ghost photo-pick">${icon("camera")}<span id="feedback-photo-label">Attach a screenshot or photo</span><input type="file" accept="image/*" id="feedback-photo" hidden></label>
             <button class="btn sm subtle" type="button" id="feedback-photo-remove" data-action="feedback-photo-clear" ${feedbackPhoto ? "" : "hidden"}>Remove picture</button>
           </div>
-          <div id="feedback-photo-preview">${feedbackPhoto ? `<img class="fb-attach-preview" src="${esc(feedbackPhoto)}" alt="Attached picture">` : ""}</div>
+          <div id="feedback-photo-preview">${feedbackPhoto ? `<img class="fb-attach-preview" src="${esc(feedbackPhoto)}" alt="Attached picture" loading="lazy" decoding="async">` : ""}</div>
           <div class="tiny dim mt6" id="feedback-photo-hint">Optional. A screenshot of the screen, or a photo of what is wrong. It is resized before it is sent.</div>
         </div>
         <div class="small muted mt12">${icon("lock")} The page you are on (${esc(location.hash || "#/welcome")}), your role and any picture you attach go with the note so the office knows where to look. ${s2.auth?.signedOut || !s2.auth?.onboarded ? "As a guest it stays with this browser for now." : "It travels with your account to the office."}</div>
@@ -3591,6 +3863,7 @@ ${url}`)}`;
       sheet.focus();
       sheet.print();
     },
+    "devices-print": () => HANDLERS["privacy-devices-print"](),
     "session-signout": (id) => {
       const s2 = get();
       if (!liveSession(s2)) return toast("Not signed in", "Sign in to manage devices.", "warn");
@@ -3704,7 +3977,22 @@ ${url}`)}`;
     handlersBooking,
     handlersDispatch,
     handlersDpa,
-    handlersLocation
+    handlersLocation,
+    handlersVendors,
+    handlersDependencies,
+    handlersPci,
+    handlersGdpr,
+    handlersPolicies,
+    handlersEncryption,
+    handlersTrust,
+    handlersOnboardingPlan,
+    handlersHelpCenter,
+    handlersQuestionnaire,
+    handlersChangeLog,
+    handlersApiAccess,
+    handlersCustomFields,
+    handlersApprovals,
+    handlersAccessibility
   );
   var GUEST_ACTIONS = /* @__PURE__ */ new Set([
     "install-app",
@@ -3712,6 +4000,28 @@ ${url}`)}`;
     "dpa-retry",
     "location-print",
     "location-retry",
+    "vendors-print",
+    "vendors-retry",
+    "vendor-review-save",
+    "dependencies-print",
+    "dependencies-retry",
+    "dependency-check-save",
+    "pci-print",
+    "pci-retry",
+    "gdpr-print",
+    "gdpr-retry",
+    "policies-print",
+    "policies-retry",
+    "encryption-print",
+    "encryption-retry",
+    "accessibility-print",
+    "skip-main",
+    "trust-print",
+    "trust-retry",
+    "questionnaire-print",
+    "questionnaire-retry",
+    "change-log-print",
+    "change-log-download",
     "share-app",
     "share-app-copy",
     "page-share",
@@ -3905,7 +4215,8 @@ ${url}`)}`;
     "nav-toggle", "nav-close", "search-open", "bell", "quick-actions", "share-app", "share-app-copy", "feedback-open",
     "xp-wheel-open", "xp-wheel-close", "ask-reno", "ask-close",
     "tiger-store-cart-open", "tiger-store-item-edit", "gift-card-open", "tiger-store-photo-open",
-    "market-floor-open", "market-stock-open", "wo-edit-address", "advertising-phone-jump"
+    "market-floor-open", "market-stock-open", "wo-edit-address", "advertising-phone-jump",
+    "skip-main", "cust-ask-photo"
   ]);
   document.addEventListener("click", (e) => {
     if (Date.now() < quickSuppressClickUntil) {
@@ -3987,6 +4298,7 @@ ${url}`)}`;
     }).catch((err) => console.error("Form failed", form.dataset.action, err)).then(release, release);
   });
   document.addEventListener("change", (e) => {
+    if (e.target && typeof acctExportPickSet === "function" && acctExportPickSet(e.target.id, e.target.value)) return;
     if (e.target && e.target.matches && e.target.matches("[data-mbb-brand]")) {
       if (typeof mbbBrandChanged === "function") mbbBrandChanged(e.target.dataset.mbbBrand, e.target.value, e.target);
       if (typeof mbbPreview === "function") mbbPreview();
@@ -4044,6 +4356,7 @@ ${url}`)}`;
     }
   });
   document.addEventListener("input", (e) => {
+    if (e.target && typeof acctExportPickSet === "function" && acctExportPickSet(e.target.id, e.target.value)) return;
     if (e.target && e.target.closest && e.target.closest('form[data-action="mbb-submit"]')) {
       if (typeof mbbPreview === "function") mbbPreview();
     }
@@ -4150,7 +4463,9 @@ ${url}`)}`;
   document.addEventListener("keydown", (e) => {
     const key = String(e.key || "");
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || Boolean(document.activeElement?.isContentEditable);
-    const modal = Boolean(document.querySelector("#modal-root .modal, [role=\"dialog\"], #tour-layer"));
+    /* A dialog only holds the keyboard when it is on screen: the hidden Reno
+       panel is always in the page and must not block the display switches. */
+    const modal = Boolean(document.querySelector("#tour-layer")) || (typeof dialogShown === "function" ? dialogShown() : Boolean(document.querySelector("#modal-root .modal, [role=\"dialog\"]")));
     const modifier = e.metaKey || e.ctrlKey;
     if (modifier && key.toLowerCase() === "k") {
       e.preventDefault();
@@ -4167,6 +4482,25 @@ ${url}`)}`;
         return;
       }
       if (typing) return;
+    }
+    if (!modifier && !e.altKey && !modal && !e.repeat && (key === " " || key === "Enter")) {
+      const sw = document.activeElement && document.activeElement.closest ? document.activeElement.closest('[role="switch"][data-action]') : null;
+      if (sw) {
+        e.preventDefault();
+        const action = sw.dataset.action;
+        const sequence0 = renderDone;
+        const redraw = () => {
+          if (renderDone !== sequence0) return;
+          forceRedrawForAction = true;
+          try {
+            render();
+          } finally {
+            forceRedrawForAction = false;
+          }
+        };
+        Promise.resolve().then(() => runHandler(action, sw.dataset.id, sw, e)).then(redraw).catch((err) => console.error("Action failed", action, err));
+        return;
+      }
     }
     if (typing || modifier || e.altKey || modal || e.repeat) return;
     if (key === "?") {
@@ -4305,9 +4639,8 @@ ${url}`)}`;
     scrollSettle = setTimeout(() => {
       pageScrolling = false;
       if (scrollQuietRender) {
-        scrollQuietRender = false;
         clearTimeout(scrollQuietTimer);
-        render();
+        flushScrollQuietRender();
       }
     }, 170);
   };
@@ -4356,6 +4689,25 @@ ${url}`)}`;
     if (get().role !== "admin") return;
     if (!String(location.hash || "").startsWith("#/monitor")) return;
     openMonitor();
+  };
+  /* API keys and webhooks are read from the office when their screen opens. */
+  var askApiAccess = () => {
+    if (get().role !== "admin") return;
+    if (!String(location.hash || "").startsWith("#/api-access")) return;
+    openApiAccess();
+  };
+  /* Custom field definitions are read from the office when their screen opens. */
+  var askCustomFields = () => {
+    if (get().role !== "admin") return;
+    if (!String(location.hash || "").startsWith("#/custom-fields")) return;
+    openCustomFieldsAdmin();
+  };
+  /* The approval rule and the invoices waiting for a yes are read when their
+     screen opens. */
+  var askApprovals = () => {
+    if (get().role !== "admin") return;
+    if (!String(location.hash || "").startsWith("#/approvals")) return;
+    openApprovals();
   };
   /* The status page is public, so it is read for anyone who opens it, signed in or
      not: a customer who cannot get in is the person it is for. */
@@ -4406,10 +4758,21 @@ ${url}`)}`;
     askErasureDesk();
     askErrorDesk();
     askMonitor();
+    askApiAccess();
+    askCustomFields();
+    askApprovals();
     askIncident();
     askStatus();
     askDpa();
     askLocation();
+    askVendors();
+    askDependencies();
+    askPci();
+    askGdpr();
+    askPolicies();
+    askEncryption();
+    askTrust();
+    askQuestionnaire();
     setTimeout(maybePostSignupInstallPrompt, 220);
   });
   var lastExpiryRender = 0;
@@ -4444,6 +4807,10 @@ ${url}`)}`;
         lastMarketEnds = marketEnds;
         const ms = marketSweepAuctions(sNow);
         if (ms.changed) save();
+        if (ms.winners.length && typeof openMarketWinCut === "function") {
+          const lastWin = ms.winners[ms.winners.length - 1];
+          openMarketWinCut({ listingId: lastWin.listing.id, title: lastWin.listing.title, winner: lastWin.bid.bidderName || "Winner", amount: marketMoneyText(lastWin.amount) });
+        }
         if (ms.winners.length && simRenderAllowed()) render();
       }
     }
@@ -4460,7 +4827,7 @@ ${url}`)}`;
   }, 1e3);
   var SIM_VIEWS = /* @__PURE__ */ new Set(["today", "money", "inbox", "setup", "roofing", "map", "auctions", "auction-portal", "market", "tigers-pawn", "job", "jobs-in-progress", "rhino", "honeybadger", "solar", "hvac", "electrical", "plumbing", "steam", "carpentry", "drywall", "welding", "windows", "eavestrough", "painting", "insulation", "concrete", "quotes", "quote-portal", "accounting", "accounting-portal", "reno", "insights"]);
   var lastFieldTouch = 0;
-  ["pointerdown", "mousedown", "touchstart", "focusin", "keydown"].forEach((ev) => {
+  ["pointerdown", "mousedown", "touchstart", "focusin", "keydown", "input", "change"].forEach((ev) => {
     document.addEventListener(ev, (e) => {
       const el = e.target && e.target.closest ? e.target.closest('select, input, textarea, [data-action="role-switch"]') : null;
       if (el) lastFieldTouch = Date.now();
@@ -5230,6 +5597,9 @@ ${url}`)}`;
       if (saved.ok && Array.isArray(saved.lockedInvoices) && saved.lockedInvoices.length && typeof applyInvoiceLock === "function") {
         applyInvoiceLock(saved.lockedInvoices);
       }
+      if (saved.ok && Array.isArray(saved.heldInvoices) && saved.heldInvoices.length && typeof applyApprovalHeld === "function") {
+        applyApprovalHeld(saved.heldInvoices);
+      }
       if (saved.ok && Array.isArray(saved.lockedRuns) && saved.lockedRuns.length && typeof applyPayRunLock === "function") {
         applyPayRunLock(saved.lockedRuns);
       }
@@ -5291,6 +5661,7 @@ ${url}`)}`;
       }
     }
     await hydrate();
+    if (typeof schInit === "function") schInit();
     if ((get().auth?.signedOut || !get().auth?.onboarded) && noServiceOn()) setNoService(false);
     if (enforceSession()) {
       const s2 = get();
@@ -5355,7 +5726,7 @@ ${url}`)}`;
             if (!s2.customers.some((c) => String(c.email).toLowerCase() === p.email.toLowerCase())) {
               s2.customers.unshift({ id: nextCustomerId(), name: p.name, email: p.email, address: p.address || "", city: p.city || "Calgary", since: String((/* @__PURE__ */ new Date()).getFullYear()), remote: true });
             }
-            s2.remote = { email: p.email, name: p.name, company: "", role: "customer", status: "active", application: null };
+            s2.remote = { email: p.email, name: p.name, company: "", role: "customer", status: "active", application: null, owner: false };
           } else {
             s2.role = ["admin", "sales", "contractor", "worker"].includes(p.role) ? p.role : "contractor";
             s2.staffSession = p.email;
@@ -5366,8 +5737,13 @@ ${url}`)}`;
               company: p.company || "",
               role: s2.role,
               status: p.status || "in_review",
-              application: session2.application || null
+              application: session2.application || null,
+              owner: p.isOwner === true
             };
+            if (p.isOwner === true) {
+              s2.ownerEmail = String(p.email || "").toLowerCase();
+              s2.ownerName = p.name || "Owner";
+            }
           }
           /* The named screen role travels with the person, so a phone that opens
              the office on a saved session keeps the same screen table. */
@@ -5388,6 +5764,7 @@ ${url}`)}`;
     } catch {
     }
     await syncWorkspace();
+    if (typeof accountDataLoad === "function") await accountDataLoad().catch(() => null);
     askHiringDesk();
     askAccessReview();
     askRetention();
@@ -5472,6 +5849,7 @@ ${url}`)}`;
     }, 15e3);
     window.addEventListener("tsf:workspace-sync", async () => {
       const changed = await syncWorkspace();
+      if (typeof accountDataLoad === "function") await accountDataLoad().catch(() => null);
       if (changed) render();
       const wx = await refreshWeather().catch(() => null);
       if (wx) render();
@@ -5502,6 +5880,7 @@ ${url}`)}`;
     }
     seedReleaseNote(s2);
     render();
+    ratchetSchedule(75000 + Math.random() * 75000);
     const pullWeather = async () => {
       if (isSignedOut(get())) return;
       const wx = await refreshWeather().catch(() => null);

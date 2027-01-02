@@ -109,10 +109,10 @@ try {
   await button.waitFor({ timeout: 25_000 });
   let text = await page.locator('#app').innerText();
   const firstLabel = (await button.innerText()).replace(/\s+/g, ' ').trim();
-  assert.match(firstLabel, /100 of 450/, `the button says "${firstLabel}", not 100 of 450`);
+  assert.match(firstLabel, /100 of 450/i, `the button says "${firstLabel}", not 100 of 450`);
   assert.ok(text.includes('Customer 100'), 'the first page is missing its hundredth customer');
   assert.ok(!text.includes('Customer 101'), 'the book shows a customer from the page that has not been asked for');
-  console.log(`the customer book opens on ${firstLabel.replace(/^Load more\s*/, '')}`);
+  console.log(`the customer book opens on ${firstLabel.replace(/^Load more\s*/i, '')}`);
 
   await button.click();
   await page.waitForFunction(

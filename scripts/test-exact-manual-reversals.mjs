@@ -77,6 +77,7 @@ const seeded = await api('/state', {
       roofing: { workOrders: [], contractors: [], estimates: [], quoteRequests: [], disputes: [], safetySignoffs: [], salesStaff: [], documents: [], weatherCity: 'Calgary' },
       store: { funds: FUNDS, city: 'Calgary', owned: [], ledger: [] },
       accounting: {
+        version: 16,
         openedAt: '2026-01-01T00:00:00.000Z',
         journal: [
           { id: 'JE-0001', key: 'manual:MJE-1', date: today, at, memo: 'Tools for the crew', ref: 'MANUAL', source: 'manual', lines: [{ code: '6100', dr: TOOLS, cr: 0 }, { code: '1000', dr: 0, cr: TOOLS }], total: TOOLS },
@@ -172,7 +173,7 @@ try {
   let sheetText = '';
   for (let waited = 0; waited < 30_000; waited += 1_000) {
     sheetText = (await page.evaluate(() => document.querySelector('#app')?.innerText || '')).replace(/\s+/g, ' ');
-    if (/Cash flow/i.test(sheetText) && /Manual reversals/i.test(sheetText)) break;
+    if (new RegExp(`Manual reversals\\s*${money3(TOOLS)}`, 'i').test(sheetText) && new RegExp(`Closing cash\\s*${money3(CASH)}`, 'i').test(sheetText)) break;
     await paper.click().catch(() => null);
     await sleep(1_000);
   }
@@ -186,7 +187,7 @@ try {
 
   /* The reversal cancels the tools bill, so the profit and loss is the $500
      deposit less the $200 of fuel. */
-  const plText = await openTab('pl', /Net income/i);
+  const plText = await openTab('pl', new RegExp(`Net income\\s*${money3(NET)}`, 'i'));
   assert.match(plText, new RegExp(`Net income\\s*${money3(NET)}`, 'i'), `the profit and loss does not net the reversal: ${JSON.stringify(plText.slice(0, 900))}`);
   assert.ok(!/6100 \\xB7 Software, tools & office/i.test(plText), `the profit and loss still carries the tools bill the reversal cancelled: ${JSON.stringify(plText.slice(0, 900))}`);
   console.log(`the profit and loss shows $${money2(NET)} of net income with the reversal in it`);

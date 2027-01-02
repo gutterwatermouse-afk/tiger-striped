@@ -137,9 +137,9 @@
       <div class="calc-grid2 mt14">
         <section class="card calc-panel tiger-card">
           <h2>${icon("hammer")}Tiger Striped</h2>
-          <p class="calc-hint">Default is the in-app C$${v.tigerSeatRate || 0} per contractor/sales seat per month, plus GST. One contractor seat covers one crew. Replace this with a written quote.</p>
-          ${costCalcField("Contractor seats", "tigerCrewSeats", "One seat covers one crew", { step: 1 })}
-          ${costCalcField("Sales seats", "tigerSalesSeats", "One per sales associate", { step: 1 })}
+          <p class="calc-hint">Default is the in-app C$${v.tigerSeatRate || 0} per seat per month, plus GST. Partner crew tiers: 1 seat $400 (up to 4 workers), 2 seats $800 (up to 8 workers), 3+ seats $2,500 (12+ workers). Sales tiers: 1 salesman = 1 seat $400, 2 salesmen = 2 seats $800, 3+ salesmen = 3 seats at $2,500. Replace this with a written quote.</p>
+          ${costCalcField("Contractor seats", "tigerCrewSeats", "1 seat per 4 workers, 2 per 4\u20138, 3+ package for 12+", { step: 1 })}
+          ${costCalcField("Sales seats", "tigerSalesSeats", "1 salesman = 1 seat, 2 = 2 seats, 3+ = 3 seats", { step: 1 })}
           ${costCalcField("Monthly rate per seat", "tigerSeatRate", "CAD, before GST", { step: 10 })}
           ${costCalcField("One-time setup", "tigerSetup", "CAD; zero in the absence of a published fee", { step: 100 })}
           ${costCalcField("Monthly add-ons", "tigerAddons", "CAD; enter quote extras", { step: 10 })}
@@ -217,7 +217,7 @@
       <section class="card calc-panel mt14">
         <div class="card-head"><h3>Assumptions, limits and sources</h3></div>
         <ul class="calc-notes">
-          <li><b>Tiger Striped planning price:</b> the app uses one partner/sales seat at C$${Number(typeof SUB_PER_SEAT !== "undefined" ? SUB_PER_SEAT : 400) || 400} per month plus GST, and one contractor partner seat covers one crew. This is an in-app seat rate, not a published roofing platform plan. Confirm the company contract before relying on it.</li>
+          <li><b>Tiger Striped planning price:</b> the app starts at C$${Number(typeof SUB_PER_SEAT !== "undefined" ? SUB_PER_SEAT : 400) || 400} per seat per month plus GST. Partner crew seats follow crew size: 1 seat $400 for up to 4 workers, 2 seats $800 for up to 8 workers, and 3+ seats at the $2,500 package for 12+ workers (also covering 9 to 11). Sales seats follow the sales team: 1 salesman is 1 seat at $400, 2 salesmen are 2 seats at $800, and 3+ salesmen are 3 seats at the $2,500 package. This is an in-app seat plan, not a published roofing platform plan. Confirm the company contract before relying on it.</li>
           <li><b>ServiceTitan price:</b> quote-only. Its pricing page lists Core, Demand AI, Field AI and MAX with no dollar amounts, serves contractors from four trucks in one shop upward, and sells Pro products separately. Its ROI calculator uses US$199 / US$249 / US$299 per technician per month. Third-party 2026 estimates put the range at US$245–US$500 per technician per month and implementation at US$5,000–US$50,000. These are scenarios, not a ServiceTitan quote.</li>
           <li><b>Contract terms:</b> new ServiceTitan customers typically sign 12- to 36-month agreements that renew automatically; early exit can cost the remaining payments. The default term here is 36 months to match that market practice.</li>
           <li><b>Not included:</b> taxes beyond the chosen rate, internal staff time, financing dealer costs, third-party payroll or accounting software, phone or messaging fees, and any add-ons not entered above. Report fees default to zero: Tiger uses its native takeoff; ServiceTitan can order EagleView, GAF QuickMeasure or Hover reports, which are billed separately.</li>
