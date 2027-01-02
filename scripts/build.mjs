@@ -51,6 +51,8 @@ if (newest) {
     ['styles.css', `styles.${newest}.css`],
     ['styles.css', `public/${cssName}`]
   ];
+  /* A clean checkout has no public folder yet; the build worker makes it later. */
+  fs.mkdirSync('public/js', { recursive: true });
   copies.forEach(([from, to]) => {
     if (fs.existsSync(from)) fs.copyFileSync(from, to);
   });
