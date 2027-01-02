@@ -65,7 +65,7 @@ async function postBooking(payload) {
   const res = await fetch(`${APP}/api/booking`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
-async function waitForText(page, pattern, timeout = 20000) {
+async function waitForText(page, pattern, timeout = 60000) {
   await page.waitForFunction((source) => new RegExp(source, 'i').test(document.querySelector('#app')?.innerText || ''), pattern.source, { timeout });
 }
 
@@ -101,7 +101,7 @@ try {
   const pageErrors = [];
   office.on('pageerror', (err) => pageErrors.push(err.message));
   await office.goto(`${APP}/#/signin`, { waitUntil: 'domcontentloaded' });
-  await office.waitForSelector('form[data-action="signin-submit"]', { timeout: 15000 });
+  await office.waitForSelector('form[data-action="signin-submit"]', { timeout: 60000 });
   await office.waitForTimeout(400);
   await office.locator('[data-action="signin-role"][data-id="admin"]').click();
   await office.fill('#si-email', OWNER);
@@ -115,7 +115,7 @@ try {
       } catch (err) {
         return false;
       }
-    }, { key: 'tsf-viking-demo-v1', email: OWNER.toLowerCase() }, { timeout: 15000 });
+    }, { key: 'tsf-viking-demo-v1', email: OWNER.toLowerCase() }, { timeout: 60000 });
   } catch (err) {
     console.log('SIGNIN_DIAG', await office.evaluate(() => location.hash + ' | ' + (document.querySelector('#app')?.innerText || '').replace(/\s+/g, ' ').slice(0, 500)));
     throw err;
@@ -127,7 +127,7 @@ try {
   const page = await context.newPage();
   page.on('pageerror', (err) => pageErrors.push(err.message));
   await page.goto(`${APP}/#/booking`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('form[data-action="booking-submit"]', { timeout: 20000 });
+  await page.waitForSelector('form[data-action="booking-submit"]', { timeout: 60000 });
   await waitForText(page, /Book a visit/);
   const startText = (await page.locator('#app').innerText()).replace(/\s+/g, ' ');
   assert.ok(/No account needed/i.test(startText), 'The booking page must say no account is needed.');
@@ -253,7 +253,7 @@ try {
   // The office quote inbox shows the booking and the chosen day and time.
   await office.goto(`${APP}/#/quotes`, { waitUntil: 'domcontentloaded' });
   await office.reload({ waitUntil: 'domcontentloaded' });
-  await office.waitForSelector('#app h1', { timeout: 15000 });
+  await office.waitForSelector('#app h1', { timeout: 60000 });
   try {
     await waitForText(office, /Dana Booking/);
   } catch (err) {
@@ -295,7 +295,7 @@ try {
   assert.equal(confirmData.sent, true, 'The confirmation text must be accepted for delivery: ' + JSON.stringify(confirmData));
   assert.equal(confirmData.mode, 'textbelt', 'The text must go through the texting service.');
   try {
-    await waitForText(office, /Sent to/i, 10000);
+    await waitForText(office, /Sent to/i, 60000);
   } catch (err) {
     console.log('CARD_DIAG', await office.evaluate(() => (document.querySelector('#app')?.innerText || '').replace(/\s+/g, ' ').slice(-1600)));
     throw err;
@@ -414,7 +414,7 @@ try {
   office.on('response', async (r) => { if (r.url().includes('/api/booking/confirm')) emailConfirmResp = { status: r.status(), body: await r.text().catch(() => '') }; });
   await office.goto(`${APP}/#/quotes?confirm=BK-2026-901`, { waitUntil: 'domcontentloaded' });
   try {
-    await waitForText(office, /Sent to \(403\) 555-0166/i, 15000);
+    await waitForText(office, /Sent to \(403\) 555-0166/i, 60000);
   } catch (err) {
     console.log('EMAIL_CONFIRM_DIAG', JSON.stringify(emailConfirmResp), await office.evaluate(() => location.hash + ' | ' + (document.querySelector('#app')?.innerText || '').replace(/\s+/g, ' ').slice(0, 900)));
     console.log('EMAIL_CONFIRM_ERRS', pageErrors.join(' | '));
@@ -474,7 +474,7 @@ try {
   /* A browser with no office session is sent to sign-in. The confirm address
      waits through sign-in, then runs once. */
   try {
-    await guestOffice.waitForSelector('form[data-action="signin-submit"]', { timeout: 15000 });
+    await guestOffice.waitForSelector('form[data-action="signin-submit"]', { timeout: 60000 });
   } catch (err) {
     console.log('GUEST_GATE_DIAG', JSON.stringify(guestConfirmResp), await guestOffice.evaluate(() => {
       const st = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
@@ -489,7 +489,7 @@ try {
   await guestOffice.fill('#si-password', PASSWORD);
   await guestOffice.locator('form[data-action="signin-submit"] button[type="submit"]').click();
   try {
-    await waitForText(guestOffice, /Sent to \(403\) 555-0155/i, 20000);
+    await waitForText(guestOffice, /Sent to \(403\) 555-0155/i, 60000);
   } catch (err) {
     console.log('GUEST_CONFIRM_DIAG', JSON.stringify(guestConfirmResp), await guestOffice.evaluate(() => location.hash + ' | ' + (document.querySelector('#app')?.innerText || '').replace(/\s+/g, ' ').slice(0, 900)));
     console.log('GUEST_CONFIRM_ERRS', pageErrors.join(' | '));

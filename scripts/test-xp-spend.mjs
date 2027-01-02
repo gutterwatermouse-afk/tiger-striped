@@ -46,9 +46,10 @@ for (let i = 0; i < 80; i += 1) {
 }
 
 const daysAgo = (n) => {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
 };
 
 const partner = (id, name, company, crews) => ({

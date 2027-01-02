@@ -23,6 +23,11 @@ const FIXED = LOOSE.map((c, i) => ({
 }));
 
 async function checkRow(page, customers) {
+  /* Leave the app first, then write the seeded state on a same-origin file that
+     runs no app code. This stops the old page's unload save from writing its
+     in-memory copy back over the new customers. */
+  await page.goto('about:blank');
+  await page.goto(`${TARGET}share-card.html`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.evaluate(({ key, customers }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     state.role = 'admin';
@@ -34,9 +39,7 @@ async function checkRow(page, customers) {
     state.customers = customers;
     localStorage.setItem(key, JSON.stringify(state));
   }, { key: KEY, customers });
-  /* A hash change alone keeps the guest view in memory; a fresh load reads the
-     seeded workspace the way the administrator would find it. */
-  await page.goto('about:blank');
+  /* A fresh load reads the seeded workspace the way the administrator would find it. */
   await page.goto(`${TARGET}#/reno`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForSelector('#app .reno-check', { timeout: 20_000 });
   await page.waitForTimeout(700);

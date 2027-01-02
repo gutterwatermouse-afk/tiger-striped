@@ -198,11 +198,40 @@ const browser = await firefox.launch({ executablePath: firefox.executablePath(),
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   page.on('pageerror', (err) => console.log('page error:', err.message));
+  /* Keep the seeded local workspace in charge: the share link is published from
+     it. Server workspace pulls would replace the corrected copy with the older
+     copy pushed on the first open. Login and share calls still reach the server. */
+  await page.route('**/api/**', (route) => {
+    const pathName = new URL(route.request().url()).pathname;
+    if (pathName === '/api/state' || pathName === '/api/rows') return route.abort();
+    return route.continue();
+  });
   const response = await page.goto(TARGET, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   assert.equal(response.status(), 200, `Expected 200 from ${TARGET}`);
 
   await resetToSignin(page);
   await signInSales(page);
+  /* The public share link is created on the office server, so this browser
+     needs an office session beside the local trial sign-in. The gate's preview
+     server uses the known preview owner login. */
+  const officeLogin = await page.evaluate(async () => {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'gutterwatermouse@gmail.com', password: 'CheckAllPreview2026!' })
+    });
+    return r.status;
+  }).catch(() => 0);
+  if (officeLogin !== 200) {
+    await page.evaluate(async () => {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'gutterwatermouse@gmail.com', password: 'CheckAllPreview2026!' })
+      });
+      return r.status;
+    }).catch(() => 0);
+  }
   await seed(page);
 
   /* ---- The progress link shows the email the homeowner was sent. ---- */

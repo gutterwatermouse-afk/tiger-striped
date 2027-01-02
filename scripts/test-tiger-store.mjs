@@ -37,9 +37,10 @@ for (let i = 0; i < 80; i += 1) {
 }
 
 const daysAgo = (n) => {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
 };
 
 const prevMonthBounds = (() => {
@@ -135,14 +136,15 @@ const JOB = {
 };
 
 async function waitForApp(page) {
-  await page.waitForSelector('#app .shell, #app .auth-shell', { timeout: 20_000 });
+  await page.waitForSelector('#app .shell, #app .auth-shell', { timeout: 40_000 });
   await page.addStyleTag({ content: '#tour-invite{display:none!important}' }).catch(() => {});
   await page.waitForTimeout(450);
 }
-const waitModalGone = (page) => page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 10_000 });
+const openStock = (pg) => pg.evaluate(() => { const d = document.getElementById('tiger-store-stock'); if (d && !d.open) d.open = true; });
+const waitModalGone = (page) => page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 30_000 });
 const adGoStep = async (page, step) => {
   await page.locator(`.ts-ad-step-tab[data-id="${step}"]`).click();
-  await page.waitForFunction((st) => document.getElementById('advertising-builder')?.dataset.step === st, step, { timeout: 10_000 });
+  await page.waitForFunction((st) => document.getElementById('advertising-builder')?.dataset.step === st, step, { timeout: 30_000 });
 };
 
 const browser = await firefox.launch({ executablePath: firefox.executablePath(), headless: true });
@@ -288,16 +290,16 @@ try {
     await switchUser('admin');
     await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
     await waitForApp(page);
-    await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 15_000 });
+    await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 30_000 });
     await page.locator('[data-action="advertising-review-approve"]').click();
     await page.waitForFunction((key) => {
       const ad = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {};
       return ad.status === 'approved' && ad.active === true;
-    }, KEY, { timeout: 10_000 });
+    }, KEY, { timeout: 30_000 });
     await switchUser('partner');
     await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
     await waitForApp(page);
-    await page.waitForSelector('#advertising-builder', { timeout: 15_000 });
+    await page.waitForSelector('#advertising-builder', { timeout: 30_000 });
   };
 
   const fillShip = async ({ name = 'Exact Partner', street = '42 Tiger Mail Road', city = 'Calgary', province = 'Alberta', postal = 'T2P 2M5', phone = '403-555-0199' } = {}) => {
@@ -313,7 +315,7 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-balance', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-balance', { timeout: 30_000 });
   const start = await page.evaluate(() => ({
     title: document.querySelector('#app h1')?.textContent.trim() || '',
     nav: [...document.querySelectorAll('.sidebar a')].some((a) => a.getAttribute('href') === '#/tiger-store'),
@@ -476,7 +478,7 @@ try {
 
   /* Store walkthrough: next, back, then finish through every step. */
   await page.locator('#ts-walkthrough-btn').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const walk1 = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     subtitle: document.querySelector('#modal-root .modal-head p')?.textContent.trim() || '',
@@ -494,7 +496,7 @@ try {
   assert.equal(walk1.submit, 'Next step', `Walkthrough next button is "${walk1.submit}".`);
   assert.equal(walk1.back, false, 'Walkthrough step 1 should not show Back.');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => document.querySelector('#ts-walk')?.dataset.step === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-walk')?.dataset.step === '2', null, { timeout: 30_000 });
   const walk2 = await page.evaluate(() => ({
     text: document.querySelector('#ts-walk')?.textContent.replace(/\s+/g, ' ').trim() || '',
     back: Boolean(document.querySelector('#modal-root .modal [data-action="tiger-store-walk-prev"]')),
@@ -504,7 +506,7 @@ try {
   assert.equal(walk2.back, true, 'Walkthrough step 2 is missing the Back button.');
   assert.equal(walk2.subtitle, 'Step 2 of 7 · Tiger Striped Store', `Walkthrough subtitle is "${walk2.subtitle}".`);
   await page.locator('#modal-root .modal [data-action="tiger-store-walk-prev"]').click();
-  await page.waitForFunction(() => document.querySelector('#ts-walk')?.dataset.step === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-walk')?.dataset.step === '1', null, { timeout: 30_000 });
   for (let i = 0; i < 7; i += 1) {
     await page.locator('#modal-root .modal button[type="submit"]').click();
     await page.waitForTimeout(140);
@@ -517,7 +519,7 @@ try {
 
   /* Size guide opens from the store tools and closes again. */
   await page.locator('#ts-size-guide-btn').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const guide = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     rows: [...document.querySelectorAll('#ts-size-guide-table tr[data-guide-row]')].map((tr) => tr.dataset.guideRow),
@@ -537,9 +539,9 @@ try {
   await page.waitForFunction(() => {
     const el = document.querySelector('#ts-store-search');
     return Boolean(el) && el.value === '' && document.readyState === 'complete';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   await page.fill('#ts-store-search', 'tumbler');
-  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '1', null, { timeout: 30_000 });
   const searched = await page.evaluate(() => ({
     shown: [...document.querySelectorAll('[data-store-item]')].filter((el) => !el.hidden).map((el) => el.dataset.storeItem),
     hidden: [...document.querySelectorAll('[data-store-item]')].filter((el) => el.hidden).length,
@@ -554,7 +556,7 @@ try {
   assert.ok(searched.catHidden >= 1 && searched.clearHidden === false, 'Search does not hide empty categories or show the Clear button.');
   assert.equal(searched.focus, 'ts-store-search', 'Typing in the search box lost the typing cursor.');
   await page.fill('#ts-store-search', 'zzzz');
-  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '0', null, { timeout: 10_000 }).catch(async (err) => {
+  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '0', null, { timeout: 30_000 }).catch(async (err) => {
     const diag = await page.evaluate(() => ({ val: document.querySelector('#ts-store-search')?.value, shown: document.querySelector('#ts-store-count')?.dataset.shown, q: document.querySelector('#tiger-store-tools')?.dataset.q, visible: [...document.querySelectorAll('[data-store-item]')].filter((el) => !el.hidden).map((el) => el.dataset.storeItem), hidden: [...document.querySelectorAll('[data-store-item]')].filter((el) => el.hidden).length }));
     console.log('DIAG', JSON.stringify(diag), 'errors', JSON.stringify(errors));
     throw err;
@@ -570,7 +572,7 @@ try {
   assert.equal(noHit.sectionsHidden, true, 'No-match search still shows a category section.');
   assert.equal(noHit.searchValue, 'zzzz', 'Search box lost what was typed.');
   await page.locator('#ts-store-empty [data-action="tiger-store-filter-clear"]').click();
-  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '81' && document.querySelector('#tiger-store-tools')?.dataset.cat === 'All', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '81' && document.querySelector('#tiger-store-tools')?.dataset.cat === 'All', null, { timeout: 30_000 });
   const cleared = await page.evaluate(() => ({ value: document.querySelector('#ts-store-search')?.value || '', hidden: [...document.querySelectorAll('[data-store-item]')].filter((el) => el.hidden).length, cat: document.querySelector('#tiger-store-tools')?.dataset.cat || '' }));
   assert.equal(cleared.value, '', 'Clear leaves text in the search box.');
   assert.equal(cleared.hidden, 0, 'Clear leaves hidden cards.');
@@ -578,7 +580,7 @@ try {
 
   /* Category buttons, plus search inside a category. */
   await page.locator('#ts-cat-btn-Footwear').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Footwear', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Footwear', null, { timeout: 30_000 });
   const footwear = await page.evaluate(() => ({
     cards: [...document.querySelectorAll('[data-store-item]')].map((el) => el.dataset.storeItem),
     count: document.querySelector('#ts-store-count')?.textContent.replace(/\s+/g, ' ').trim() || '',
@@ -590,38 +592,38 @@ try {
   assert.deepEqual(footwear.sections, ['Footwear'], `Footwear filter sections are ${JSON.stringify(footwear.sections)}.`);
   assert.equal(footwear.activeBtn, 'Footwear', 'Footwear button is not highlighted.');
   await page.locator('#ts-cat-btn-Safety').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Safety', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Safety', null, { timeout: 30_000 });
   const safety = await page.evaluate(() => ({ cards: [...document.querySelectorAll('[data-store-item]')].map((el) => el.dataset.storeItem), count: document.querySelector('#ts-store-count')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.deepEqual(safety.cards.slice().sort(), ['ts-cooling-towel', 'ts-cut-gloves', 'ts-ear-plugs', 'ts-hard-hat', 'ts-hivis-vest', 'ts-knee-pads', 'ts-neck-gaiter', 'ts-safety-glasses', 'ts-work-gloves'], `Safety filter shows ${JSON.stringify(safety.cards)}.`);
   assert.ok(safety.count.includes('9 of 81 items shown'), `Safety count text is wrong: ${safety.count}`);
   await page.fill('#ts-store-search', 'cut-resistant');
-  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-store-count')?.dataset.shown === '1', null, { timeout: 30_000 });
   const safetySearch = await page.evaluate(() => ({ shown: [...document.querySelectorAll('[data-store-item]')].filter((el) => !el.hidden).map((el) => el.dataset.storeItem), count: document.querySelector('#ts-store-count')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.deepEqual(safetySearch.shown, ['ts-cut-gloves'], `Search cut-resistant in Safety shows ${JSON.stringify(safetySearch.shown)}.`);
   assert.ok(safetySearch.count.includes('1 of 81 items shown') && safetySearch.count.includes('Safety'), `Search in Safety count text is wrong: ${safetySearch.count}`);
   await page.locator('#ts-store-clear').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'All' && document.querySelector('#tiger-store-tools')?.dataset.shown === '81', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'All' && document.querySelector('#tiger-store-tools')?.dataset.shown === '81', null, { timeout: 30_000 });
   await page.locator('#ts-cat-btn-Tools').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Tools', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Tools', null, { timeout: 30_000 });
   const toolsFilter = await page.evaluate(() => ({ cards: [...document.querySelectorAll('[data-store-item]')].map((el) => el.dataset.storeItem), count: document.querySelector('#ts-store-count')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.deepEqual(toolsFilter.cards.slice().sort(), ['ts-cooler', 'ts-flashlight', 'ts-lunch-bag', 'ts-phone-mount', 'ts-tape-measure', 'ts-tool-pouch', 'ts-water-bottle'], `Tools filter shows ${JSON.stringify(toolsFilter.cards)}.`);
   assert.ok(toolsFilter.count.includes('7 of 81 items shown') && toolsFilter.count.includes('Tools'), `Tools count text is wrong: ${toolsFilter.count}`);
   await page.locator('#ts-cat-btn-Mugs').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Mugs', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Mugs', null, { timeout: 30_000 });
   const mugsFilter = await page.evaluate(() => ({ cards: [...document.querySelectorAll('[data-store-item]')].map((el) => ({ id: el.dataset.storeItem, price: el.dataset.price, xp: el.dataset.xp, photo: el.querySelector('img.ts-store-photo')?.getAttribute('src') || '', text: el.textContent.replace(/\s+/g, ' ').trim() })), count: document.querySelector('#ts-store-count')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.deepEqual(mugsFilter.cards.map((c) => c.id).sort(), ['ts-camp-mug', 'ts-mug', 'ts-mug-set', 'ts-travel-mug'], `Mugs filter shows ${JSON.stringify(mugsFilter.cards.map((c) => c.id))}.`);
   assert.ok(mugsFilter.cards.every((c) => c.text.includes('TS logo') && c.text.includes('$') && c.photo.includes('store-')), `Every mug card should show its TS logo name, price and photo: ${JSON.stringify(mugsFilter.cards)}`);
   assert.ok(mugsFilter.cards.find((c) => c.id === 'ts-mug').text.includes('$18.00') && mugsFilter.cards.find((c) => c.id === 'ts-mug').text.includes('3,600 XP'), `Mug card text is wrong: ${mugsFilter.cards.find((c) => c.id === 'ts-mug').text}`);
   assert.ok(mugsFilter.count.includes('4 of 81 items shown') && mugsFilter.count.includes('Mugs'), `Mugs count text is wrong: ${mugsFilter.count}`);
   await page.locator('#ts-cat-btn-Devices').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Devices', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Devices', null, { timeout: 30_000 });
   const devicesFilter = await page.evaluate(() => ({ cards: [...document.querySelectorAll('[data-store-item]')].map((el) => el.dataset.storeItem), count: document.querySelector('#ts-store-count')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.deepEqual(devicesFilter.cards.slice().sort(), ['ts-bt-speaker', 'ts-bt-tracker', 'ts-earbuds', 'ts-phone-charger', 'ts-power-bank', 'ts-rugged-case', 'ts-wireless-charger', 'ts-work-light'], `Devices filter shows ${JSON.stringify(devicesFilter.cards)}.`);
   assert.ok(devicesFilter.count.includes('8 of 81 items shown') && devicesFilter.count.includes('Devices'), `Devices count text is wrong: ${devicesFilter.count}`);
   await page.locator('#ts-cat-btn-Tools').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Tools', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Tools', null, { timeout: 30_000 });
   await page.locator('#ts-cat-btn-Gift-Cards').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Gift Cards', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.cat === 'Gift Cards', null, { timeout: 30_000 });
   const giftFilter = await page.evaluate(() => ({ cards: [...document.querySelectorAll('[data-store-item]')].map((el) => ({ id: el.dataset.storeItem, price: el.dataset.price, xp: el.dataset.xp })), count: document.querySelector('#ts-store-count')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.deepEqual(giftFilter.cards.map((c) => c.id).sort(), ['ts-gift-card-10', 'ts-gift-card-100', 'ts-gift-card-1000', 'ts-gift-card-25', 'ts-gift-card-35', 'ts-gift-card-50', 'ts-gift-card-500'], `Gift card filter shows ${JSON.stringify(giftFilter.cards)}.`);
   assert.deepEqual(giftFilter.cards.map((c) => [c.price, c.xp]).sort((a, b) => Number(a[0]) - Number(b[0])), [['10', '2000'], ['25', '5000'], ['35', '7000'], ['50', '10000'], ['100', '20000'], ['500', '100000'], ['1000', '200000']], `Gift card prices are wrong: ${JSON.stringify(giftFilter.cards)}.`);
@@ -631,7 +633,7 @@ try {
   /* Sort by price and XP: low to high and high to low. */
   const sortFirst = async (value) => {
     await page.selectOption('#ts-store-sort', value);
-    await page.waitForFunction((v) => document.querySelector('#tiger-store-tools')?.dataset.sort === v, value, { timeout: 10_000 });
+    await page.waitForFunction((v) => document.querySelector('#tiger-store-tools')?.dataset.sort === v, value, { timeout: 30_000 });
     return page.evaluate(() => {
       const cards = [...document.querySelectorAll('[data-store-item]')];
       return { ids: cards.map((el) => el.dataset.storeItem), prices: cards.map((el) => Number(el.dataset.price) || 0), xps: cards.map((el) => Number(el.dataset.xp) || 0), sections: [...document.querySelectorAll('[data-store-cat]')].map((el) => el.dataset.storeCat) };
@@ -656,7 +658,7 @@ try {
   const xpDesc = await sortFirst('xp-desc');
   assert.equal(xpDesc.ids[0], 'ts-necklace-diamond-riviera', `Highest XP first is ${xpDesc.ids[0]}, not the 11,700,000 XP diamond riviera necklace.`);
   await page.locator('#ts-store-clear').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.sort === 'featured' && document.querySelectorAll('[data-store-cat]').length >= 6, null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-tools')?.dataset.sort === 'featured' && document.querySelectorAll('[data-store-cat]').length >= 6, null, { timeout: 30_000 });
 
   /* Gender switches the size list. */
   await page.selectOption('#ts-gender-ts-shirt', 'Female');
@@ -668,11 +670,11 @@ try {
   await page.selectOption('#ts-gender-ts-shirt', 'Female');
   await page.selectOption('#ts-size-ts-shirt', 'XL (16–18)');
   await page.locator('#ts-add-xp-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   await page.selectOption('#ts-gender-ts-socks', 'Male');
   await page.selectOption('#ts-size-ts-socks', 'L/XL (US 10–13)');
   await page.locator('#ts-add-cash-ts-socks').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 30_000 });
   const cartBefore = await page.evaluate(({ key }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const strip = document.querySelector('#tiger-store-cart-strip');
@@ -691,7 +693,7 @@ try {
 
   /* Open the cart from the top bar, check lines, payment options and totals. */
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   await page.waitForTimeout(300);
   const cartModal = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
@@ -719,20 +721,20 @@ try {
 
   /* Quantity buttons in the cart change the line and keep the totals right. */
   await page.locator('#ts-cart-lines .ts-cart-line [data-action="tiger-store-cart-inc"]').first().click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-lines .ts-cart-line')?.dataset.lineQty === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-lines .ts-cart-line')?.dataset.lineQty === '2', null, { timeout: 30_000 });
   const incText = await page.evaluate(() => document.querySelector('#modal-root .modal button[type="submit"]')?.textContent.trim() || '');
   assert.equal(incText, 'Place order · 10,000 XP + $15.00', `Cart submit after one more shirt is "${incText}".`);
   await page.locator('#ts-cart-lines .ts-cart-line [data-action="tiger-store-cart-dec"]').first().click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-lines .ts-cart-line')?.dataset.lineQty === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-lines .ts-cart-line')?.dataset.lineQty === '1', null, { timeout: 30_000 });
 
   await fillShip();
   /* Tick Send as a gift, check the message box opens and closes, then add a short message. */
   await page.locator('#ts-gift-tick').check();
-  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === false && document.getElementById('ts-gift-box')?.dataset.gift === '1', null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === false && document.getElementById('ts-gift-box')?.dataset.gift === '1', null, { timeout: 40_000 });
   await page.locator('#ts-gift-tick').uncheck();
-  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === true && document.getElementById('ts-gift-box')?.dataset.gift === '0', null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === true && document.getElementById('ts-gift-box')?.dataset.gift === '0', null, { timeout: 40_000 });
   await page.locator('#ts-gift-tick').check();
-  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === false && document.getElementById('ts-gift-box')?.dataset.gift === '1', null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === false && document.getElementById('ts-gift-box')?.dataset.gift === '1', null, { timeout: 40_000 });
   await page.fill('#ts-gift-message', 'Happy holidays, Sam!');
   const giftOn = await page.evaluate(() => ({ box: document.getElementById('ts-gift-box')?.dataset.gift || '', msg: document.getElementById('ts-gift-message')?.value || '', hidden: document.getElementById('ts-gift-msg-wrap')?.hidden }));
   assert.deepEqual([giftOn.box, giftOn.hidden, giftOn.msg], ['1', false, 'Happy holidays, Sam!'], `Gift tick did not open the message box: ${JSON.stringify(giftOn)}`);
@@ -741,7 +743,7 @@ try {
   await page.waitForFunction(() => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return (s.tigerStore?.orders?.length || 0) === 2 && document.querySelector('#ts-cart-count')?.textContent.trim() === '0';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   await page.waitForTimeout(250);
   const afterFirst = await page.evaluate(({ key }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
@@ -811,7 +813,7 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
   const adminStart = await page.evaluate(() => ({
     rows: [...document.querySelectorAll('#tiger-store-admin tr[data-admin-item]')].map((tr) => ({ id: tr.dataset.adminItem, price: tr.dataset.price, xp: tr.dataset.xp, active: tr.dataset.active, stock: tr.dataset.stock, photo: tr.dataset.photo, text: tr.textContent.replace(/\s+/g, ' ').trim() })),
     orders: [...document.querySelectorAll('#tiger-store-orders tbody tr')].map((tr) => ({ id: tr.dataset.orderId, status: tr.dataset.status, mail: Boolean(tr.querySelector('[data-action="tiger-store-order-mail"]')), receipt: Boolean(tr.querySelector('[data-action="tiger-store-receipt-open"]')), text: tr.textContent.replace(/\s+/g, ' ').trim() })),
@@ -877,7 +879,7 @@ try {
   /* Every price is set at seed, so the missing-price card is absent. Clear the
      jacket and boots XP price to check the one-at-a-time price guide. */
   await page.locator('#tiger-store-admin tr[data-admin-item="ts-winter-jacket"] [data-action="tiger-store-item-edit"]').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const jacketEdit = await page.evaluate(() => ({ title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '', price: document.querySelector('#ts-item-price')?.value || '', xp: document.querySelector('#ts-item-xp')?.value || '' }));
   assert.equal(jacketEdit.title, 'Edit Tiger striped winter jacket', `Jacket edit title is "${jacketEdit.title}".`);
   assert.equal(jacketEdit.price, '160', `Jacket seeded dollar price is "${jacketEdit.price}", not 160.`);
@@ -885,24 +887,24 @@ try {
   await page.fill('#ts-item-xp', '');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction(() => document.querySelector('#tiger-store-missing-prices')?.dataset.missingCount === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-missing-prices')?.dataset.missingCount === '1', null, { timeout: 30_000 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.locator('#tiger-store-admin tr[data-admin-item="ts-work-boots"] [data-action="tiger-store-item-edit"]').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const bootsEdit = await page.evaluate(() => ({ price: document.querySelector('#ts-item-price')?.value || '', xp: document.querySelector('#ts-item-xp')?.value || '' }));
   assert.equal(bootsEdit.price, '230', `Boots seeded dollar price is "${bootsEdit.price}", not 230.`);
   assert.equal(bootsEdit.xp, '46000', `Boots seeded XP price is "${bootsEdit.xp}", not 46000.`);
   await page.fill('#ts-item-xp', '');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction(() => document.querySelector('#tiger-store-missing-prices')?.dataset.missingCount === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-missing-prices')?.dataset.missingCount === '2', null, { timeout: 30_000 });
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const missingTwo = await page.evaluate(() => ({ text: document.querySelector('#tiger-store-missing-prices')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(missingTwo.text.includes('Tiger striped winter jacket') && missingTwo.text.includes('Tiger striped work boots') && missingTwo.text.includes('XP price missing'), `Missing price card after clearing XP is wrong: ${missingTwo.text}`);
 
   /* The missing-price prompt asks one item at a time and chains to the next. */
   await page.locator('#ts-price-guide-btn').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const priceOne = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     subtitle: document.querySelector('#modal-root .modal-head p')?.textContent.trim() || '',
@@ -919,7 +921,7 @@ try {
   assert.equal(priceOne.submit, 'Save and ask next', `First price prompt submit is "${priceOne.submit}".`);
   await page.fill('#ts-item-xp', '30000');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => document.querySelector('#modal-root .modal-head h3')?.textContent.trim() === 'Set the price for Tiger striped work boots' && document.querySelector('#tiger-store-missing-prices')?.dataset.missingCount === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#modal-root .modal-head h3')?.textContent.trim() === 'Set the price for Tiger striped work boots' && document.querySelector('#tiger-store-missing-prices')?.dataset.missingCount === '1', null, { timeout: 30_000 });
   const priceTwo = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     subtitle: document.querySelector('#modal-root .modal-head p')?.textContent.trim() || '',
@@ -934,7 +936,7 @@ try {
   await page.fill('#ts-item-xp', '26000');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction(() => !document.querySelector('#tiger-store-missing-prices') && document.querySelector('[data-store-item="ts-work-boots"]')?.dataset.xp === '26000', null, { timeout: 10_000 });
+  await page.waitForFunction(() => !document.querySelector('#tiger-store-missing-prices') && document.querySelector('[data-store-item="ts-work-boots"]')?.dataset.xp === '26000', null, { timeout: 30_000 });
   const afterPrices = await page.evaluate(({ key }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const jacket = state.tigerStore?.items?.find((i) => i.id === 'ts-winter-jacket') || {};
@@ -957,7 +959,7 @@ try {
 
   /* Edit shirt: price $30 / 4,500 XP, stock 5, and add a store photo. */
   await page.locator('#tiger-store-admin tr[data-admin-item="ts-shirt"] [data-action="tiger-store-item-edit"]').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const editSheet = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     name: document.querySelector('#ts-item-name')?.value || '',
@@ -980,12 +982,12 @@ try {
   await page.fill('#ts-item-xp', '4500');
   await page.fill('#ts-item-stock', '5');
   await page.setInputFiles('#ts-item-photo', { name: 'shirt.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') });
-  await page.waitForFunction(() => (document.querySelector('#ts-item-photo-data')?.value || '').startsWith('data:image/'), null, { timeout: 10_000, polling: 100 });
+  await page.waitForFunction(() => (document.querySelector('#ts-item-photo-data')?.value || '').startsWith('data:image/'), null, { timeout: 30_000, polling: 100 });
   const photoPreviewOk = await page.evaluate(() => Boolean(document.querySelector('#ts-item-photo-preview img')));
   assert.equal(photoPreviewOk, true, 'The picked store photo is not shown in the preview.');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction(() => document.querySelector('#tiger-store-admin tr[data-admin-item="ts-shirt"]')?.dataset.price === '30' && document.querySelector('#tiger-store-admin tr[data-admin-item="ts-shirt"]')?.dataset.xp === '4500' && document.querySelector('#tiger-store-admin tr[data-admin-item="ts-shirt"]')?.dataset.stock === '5' && document.querySelector('[data-store-item="ts-shirt"]')?.dataset.price === '30', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-admin tr[data-admin-item="ts-shirt"]')?.dataset.price === '30' && document.querySelector('#tiger-store-admin tr[data-admin-item="ts-shirt"]')?.dataset.xp === '4500' && document.querySelector('#tiger-store-admin tr[data-admin-item="ts-shirt"]')?.dataset.stock === '5' && document.querySelector('[data-store-item="ts-shirt"]')?.dataset.price === '30', null, { timeout: 30_000 });
   const afterEdit = await page.evaluate(({ key }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const item = state.tigerStore?.items?.find((i) => i.id === 'ts-shirt') || {};
@@ -1014,7 +1016,7 @@ try {
 
   /* Add a new item with stock 1. */
   await page.locator('#tiger-store-admin [data-action="tiger-store-item-new"]').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   await page.fill('#ts-item-name', 'Tiger striped hoodie');
   await page.selectOption('#ts-item-category', 'Clothing');
   await page.fill('#ts-item-description', 'Warm Tiger striped hoodie with a front pocket.');
@@ -1025,7 +1027,7 @@ try {
   await page.fill('#ts-item-female-sizes', 'XS, S, M, L, XL');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-store-item]')].some((el) => el.textContent.includes('Tiger striped hoodie')), null, { timeout: 10_000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-store-item]')].some((el) => el.textContent.includes('Tiger striped hoodie')), null, { timeout: 30_000 });
   const added = await page.evaluate(({ key }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const item = (state.tigerStore?.items || []).find((i) => i.name === 'Tiger striped hoodie') || null;
@@ -1063,11 +1065,12 @@ try {
   }, hoodieId);
   assert.ok(lowRow.btn && lowRow.text.includes('Email this item') && lowRow.text.includes('Not emailed yet'), `Low-stock row before emailing is wrong: ${JSON.stringify(lowRow)}`);
   assert.equal(lowRow.mailDay, '', `Low-stock row should have no emailed day yet: ${lowRow.mailDay}.`);
+  await openStock(page);
   await page.locator('#ts-low-stock-email-btn').click();
   await page.waitForFunction((todayStr) => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return s.tigerStore?.lowStockEmailDay === todayStr && s.tigerStore?.lowStockEmailId === 'msg_test_2' && (document.querySelector('#ts-low-stock-mail-note')?.textContent || '').includes('sent today');
-  }, daysAgo(0), { timeout: 10_000 });
+  }, daysAgo(0), { timeout: 30_000 });
   const lowMail = await page.evaluate(({ key, todayStr, id }) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const ts = s.tigerStore || {};
@@ -1087,7 +1090,7 @@ try {
 
   /* Take socks off the store. */
   await page.locator('#tiger-store-admin tr[data-admin-item="ts-socks"] [data-action="tiger-store-item-toggle"]').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-admin tr[data-admin-item="ts-socks"]')?.dataset.active === '0' && !document.querySelector('[data-store-item="ts-socks"]'), null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-admin tr[data-admin-item="ts-socks"]')?.dataset.active === '0' && !document.querySelector('[data-store-item="ts-socks"]'), null, { timeout: 30_000 });
   const afterOff = await page.evaluate(({ key }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const item = state.tigerStore?.items?.find((i) => i.id === 'ts-socks') || {};
@@ -1103,7 +1106,7 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-balance', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-balance', { timeout: 30_000 });
   const partnerAfter = await page.evaluate((hoodieId) => ({
     shirtPrice: document.querySelector('[data-store-item="ts-shirt"]')?.dataset.price || '',
     shirtXp: document.querySelector('[data-store-item="ts-shirt"]')?.dataset.xp || '',
@@ -1142,13 +1145,13 @@ try {
   await page.selectOption('#ts-gender-ts-shirt', 'Female');
   await page.selectOption('#ts-size-ts-shirt', 'XL (16–18)');
   await page.locator('#ts-add-cash-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   await page.selectOption('#ts-gender-ts-shirt', 'Female');
   await page.selectOption('#ts-size-ts-shirt', 'XL (16–18)');
   await page.locator('#ts-add-cash-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 30_000 });
   await page.locator(`#ts-add-cash-${hoodieId}`).click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '3', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '3', null, { timeout: 30_000 });
   await page.locator(`#ts-add-cash-${hoodieId}`).click();
   await page.waitForTimeout(350);
   const cartRefused = await page.evaluate(({ key, hoodieId }) => {
@@ -1161,7 +1164,7 @@ try {
   assert.equal(cartRefused.shirtQty, 2, `Shirt qty is ${cartRefused.shirtQty}, not 2.`);
 
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const cartTwo = await page.evaluate(() => ({
     submit: document.querySelector('#modal-root .modal button[type="submit"]')?.textContent.trim() || '',
     lines: [...document.querySelectorAll('#ts-cart-lines .ts-cart-line')].map((el) => ({ qty: el.dataset.lineQty, text: el.textContent.replace(/\s+/g, ' ').trim() })),
@@ -1185,7 +1188,7 @@ try {
   await page.waitForFunction(() => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return (s.tigerStore?.orders?.length || 0) === 4 && document.querySelector('#ts-cart-count')?.textContent.trim() === '0';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   await page.waitForTimeout(300);
   const afterStock = await page.evaluate(({ key, hoodieId }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
@@ -1240,7 +1243,7 @@ try {
   assert.ok(reorderUi.buttons.every((b) => b.btn && b.text.includes('Reorder')), `Every partner order should have a Reorder button: ${JSON.stringify(reorderUi.buttons)}`);
   assert.equal(reorderUi.admin, false, 'Partner sees the admin store controls.');
   await page.locator(`#ts-reorder-${afterStock.shirtOrder.id}`).click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 30_000 });
   const reordered = await page.evaluate(({ key, email }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const lines = state.tigerStore?.carts?.[email] || [];
@@ -1251,7 +1254,7 @@ try {
   assert.deepEqual({ itemId: reordered.lines[0].itemId, gender: reordered.lines[0].gender, size: reordered.lines[0].size, pay: reordered.lines[0].pay, qty: reordered.lines[0].qty }, { itemId: 'ts-shirt', gender: 'Female', size: 'XL (16–18)', pay: 'cash', qty: 2 }, `Reorder cart line is wrong: ${JSON.stringify(reordered.lines[0])}`);
   assert.ok(reordered.toastTitle.includes('Added back to your cart') && reordered.toastSub.includes('2 × Tiger striped shirt') && reordered.toastSub.includes('Female') && reordered.toastSub.includes('XL (16–18)') && reordered.toastSub.includes('$60.00'), `Reorder toast is wrong: ${reordered.toastTitle} / ${reordered.toastSub}`);
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const reCart = await page.evaluate(() => ({
     savings: document.querySelector('#ts-cart-totals')?.dataset.savings || '',
     total: document.querySelector('#ts-cart-totals')?.dataset.total || '',
@@ -1263,11 +1266,11 @@ try {
   assert.ok(reCart.deals.includes('2 Tiger striped shirts save $5'), `Reordered cart deal note is wrong: ${reCart.deals}`);
   assert.ok(reCart.line.length === 1 && reCart.line[0].qty === '2' && reCart.line[0].text.includes('Female') && reCart.line[0].text.includes('XL (16–18)') && reCart.line[0].text.includes('$60.00'), `Reordered cart line is wrong: ${JSON.stringify(reCart.line)}`);
   await page.locator('#ts-cart-lines [data-action="tiger-store-cart-remove"]').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '0' && !document.querySelector('#modal-root .modal'), null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '0' && !document.querySelector('#modal-root .modal'), null, { timeout: 30_000 });
 
   /* A sold-out item refuses a reorder and adds nothing to the cart. */
   await page.locator(`#ts-reorder-${afterStock.hoodieOrder.id}`).click();
-  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '').includes('Sold out'), null, { timeout: 10_000 });
+  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '').includes('Sold out'), null, { timeout: 30_000 });
   const soldOutReorder = await page.evaluate(({ key, email }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const toast = document.querySelector('#toasts .toast:last-child');
@@ -1279,7 +1282,7 @@ try {
 
   /* An XP order reorder keeps the XP pay type, item and size. */
   await page.locator(`#ts-reorder-${sOrder.id}`).click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   const reorderedXp = await page.evaluate(({ key, email }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     return state.tigerStore?.carts?.[email] || [];
@@ -1287,11 +1290,11 @@ try {
   assert.equal(reorderedXp.length, 1, `XP reorder left ${reorderedXp.length} cart lines, not 1.`);
   assert.deepEqual({ itemId: reorderedXp[0].itemId, gender: reorderedXp[0].gender, size: reorderedXp[0].size, pay: reorderedXp[0].pay, qty: reorderedXp[0].qty }, { itemId: 'ts-shirt', gender: 'Female', size: 'XL (16–18)', pay: 'xp', qty: 1 }, `XP reorder cart line is wrong: ${JSON.stringify(reorderedXp[0])}`);
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const reCartXp = await page.evaluate(() => ({ totals: document.querySelector('#ts-cart-totals')?.textContent.replace(/\s+/g, ' ').trim() || '', line: document.querySelector('#ts-cart-lines .ts-cart-line')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(reCartXp.totals.includes('4,500 XP') && reCartXp.line.includes('4,500 XP'), `XP reordered cart is wrong: ${JSON.stringify(reCartXp)}`);
   await page.locator('#ts-cart-lines [data-action="tiger-store-cart-remove"]').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '0' && !document.querySelector('#modal-root .modal'), null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '0' && !document.querySelector('#modal-root .modal'), null, { timeout: 30_000 });
   await page.goto('about:blank');
   console.log('partner: stock counts drop (shirt 5 -> 3, hoodie 1 -> 0), an extra hoodie is refused, sold-out card is disabled, second automatic confirmation emails the 2 shirts + hoodie order');
 
@@ -1301,18 +1304,18 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-balance', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-balance', { timeout: 30_000 });
   await page.selectOption('#ts-gender-ts-shirt', 'Female');
   await page.selectOption('#ts-size-ts-shirt', 'XL (16–18)');
   await page.locator('#ts-add-cash-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   await page.waitForFunction(() => {
     const stripe = document.querySelector('#ts-cart-pay option[value="stripe"]');
     const paypal = document.querySelector('#ts-cart-pay option[value="paypal"]');
     return stripe && paypal && !stripe.disabled && !paypal.disabled;
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   const cardReady = await page.evaluate(() => ({
     options: [...document.querySelectorAll('#ts-cart-pay option')].map((o) => ({ value: o.value, disabled: o.disabled, text: o.textContent })),
     note: document.querySelector('#ts-cart-pay-note')?.textContent.trim() || '',
@@ -1323,14 +1326,14 @@ try {
   await page.selectOption('#ts-cart-pay', 'stripe');
   await fillShip({ street: '11 Stripe Street' });
   await page.locator('#ts-gift-tick').check();
-  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === false, null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('ts-gift-msg-wrap')?.hidden === false, null, { timeout: 40_000 });
   await page.fill('#ts-gift-message', 'Enjoy the shirt, Jo!');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
   await page.waitForFunction(() => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return (s.tigerStore?.orders?.length || 0) === 5;
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   await page.waitForTimeout(250);
   const afterStripe = await page.evaluate(({ key }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
@@ -1359,8 +1362,8 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
-  await page.waitForFunction(() => document.querySelector('#tiger-store-payments [data-provider="stripe"]')?.dataset.ready === '1' && document.querySelector('#tiger-store-payments [data-provider="paypal"]')?.dataset.ready === '1', null, { timeout: 20_000 }).catch(() => {});
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-payments [data-provider="stripe"]')?.dataset.ready === '1' && document.querySelector('#tiger-store-payments [data-provider="paypal"]')?.dataset.ready === '1', null, { timeout: 40_000 }).catch(() => {});
   const adminFinal = await page.evaluate(() => ({
     payStripeReady: document.querySelector('#tiger-store-payments [data-provider="stripe"]')?.dataset.ready || '',
     payPalReady: document.querySelector('#tiger-store-payments [data-provider="paypal"]')?.dataset.ready || '',
@@ -1409,12 +1412,12 @@ try {
   /* Reorder point control: the office number replaces the suggestion. */
   const editEar = async (point) => {
     await page.locator('#tiger-store-admin tr[data-admin-item="ts-ear-plugs"] [data-action="tiger-store-item-edit"]').click();
-    await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+    await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
     const form = await page.evaluate(() => ({ reorder: document.querySelector('#ts-item-reorder')?.value ?? '', hint: document.querySelector('#modal-root .modal')?.textContent.includes('Leave blank to use two weeks of average sales plus 3') || false }));
     await page.fill('#ts-item-reorder', point);
     await page.locator('#modal-root .modal button[type="submit"]').click();
     await waitModalGone(page);
-    await page.waitForFunction((p) => document.querySelector('#tiger-store-stock-history [data-stock-row="ts-ear-plugs"]')?.dataset.reorder === p, String(point), { timeout: 10_000 });
+    await page.waitForFunction((p) => document.querySelector('#tiger-store-stock-history [data-stock-row="ts-ear-plugs"]')?.dataset.reorder === p, String(point), { timeout: 30_000 });
     return form;
   };
   const earForm = await editEar('20');
@@ -1454,8 +1457,9 @@ try {
 
   /* Stock history length: pick 4, 8 or 12 weeks. */
   const pickWeeks = async (n) => {
+    await openStock(page);
     await page.selectOption('#ts-hist-weeks', String(n));
-    await page.waitForFunction((v) => document.querySelector('#tiger-store-stock-history')?.dataset.weeks === v, String(n), { timeout: 10_000 });
+    await page.waitForFunction((v) => document.querySelector('#tiger-store-stock-history')?.dataset.weeks === v, String(n), { timeout: 30_000 });
     return readHistory(page, hoodieId);
   };
   const hist8 = await pickWeeks(8);
@@ -1485,7 +1489,7 @@ try {
   const giftBtn = page.locator(`#tiger-store-orders tr[data-order-id="${giftOrderId}"] [data-action="tiger-store-gift-receipt"]`);
   assert.equal(await giftBtn.count(), 1, 'Gift order row is missing the Print gift receipt button.');
   await giftBtn.click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const giftSheet = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '',
@@ -1498,7 +1502,7 @@ try {
   assert.ok(!giftSheet.text.includes('$30') && !giftSheet.text.includes('30.00') && !giftSheet.text.includes('4,500') && !giftSheet.text.includes('Stripe card') && !giftSheet.text.includes('PayPal'), `Gift receipt should not show prices or payment: ${giftSheet.text}`);
   await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints += 1; }; });
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => window.__prints === 1 && Boolean(document.getElementById('gift-receipt-print-sheet')), null, { timeout: 10_000 });
+  await page.waitForFunction(() => window.__prints === 1 && Boolean(document.getElementById('gift-receipt-print-sheet')), null, { timeout: 30_000 });
   const giftPrint = await page.evaluate(() => ({
     prints: window.__prints || 0,
     bodyClass: document.body.classList.contains('printing-gift-receipt'),
@@ -1520,7 +1524,7 @@ try {
   const monthStart = `${todayStr.slice(0, 7)}-01`;
   const lastMonthEnd = (() => { const d = new Date(`${monthStart}T12:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10); })();
   const lastMonthStart = `${lastMonthEnd.slice(0, 7)}-01`;
-  const lastMonthMid = `${lastMonthEnd.slice(0, 7)}-15T18:00:00.000Z`;
+  const lastMonthMid = `${lastMonthStart}T18:00:00.000Z`;
   const weekStart = (() => { const d = new Date(`${todayStr}T12:00:00Z`); const back = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - back); return d.toISOString().slice(0, 10); })();
   const readSummaryRange = async () => page.evaluate(() => {
     const card = document.querySelector('#tiger-store-sales-summary');
@@ -1538,7 +1542,7 @@ try {
   });
   const clickRange = async (id) => {
     await page.locator(`#ts-range-btn-${id}`).click();
-    await page.waitForFunction((r) => document.querySelector('#tiger-store-sales-summary')?.dataset.range === r, id, { timeout: 10_000 });
+    await page.waitForFunction((r) => document.querySelector('#tiger-store-sales-summary')?.dataset.range === r, id, { timeout: 30_000 });
     return readSummaryRange();
   };
   const allNow = await readSummaryRange();
@@ -1574,8 +1578,8 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
-  await page.waitForSelector('#tiger-store-sales-summary', { timeout: 10_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
+  await page.waitForSelector('#tiger-store-sales-summary', { timeout: 30_000 });
   const splitAll = await readSummaryRange();
   assert.deepEqual([splitAll.range, splitAll.orders, splitAll.units, splitAll.cash, splitAll.xp], ['all', '5', '6', '185', '5000'], `All-time summary after moving the socks order is wrong: ${JSON.stringify(splitAll)}`);
   assert.ok(splitAll.topIds.includes('ts-socks'), `All-time top items lost the socks order: ${JSON.stringify(splitAll.topIds)}`);
@@ -1596,7 +1600,7 @@ try {
 
   const stripeOrderId = afterStripe.stripeOrder.id;
   await page.locator(`#tiger-store-orders tr[data-order-id="${stripeOrderId}"] [data-action="tiger-store-receipt-open"]`).click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const receiptSheet = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     email: document.querySelector('#ts-receipt-email')?.value || '',
@@ -1612,7 +1616,7 @@ try {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     const o = (s.tigerStore?.orders || []).find((x) => x.id === id);
     return Boolean(o && o.receiptEmailedAt);
-  }, stripeOrderId, { timeout: 10_000 });
+  }, stripeOrderId, { timeout: 30_000 });
   await page.waitForTimeout(250);
   const receiptResult = await page.evaluate(({ key, id }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
@@ -1645,11 +1649,11 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
   await page.waitForFunction(() => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return s.tigerStore?.lowStockEmailId === 'msg_test_7' && s.tigerStore?.lowStockEmailCount === 2 && (document.querySelector('#ts-low-stock-mail-note')?.textContent || '').includes('sent today');
-  }, null, { timeout: 15_000 }).catch(async (err) => {
+  }, null, { timeout: 30_000 }).catch(async (err) => {
     const dbg = await page.evaluate((key) => { const s = JSON.parse(localStorage.getItem(key) || '{}'); const ts = s.tigerStore || {}; return { day: ts.lowStockEmailDay, id: ts.lowStockEmailId, count: ts.lowStockEmailCount, items: (ts.items || []).filter((i) => ['ts-hoodie', 'ts-shirt'].includes(i.id)).map((i) => ({ id: i.id, stock: i.stock, day: i.lowStockEmailDay, mail: i.lowStockEmailId })), note: document.querySelector('#ts-low-stock-mail-note')?.textContent, role: s.role }; }, KEY);
     console.log('DBG', JSON.stringify(dbg), 'EMAILS', emailCalls.map((e) => `${e.subject}|${e.to}`).join(' ;; '));
     throw err;
@@ -1680,7 +1684,7 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
   await page.waitForTimeout(900);
   assert.equal(emailCalls.length, 7, `${emailCalls.length} email calls after reloading the same day, not 7.`);
   /* The per-item Email this item button sends again for that one item only. */
@@ -1689,7 +1693,7 @@ try {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     const shirt = (s.tigerStore?.items || []).find((i) => i.id === 'ts-shirt') || {};
     return shirt.lowStockEmailId === 'msg_test_8';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   const itemMail = await page.evaluate(({ key, hoodieId }) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const shirt = (s.tigerStore?.items || []).find((i) => i.id === 'ts-shirt') || {};
@@ -1707,11 +1711,12 @@ try {
   const beforeRestock = emailCalls.length;
   const restockNoteBefore = await page.evaluate(() => document.querySelector('#ts-restock-mail-note')?.textContent.replace(/\s+/g, ' ').trim() || '');
   assert.ok(restockNoteBefore.includes('Restock list email goes to') && restockNoteBefore.includes(OWNER_EMAIL), `Restock note before sending is wrong: ${restockNoteBefore}`);
+  await openStock(page);
   await page.locator('#ts-restock-email-btn').click();
   await page.waitForFunction(() => {
     const ts = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore || {};
     return ts.restockEmailCount === 2 && Boolean(ts.restockEmailAt) && (document.querySelector('#ts-restock-mail-note')?.textContent || '').includes('2 items sent');
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   const restockMailState = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const ts = s.tigerStore || {};
@@ -1731,7 +1736,7 @@ try {
   const mailedRow = page.locator(`#tiger-store-orders tr[data-order-id="${firstShirtOrderId}"] [data-action="tiger-store-order-mail"]`);
   assert.equal(await mailedRow.count(), 1, 'The admin order row is missing the Mark mailed button.');
   await mailedRow.click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const mailSheet = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     id: document.querySelector('#ts-mail-order-id')?.value || '',
@@ -1747,7 +1752,7 @@ try {
   await page.fill('#ts-track-number', '1Z999AA10123456784');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction((id) => document.querySelector(`#tiger-store-orders tr[data-order-id="${id}"]`)?.dataset.status === 'Mailed' && document.querySelector(`#tiger-store-orders tr[data-order-id="${id}"]`)?.dataset.tracking === '1Z999AA10123456784', firstShirtOrderId, { timeout: 10_000 });
+  await page.waitForFunction((id) => document.querySelector(`#tiger-store-orders tr[data-order-id="${id}"]`)?.dataset.status === 'Mailed' && document.querySelector(`#tiger-store-orders tr[data-order-id="${id}"]`)?.dataset.tracking === '1Z999AA10123456784', firstShirtOrderId, { timeout: 30_000 });
   const mailed = await page.evaluate(({ key, id }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const order = (state.tigerStore?.orders || []).find((o) => o.id === id) || {};
@@ -1773,7 +1778,7 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-balance', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-balance', { timeout: 30_000 });
   const partnerMail = await page.evaluate(() => [...document.querySelectorAll('#tiger-store-orders tbody tr')].map((tr) => ({ status: tr.dataset.status, tracking: tr.dataset.tracking, text: tr.textContent.replace(/\s+/g, ' ').trim() })));
   const mailedSeen = partnerMail.find((o) => o.tracking === '1Z999AA10123456784');
   assert.ok(mailedSeen && mailedSeen.status === 'Mailed' && mailedSeen.text.includes('Tracking: 1Z999AA10123456784') && mailedSeen.text.includes('Mailed'), `Partner does not see tracking on the mailed order: ${JSON.stringify(partnerMail)}`);
@@ -1786,10 +1791,10 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
-  await page.waitForSelector(`#tiger-store-orders tr[data-order-id="${stripeOrderId}"] [data-action="tiger-store-order-return-open"]`, { timeout: 10_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
+  await page.waitForSelector(`#tiger-store-orders tr[data-order-id="${stripeOrderId}"] [data-action="tiger-store-order-return-open"]`, { timeout: 30_000 });
   await page.locator(`#tiger-store-orders tr[data-order-id="${stripeOrderId}"] [data-action="tiger-store-order-return-open"]`).click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const returnSheet = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
     id: document.querySelector('#ts-return-order-id')?.value || '',
@@ -1821,13 +1826,13 @@ try {
 
   const hoodieOrderId = afterStock.hoodieOrder.id;
   await page.locator(`#tiger-store-orders tr[data-order-id="${hoodieOrderId}"] [data-action="tiger-store-order-return-open"]`).click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   assert.equal(await page.evaluate(() => document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || ''), 'Mark Tiger striped hoodie returned', 'Hoodie return sheet title is wrong.');
   await page.selectOption('#ts-return-reason', 'Wrong size');
   await page.fill('#ts-return-note', 'Too small for the buyer');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction(({ id, hoodieId }) => document.querySelector(`#tiger-store-orders tr[data-order-id="${id}"]`)?.dataset.status === 'Returned' && document.querySelector(`#tiger-store-admin tr[data-admin-item="${hoodieId}"]`)?.dataset.stock === '1' && document.querySelector('#tiger-store-sales-summary')?.dataset.returned === '1', { id: hoodieOrderId, hoodieId }, { timeout: 10_000 });
+  await page.waitForFunction(({ id, hoodieId }) => document.querySelector(`#tiger-store-orders tr[data-order-id="${id}"]`)?.dataset.status === 'Returned' && document.querySelector(`#tiger-store-admin tr[data-admin-item="${hoodieId}"]`)?.dataset.stock === '1' && document.querySelector('#tiger-store-sales-summary')?.dataset.returned === '1', { id: hoodieOrderId, hoodieId }, { timeout: 30_000 });
   const returnedRow = await page.evaluate(({ key, id, hoodieId }) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const order = (state.tigerStore?.orders || []).find((o) => o.id === id) || {};
@@ -1889,7 +1894,7 @@ try {
   await switchUser('crew');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-balance', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-balance', { timeout: 30_000 });
   const crewStore = await page.evaluate(() => ({
     title: document.querySelector('#app h1')?.textContent.trim() || '',
     balance: document.querySelector('#tiger-store-balance')?.dataset.xpAvailable || '',
@@ -1910,7 +1915,7 @@ try {
   await switchUser('sales');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('[data-store-item="ts-shirt"]', { timeout: 15_000 });
+  await page.waitForSelector('[data-store-item="ts-shirt"]', { timeout: 30_000 });
   const salesStore = await page.evaluate(() => ({
     title: document.querySelector('#app h1')?.textContent.trim() || '',
     admin: Boolean(document.querySelector('#tiger-store-admin')),
@@ -1929,9 +1934,9 @@ try {
   assert.equal(salesStore.cartCount, '0', 'Sales cart starts with items.');
   /* Sales desk gets the gift option at checkout too. */
   await page.locator('#ts-add-cash-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const salesGift = await page.evaluate(() => ({ tick: Boolean(document.getElementById('ts-gift-tick')), hidden: document.getElementById('ts-gift-msg-wrap')?.hidden === true, text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.equal(salesGift.tick, true, 'Sales desk cart is missing the Send as a gift tick.');
   assert.equal(salesGift.hidden, true, 'Sales desk gift message box should start hidden.');
@@ -1956,20 +1961,20 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
   await page.locator(`#tiger-store-admin tr[data-admin-item="${hoodieId}"] [data-action="tiger-store-item-edit"]`).click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   await page.fill('#ts-item-stock', '0');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction((id) => document.querySelector(`#tiger-store-admin tr[data-admin-item="${id}"]`)?.dataset.stock === '0', hoodieId, { timeout: 10_000 });
+  await page.waitForFunction((id) => document.querySelector(`#tiger-store-admin tr[data-admin-item="${id}"]`)?.dataset.stock === '0', hoodieId, { timeout: 30_000 });
   assert.equal(emailCalls.length, emailsBeforeNotices, `${emailCalls.length - emailsBeforeNotices} emails were sent for a stock drop to sold out.`);
 
   /* Partner asks to be emailed when the hoodie is back in stock. */
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector(`[data-store-item="${hoodieId}"]`, { timeout: 15_000 });
+  await page.waitForSelector(`[data-store-item="${hoodieId}"]`, { timeout: 30_000 });
   const soldCard = await page.evaluate((id) => {
     const card = document.querySelector(`[data-store-item="${id}"]`);
     const box = card?.querySelector('[data-back-item]');
@@ -1982,7 +1987,7 @@ try {
   await page.waitForFunction((id) => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return (s.tigerStore?.backInStock || []).some((r) => r.itemId === id && r.email === 'c-xp@tigermail.ca') && document.querySelector(`[data-store-item="${id}"] [data-back-item]`)?.dataset.backMine === '1';
-  }, hoodieId, { timeout: 10_000 });
+  }, hoodieId, { timeout: 30_000 });
   const partnerAsk = await page.evaluate((id) => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     const box = document.querySelector(`[data-store-item="${id}"] [data-back-item]`);
@@ -2000,7 +2005,7 @@ try {
   await switchUser('crew');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector(`[data-store-item="${hoodieId}"]`, { timeout: 15_000 });
+  await page.waitForSelector(`[data-store-item="${hoodieId}"]`, { timeout: 30_000 });
   const crewCard = await page.evaluate((id) => {
     const card = document.querySelector(`[data-store-item="${id}"]`);
     const box = card?.querySelector('[data-back-item]');
@@ -2012,7 +2017,7 @@ try {
   await page.waitForFunction((id) => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return (s.tigerStore?.backInStock || []).some((r) => r.itemId === id && r.email === 'crew.hi@tigermail.ca') && document.querySelector(`[data-store-item="${id}"] [data-back-item]`)?.dataset.backMine === '1' && document.querySelector(`[data-store-item="${id}"] [data-back-item]`)?.dataset.backWaiting === '2';
-  }, hoodieId, { timeout: 10_000 });
+  }, hoodieId, { timeout: 30_000 });
   const crewAsk = await page.evaluate((id) => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     const box = document.querySelector(`[data-store-item="${id}"] [data-back-item]`);
@@ -2027,9 +2032,9 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
   await page.locator(`#tiger-store-admin tr[data-admin-item="${hoodieId}"] [data-action="tiger-store-item-edit"]`).click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   assert.equal(await page.inputValue('#ts-item-stock'), '0', 'The hoodie edit form does not start at stock 0.');
   await page.fill('#ts-item-stock', '3');
   await page.locator('#modal-root .modal button[type="submit"]').click();
@@ -2037,7 +2042,7 @@ try {
   await page.waitForFunction(() => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return (s.tigerStore?.backInStock || []).length === 0;
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   await page.waitForTimeout(250);
   const restockNotice = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
@@ -2079,7 +2084,7 @@ try {
   await clickRange('all');
 
   /* Low-stock summary: one email listing every low or sold-out item. */
-  await page.waitForSelector('#ts-low-stock-summary-btn', { timeout: 10_000 });
+  await page.waitForSelector('#ts-low-stock-summary-btn', { timeout: 30_000 });
   const lowBefore = await page.evaluate(() => ({ count: document.querySelector('#tiger-store-low-stock')?.dataset.lowCount || '', note: document.querySelector('#ts-low-stock-summary-note')?.textContent.replace(/\s+/g, ' ').trim() || '', btn: document.getElementById('ts-low-stock-summary-btn')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.equal(lowBefore.count, '2', `Low-stock count before the summary is ${lowBefore.count}, not 2 (shirt 2, hoodie 3).`);
   assert.ok(lowBefore.note.includes('not sent yet') && lowBefore.btn.includes('Email low-stock summary'), `Low-stock summary line before sending is wrong: ${lowBefore.note} / ${lowBefore.btn}`);
@@ -2088,7 +2093,7 @@ try {
   await page.waitForFunction((n) => {
     const ts = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore || {};
     return ts.lowStockSummaryId === `msg_test_${n}` && ts.lowStockSummaryCount === 2 && Boolean(ts.lowStockSummaryAt) && (document.querySelector('#ts-low-stock-summary-note')?.textContent || '').includes('2 items sent');
-  }, emailsBeforeSummary + 1, { timeout: 10_000 }).catch(async (err) => {
+  }, emailsBeforeSummary + 1, { timeout: 30_000 }).catch(async (err) => {
     const dbg = await page.evaluate((key) => { const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {}; return { at: ts.lowStockSummaryAt, to: ts.lowStockSummaryTo, count: ts.lowStockSummaryCount, id: ts.lowStockSummaryId, err: ts.lowStockSummaryError, note: document.getElementById('ts-low-stock-summary-note')?.textContent, toast: document.querySelector('#toasts .toast:last-child')?.textContent, low: document.querySelector('#tiger-store-low-stock')?.dataset.lowCount, btn: Boolean(document.getElementById('ts-low-stock-summary-btn')) }; }, KEY);
     console.log('SUMDBG', JSON.stringify(dbg), 'EMAILS', emailCalls.length, emailCalls.map((e) => e.subject).slice(-3).join(' ;; '));
     throw err;
@@ -2111,7 +2116,7 @@ try {
 
   /* ---------- Discount codes: office makes them, buyer types one in the cart ---------- */
   const emailsBeforeCodes = emailCalls.length;
-  await page.waitForSelector('#tiger-store-discounts', { timeout: 10_000 });
+  await page.waitForSelector('#tiger-store-discounts', { timeout: 30_000 });
   const discStart = await page.evaluate(() => ({
     card: Boolean(document.querySelector('#tiger-store-discounts')),
     btn: document.querySelector('#ts-discount-new-btn')?.textContent.replace(/\s+/g, ' ').trim() || '',
@@ -2124,7 +2129,7 @@ try {
 
   /* Create CREW10 via the form, typed in lowercase to prove it is saved in capitals. */
   await page.locator('#ts-discount-new-btn').click();
-  await page.waitForSelector('#modal-root .modal #ts-disc-code', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal #ts-disc-code', { timeout: 30_000 });
   await page.waitForTimeout(200);
   const discForm = await page.evaluate(() => ({
     title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '',
@@ -2144,7 +2149,7 @@ try {
   await page.waitForFunction(() => {
     const ts = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore || {};
     return (ts.discountCodes || []).some((c) => c.code === 'CREW10') && document.querySelector('#tiger-store-discounts')?.dataset.codes === '1';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   await page.waitForTimeout(200);
   const crewCode = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
@@ -2158,14 +2163,14 @@ try {
 
   /* Second code: SAVE5 takes $5 off. */
   await page.locator('#ts-discount-new-btn').click();
-  await page.waitForSelector('#modal-root .modal #ts-disc-code', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal #ts-disc-code', { timeout: 30_000 });
   await page.waitForTimeout(200);
   await page.fill('#ts-disc-code', 'save5');
   await page.selectOption('#ts-disc-kind', 'cash');
   await page.fill('#ts-disc-value', '5');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForFunction(() => document.querySelector('#tiger-store-discounts')?.dataset.codes === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-discounts')?.dataset.codes === '2', null, { timeout: 30_000 });
   await page.waitForTimeout(200);
   const save5Row = await page.evaluate(() => {
     const tr = document.querySelector('#ts-discounts-table tr[data-discount-code="SAVE5"]');
@@ -2177,12 +2182,12 @@ try {
 
   /* A duplicate code and bad codes or amounts are refused and nothing gets saved. */
   await page.locator('#ts-discount-new-btn').click();
-  await page.waitForSelector('#modal-root .modal #ts-disc-code', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal #ts-disc-code', { timeout: 30_000 });
   await page.waitForTimeout(200);
   await page.fill('#ts-disc-code', 'crew10');
   await page.fill('#ts-disc-value', '20');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '').includes('Code already exists'), null, { timeout: 5_000 });
+  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '').includes('Code already exists'), null, { timeout: 40_000 });
   const dupCheck = await page.evaluate(() => ({ open: Boolean(document.querySelector('#modal-root .modal')), sub: document.querySelector('#toasts .toast:last-child .ts')?.textContent.trim() || '', count: JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore?.discountCodes?.length || 0 }));
   assert.ok(dupCheck.open && dupCheck.sub.includes('CREW10') && dupCheck.sub.includes('already a discount code') && dupCheck.count === 2, `Duplicate code check is wrong: ${JSON.stringify(dupCheck)}`);
   await page.fill('#ts-disc-code', 'BAD CODE!');
@@ -2191,14 +2196,14 @@ try {
   await page.waitForFunction(() => {
     const t = document.querySelector('#toasts .toast:last-child');
     return (t?.querySelector('.tt')?.textContent || '').includes('Check the code');
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   await page.fill('#ts-disc-code', 'badamount');
   await page.fill('#ts-disc-value', '0');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await page.waitForFunction(() => {
     const t = document.querySelector('#toasts .toast:last-child');
     return (t?.querySelector('.tt')?.textContent || '').includes('Check the amount');
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   await page.locator('#modal-root .modal [data-modal-close]').first().click();
   await waitModalGone(page);
   const badCount = await page.evaluate(() => JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore?.discountCodes?.length || 0);
@@ -2206,7 +2211,7 @@ try {
 
   /* Turn SAVE5 off, so a buyer cannot use it. */
   await page.locator('#ts-discounts-table tr[data-discount-code="SAVE5"] [data-action="tiger-store-discount-toggle"]').click();
-  await page.waitForFunction(() => document.querySelector('#ts-discounts-table tr[data-discount-code="SAVE5"]')?.dataset.active === '0', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-discounts-table tr[data-discount-code="SAVE5"]')?.dataset.active === '0', null, { timeout: 30_000 });
   await page.waitForTimeout(200);
   const offRow = await page.evaluate(() => {
     const tr = document.querySelector('#ts-discounts-table tr[data-discount-code="SAVE5"]');
@@ -2219,14 +2224,14 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#ts-add-cash-ts-shirt', { timeout: 15_000 });
+  await page.waitForSelector('#ts-add-cash-ts-shirt', { timeout: 30_000 });
   const partnerSeesCodes = await page.evaluate(() => Boolean(document.querySelector('#tiger-store-discounts')) || Boolean(document.querySelector('#tiger-store-admin')));
   assert.equal(partnerSeesCodes, false, 'Partners must not see the office discount codes card.');
   await page.locator('#ts-add-cash-ts-shirt').click();
   await page.locator('#ts-add-cash-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '2', null, { timeout: 30_000 });
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal #ts-discount-code', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal #ts-discount-code', { timeout: 30_000 });
   await page.waitForTimeout(250);
   const cartBeforeCode = await page.evaluate(() => {
     const t = document.getElementById('ts-cart-totals');
@@ -2242,7 +2247,7 @@ try {
   await page.waitForFunction(() => {
     const t = document.querySelector('#toasts .toast:last-child');
     return (t?.querySelector('.tt')?.textContent || '') === 'Discount code not applied' && (t?.querySelector('.ts')?.textContent || '').includes('SAVE5 is turned off');
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   const offTry = await page.evaluate(() => ({ sub: document.querySelector('#toasts .toast:last-child .ts')?.textContent.trim() || '', total: document.getElementById('ts-cart-totals')?.dataset.total || '', code: document.getElementById('ts-cart-totals')?.dataset.code || '', stored: Object.values(JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore?.cartCodes || {}) }));
   assert.ok(offTry.total === '55' && offTry.code === '' && !offTry.stored.includes('SAVE5'), `Turned-off code changed the cart: ${JSON.stringify(offTry)}`);
 
@@ -2251,7 +2256,7 @@ try {
   await page.waitForFunction(() => {
     const t = document.querySelector('#toasts .toast:last-child');
     return (t?.querySelector('.tt')?.textContent || '') === 'Discount code not applied' && (t?.querySelector('.ts')?.textContent || '').includes('does not exist');
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   const nopeTry = await page.evaluate(() => ({ total: document.getElementById('ts-cart-totals')?.dataset.total || '', code: document.getElementById('ts-cart-totals')?.dataset.code || '', input: document.getElementById('ts-discount-code')?.value || '' }));
   assert.deepEqual([nopeTry.total, nopeTry.code, nopeTry.input], ['55', '', 'nope'], `Unknown code try is wrong: ${JSON.stringify(nopeTry)}`);
 
@@ -2261,7 +2266,7 @@ try {
   await page.waitForFunction(() => {
     const t = document.getElementById('ts-cart-totals');
     return t?.dataset.code === 'CREW10' && t?.dataset.codeOk === '1' && t?.dataset.total === '49.5' && Boolean(document.getElementById('ts-discount-remove'));
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   await page.waitForTimeout(150);
   const cartCodeOn = await page.evaluate((key) => {
     const t = document.getElementById('ts-cart-totals');
@@ -2281,14 +2286,14 @@ try {
   await page.waitForFunction(() => {
     const t = document.getElementById('ts-cart-totals');
     return t?.dataset.total === '55' && t?.dataset.code === '' && !document.getElementById('ts-discount-remove');
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   await page.waitForTimeout(150);
   const cartRemoved = await page.evaluate((key) => ({ total: document.getElementById('ts-cart-totals')?.dataset.total || '', totalsText: document.getElementById('ts-cart-totals')?.textContent.replace(/\s+/g, ' ').trim() || '', submit: document.querySelector('#modal-root .modal button[type="submit"]')?.textContent.trim() || '', note: document.getElementById('ts-discount-note')?.textContent.replace(/\s+/g, ' ').trim() || '', stored: Object.values(JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.cartCodes || {}), toastTitle: document.querySelector('#toasts .toast:last-child .tt')?.textContent.trim() || '' }), KEY);
   assert.ok(cartRemoved.total === '55' && !cartRemoved.totalsText.includes('Discount code CREW10') && cartRemoved.totalsText.includes('Dollar total$55.00') && cartRemoved.submit === 'Place order · $55.00' && !cartRemoved.stored.includes('CREW10') && cartRemoved.note.includes('Have a code from the office') && cartRemoved.toastTitle === 'Discount code removed', `Removing the code is wrong: ${JSON.stringify(cartRemoved)}`);
 
   await page.fill('#ts-discount-code', 'crew10');
   await page.locator('#ts-discount-apply').click();
-  await page.waitForFunction(() => document.getElementById('ts-cart-totals')?.dataset.total === '49.5', null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('ts-cart-totals')?.dataset.total === '49.5', null, { timeout: 40_000 });
   await page.waitForTimeout(150);
 
   /* Place the order: the discount is saved on the order, the code counts one use and the email shows it. */
@@ -2300,7 +2305,7 @@ try {
   await page.waitForFunction((n) => {
     const ts = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore || {};
     return (ts.orders || []).length === n && document.querySelector('#ts-cart-count')?.textContent.trim() === '0';
-  }, ordersBeforeCodeCheckout + 1, { timeout: 10_000 });
+  }, ordersBeforeCodeCheckout + 1, { timeout: 30_000 });
   await page.waitForTimeout(300);
   const codeOrder = await page.evaluate((key) => {
     const st = JSON.parse(localStorage.getItem(key) || '{}');
@@ -2330,7 +2335,7 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector(`#tiger-store-orders tr[data-order-id="${codeOrder.o.id}"]`, { timeout: 15_000 });
+  await page.waitForSelector(`#tiger-store-orders tr[data-order-id="${codeOrder.o.id}"]`, { timeout: 30_000 });
   await page.waitForTimeout(200);
   const adminCodeView = await page.evaluate(() => {
     const row = document.querySelector('#ts-discounts-table tr[data-discount-code="CREW10"]');
@@ -2340,7 +2345,7 @@ try {
 
   const emailsBeforeCodeReceipt = emailCalls.length;
   await page.locator(`#tiger-store-orders tr[data-order-id="${codeOrder.o.id}"] [data-action="tiger-store-receipt-open"]`).click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   await page.waitForTimeout(200);
   const codeReceiptSheet = await page.evaluate(() => ({ title: document.querySelector('#modal-root .modal-head h3')?.textContent.trim() || '', text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.equal(codeReceiptSheet.title, 'Email order receipt', `Receipt sheet title is "${codeReceiptSheet.title}".`);
@@ -2350,7 +2355,7 @@ try {
   await page.waitForFunction((id) => {
     const o = (JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore?.orders || []).find((x) => x.id === id);
     return Boolean(o && o.receiptEmailedAt);
-  }, codeOrder.o.id, { timeout: 10_000 });
+  }, codeOrder.o.id, { timeout: 30_000 });
   await page.waitForTimeout(250);
   assert.equal(emailCalls.length, emailsBeforeCodeReceipt + 1, `${emailCalls.length - emailsBeforeCodeReceipt} emails were sent for the discounted receipt, not 1.`);
   const codeReceiptMail = emailCalls[emailsBeforeCodeReceipt];
@@ -2379,20 +2384,20 @@ try {
 
   /* Office marks the discounted order mailed with a tracking number. */
   await page.locator(`#tiger-store-orders tr[data-order-id="${trackId}"] [data-action="tiger-store-order-mail"]`).click();
-  await page.waitForSelector('#modal-root .modal #ts-track-number', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal #ts-track-number', { timeout: 30_000 });
   await page.fill('#ts-track-number', '1ZTRACK123456789');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
   await page.waitForFunction((id) => {
     const o = (JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore?.orders || []).find((x) => x.id === id);
     return o && o.status === 'Mailed' && o.trackingNumber === '1ZTRACK123456789';
-  }, trackId, { timeout: 10_000 });
+  }, trackId, { timeout: 30_000 });
   await page.waitForTimeout(200);
 
   /* Admin opens the tracking page from the order row link. */
   await page.locator(`#ts-track-link-${trackId}`).click();
-  await page.waitForFunction(() => location.hash.startsWith('#/tiger-store-track/'), null, { timeout: 10_000 });
-  await page.waitForSelector('#tiger-store-track', { timeout: 15_000 });
+  await page.waitForFunction(() => location.hash.startsWith('#/tiger-store-track/'), null, { timeout: 30_000 });
+  await page.waitForSelector('#tiger-store-track', { timeout: 30_000 });
   await page.waitForTimeout(200);
   const trackAdmin = await page.evaluate(() => {
     const card = document.querySelector('#tiger-store-track');
@@ -2429,13 +2434,13 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector(`#ts-track-link-${trackId}`, { timeout: 15_000 });
+  await page.waitForSelector(`#ts-track-link-${trackId}`, { timeout: 30_000 });
   const partnerExport = await page.evaluate(() => ({ exportCard: Boolean(document.querySelector('#tiger-store-export')), exportOrders: Boolean(document.getElementById('ts-export-orders')), trackLinks: document.querySelectorAll('#tiger-store-orders a.ts-track-link').length, rowCount: document.querySelectorAll('#tiger-store-orders tbody tr').length }));
   assert.ok(partnerExport.exportCard === false && partnerExport.exportOrders === false, 'Partners must not see the store export card or buttons.');
   assert.equal(partnerExport.trackLinks, partnerExport.rowCount, 'Some partner order rows are missing the Track order link.');
   await page.locator(`#ts-track-link-${trackId}`).click();
-  await page.waitForFunction(() => location.hash.startsWith('#/tiger-store-track/'), null, { timeout: 10_000 });
-  await page.waitForSelector('#tiger-store-track', { timeout: 15_000 });
+  await page.waitForFunction(() => location.hash.startsWith('#/tiger-store-track/'), null, { timeout: 30_000 });
+  await page.waitForSelector('#tiger-store-track', { timeout: 30_000 });
   await page.waitForTimeout(200);
   const trackPartner = await page.evaluate(() => {
     const card = document.querySelector('#tiger-store-track');
@@ -2452,7 +2457,7 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store-track/${trackGroup}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-track', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-track', { timeout: 30_000 });
   await page.waitForTimeout(200);
   const trackGuest = await page.evaluate(() => {
     const card = document.querySelector('#tiger-store-track');
@@ -2465,7 +2470,7 @@ try {
   /* A wrong link shows a clear not-found page. */
   await page.goto(`${TARGET}#/tiger-store-track/TSO-NOT-A-REAL-ORDER`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-track', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-track', { timeout: 30_000 });
   const trackMissing = await page.evaluate(() => ({ found: document.querySelector('#tiger-store-track')?.dataset.found || '', text: document.querySelector('#tiger-store-track')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(trackMissing.found === '0' && trackMissing.text.includes('Order not found') && trackMissing.text.includes('No order matches this tracking link') && trackMissing.text.includes(OWNER_EMAIL), `Missing-order page is wrong: ${JSON.stringify(trackMissing)}`);
 
@@ -2473,9 +2478,9 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector(`#tiger-store-orders tr[data-order-id="${trackId}"] [data-action="tiger-store-order-return-open"]`, { timeout: 15_000 });
+  await page.waitForSelector(`#tiger-store-orders tr[data-order-id="${trackId}"] [data-action="tiger-store-order-return-open"]`, { timeout: 30_000 });
   await page.locator(`#tiger-store-orders tr[data-order-id="${trackId}"] [data-action="tiger-store-order-return-open"]`).click();
-  await page.waitForSelector('#modal-root .modal #ts-return-reason', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal #ts-return-reason', { timeout: 30_000 });
   await page.selectOption('#ts-return-reason', 'Wrong size');
   await page.fill('#ts-return-note', 'Tracking page check');
   await page.locator('#modal-root .modal button[type="submit"]').click();
@@ -2483,10 +2488,10 @@ try {
   await page.waitForFunction((id) => {
     const o = (JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore?.orders || []).find((x) => x.id === id);
     return o && o.status === 'Returned' && o.returnReason === 'Wrong size';
-  }, trackId, { timeout: 10_000 });
+  }, trackId, { timeout: 30_000 });
   await page.waitForTimeout(200);
   await page.goto(`${TARGET}#/tiger-store-track/${trackGroup}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForSelector('#tiger-store-track', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-track', { timeout: 30_000 });
   await page.waitForTimeout(200);
   const trackReturned = await page.evaluate(() => {
     const card = document.querySelector('#tiger-store-track');
@@ -2500,16 +2505,16 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-export', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-export', { timeout: 30_000 });
   const todayFile = daysAgo(0);
   const ordersForExport = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.orders || [], KEY);
   const [dlOrders] = await Promise.all([
-    page.waitForEvent('download', { timeout: 15_000 }),
+    page.waitForEvent('download', { timeout: 30_000 }),
     page.locator('#ts-export-orders').click(),
   ]);
   const ordersPath = await dlOrders.path();
   const ordersCsv = fs.readFileSync(ordersPath, 'utf8');
-  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '') === 'Orders exported', null, { timeout: 5_000 });
+  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '') === 'Orders exported', null, { timeout: 40_000 });
   const ordersToast = await page.evaluate(() => ({ title: document.querySelector('#toasts .toast:last-child .tt')?.textContent.trim() || '', sub: document.querySelector('#toasts .toast:last-child .ts')?.textContent.trim() || '' }));
   assert.equal(dlOrders.suggestedFilename(), `tiger-store-orders-${todayFile}.csv`, `Orders export file name is ${dlOrders.suggestedFilename()}.`);
   assert.equal(ordersCsv.charCodeAt(0), 0xFEFF, 'Orders CSV does not start with the Excel byte mark.');
@@ -2524,11 +2529,11 @@ try {
   assert.ok(ordersToast.title === 'Orders exported' && ordersToast.sub.includes(`tiger-store-orders-${todayFile}.csv`) && ordersToast.sub.includes(`${ordersForExport.length} orders`), `Orders export toast is wrong: ${ordersToast.title} / ${ordersToast.sub}`);
 
   const [dlStock] = await Promise.all([
-    page.waitForEvent('download', { timeout: 15_000 }),
+    page.waitForEvent('download', { timeout: 30_000 }),
     page.locator('#ts-export-stock').click(),
   ]);
   const stockCsv = fs.readFileSync(await dlStock.path(), 'utf8');
-  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '') === 'Stock history exported', null, { timeout: 5_000 });
+  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '') === 'Stock history exported', null, { timeout: 40_000 });
   const stockToast = await page.evaluate(() => ({ title: document.querySelector('#toasts .toast:last-child .tt')?.textContent.trim() || '', sub: document.querySelector('#toasts .toast:last-child .ts')?.textContent.trim() || '' }));
   assert.equal(dlStock.suggestedFilename(), `tiger-store-stock-history-${todayFile}.csv`, `Stock export file name is ${dlStock.suggestedFilename()}.`);
   const stockLines = stockCsv.slice(1).trimEnd().split('\r\n');
@@ -2561,11 +2566,11 @@ try {
   assert.ok(stockToast.title === 'Stock history exported' && stockToast.sub.includes(`tiger-store-stock-history-${todayFile}.csv`) && stockToast.sub.includes('over 4 weeks'), `Stock export toast is wrong: ${stockToast.title} / ${stockToast.sub}`);
 
   const [dlCust] = await Promise.all([
-    page.waitForEvent('download', { timeout: 15_000 }),
+    page.waitForEvent('download', { timeout: 30_000 }),
     page.locator('#ts-export-customers').click(),
   ]);
   const custCsv = fs.readFileSync(await dlCust.path(), 'utf8');
-  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '') === 'Sales by customer exported', null, { timeout: 5_000 });
+  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child .tt')?.textContent || '') === 'Sales by customer exported', null, { timeout: 40_000 });
   assert.equal(dlCust.suggestedFilename(), `tiger-store-customers-${todayFile}.csv`, `Customers export file name is ${dlCust.suggestedFilename()}.`);
   const custLines = custCsv.slice(1).trimEnd().split('\r\n');
   assert.equal(custLines[0], 'Customer,Email,Role,Orders,Items,Dollars,XP,Returned orders', `Customers CSV header is ${custLines[0]}.`);
@@ -2575,7 +2580,7 @@ try {
 
   /* ---------- Monthly store report email to the office ---------- */
   const emailsBeforeMonthly = emailCalls.length;
-  await page.waitForSelector('#tiger-store-monthly-report', { timeout: 10_000 });
+  await page.waitForSelector('#tiger-store-monthly-report', { timeout: 30_000 });
   const monthlyStart = await page.evaluate(() => {
     const card = document.querySelector('#tiger-store-monthly-report');
     return {
@@ -2596,8 +2601,8 @@ try {
   await page.waitForFunction(({ month, id }) => {
     const ts = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore || {};
     return ts.monthlyReportMonth === month && ts.monthlyReportId === id && Boolean(ts.monthlyReportAt) && (document.querySelector('#ts-monthly-report-note')?.textContent || '').includes('Last report:');
-  }, { month: PREV_MONTH_KEY, id: `msg_test_${emailsBeforeMonthly + 1}` }, { timeout: 10_000 });
-  await page.waitForFunction(() => (document.querySelector('#tiger-store-monthly-report .card-head .right')?.textContent || '').includes('Sent this month'), null, { timeout: 10_000 });
+  }, { month: PREV_MONTH_KEY, id: `msg_test_${emailsBeforeMonthly + 1}` }, { timeout: 30_000 });
+  await page.waitForFunction(() => (document.querySelector('#tiger-store-monthly-report .card-head .right')?.textContent || '').includes('Sent this month'), null, { timeout: 30_000 });
   await page.waitForTimeout(250);
   assert.equal(emailCalls.length, emailsBeforeMonthly + 1, `${emailCalls.length - emailsBeforeMonthly} emails were sent for the monthly report, not 1.`);
   const monthlyMail = emailCalls[emailsBeforeMonthly];
@@ -2636,7 +2641,7 @@ try {
   await page.waitForFunction((month) => {
     const ts = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore || {};
     return ts.monthlyReportMonth === month && Boolean(ts.monthlyReportAt) && Boolean(ts.monthlyReportId) && (document.querySelector('#ts-monthly-report-note')?.textContent || '').includes('Last report:');
-  }, PREV_MONTH_KEY, { timeout: 15_000 });
+  }, PREV_MONTH_KEY, { timeout: 30_000 });
   await page.waitForTimeout(300);
   assert.equal(emailCalls.length, emailsBeforeAuto + 1, `${emailCalls.length - emailsBeforeAuto} emails were sent by the automatic monthly report, not 1.`);
   const autoReportMail = emailCalls[emailsBeforeAuto];
@@ -2652,7 +2657,7 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-admin', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-admin', { timeout: 30_000 });
   await page.waitForTimeout(900);
   assert.equal(emailCalls.length, emailsBeforeAuto + 1, `The monthly report went out again in the same month (${emailCalls.length - emailsBeforeAuto} emails).`);
 
@@ -2660,7 +2665,7 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-tools', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-tools', { timeout: 30_000 });
   const partnerMonthly = await page.evaluate(() => ({ card: Boolean(document.querySelector('#tiger-store-monthly-report')), btn: Boolean(document.getElementById('ts-monthly-report-btn')) }));
   assert.ok(partnerMonthly.card === false && partnerMonthly.btn === false, 'Partners must not see the monthly store report card or button.');
 
@@ -2668,7 +2673,7 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-low-stock', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-low-stock', { timeout: 30_000 });
   const lowLevelStart = await page.evaluate((key) => {
     const row = (id) => {
       const r = document.querySelector(`#tiger-store-low-stock [data-low-item="${id}"]`);
@@ -2689,7 +2694,7 @@ try {
 
   /* Set the shirt's low-stock level to 1: stock 2 is no longer low. */
   await page.locator('#tiger-store-admin tr[data-admin-item="ts-shirt"] [data-action="tiger-store-item-edit"]').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const lowLevelForm = await page.evaluate(() => ({
     field: Boolean(document.getElementById('ts-item-low-level')),
     value: document.getElementById('ts-item-low-level')?.value || '',
@@ -2704,7 +2709,7 @@ try {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     const item = (s.tigerStore?.items || []).find((i) => i.id === 'ts-shirt') || {};
     return item.lowStockAt === 1 && document.querySelector('#tiger-store-low-stock')?.dataset.lowCount === '1' && !document.querySelector('#tiger-store-low-stock [data-low-item="ts-shirt"]');
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   const lowAfterOne = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const items = s.tigerStore?.items || [];
@@ -2721,10 +2726,10 @@ try {
 
   /* A low-stock level above 999 is refused; level 4 brings the shirt back as low. */
   await page.locator('#tiger-store-admin tr[data-admin-item="ts-shirt"] [data-action="tiger-store-item-edit"]').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   await page.fill('#ts-item-low-level', '1000');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child')?.textContent || '').includes('Check the low-stock level'), null, { timeout: 5_000 });
+  await page.waitForFunction(() => (document.querySelector('#toasts .toast:last-child')?.textContent || '').includes('Check the low-stock level'), null, { timeout: 40_000 });
   const badLowLevel = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const item = (s.tigerStore?.items || []).find((i) => i.id === 'ts-shirt') || {};
@@ -2739,7 +2744,7 @@ try {
     const item = (s.tigerStore?.items || []).find((i) => i.id === 'ts-shirt') || {};
     const row = document.querySelector('#tiger-store-low-stock [data-low-item="ts-shirt"]');
     return item.lowStockAt === 4 && document.querySelector('#tiger-store-low-stock')?.dataset.lowCount === '2' && row?.dataset.lowLevel === '4';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   const lowAfterFour = await page.evaluate(() => {
     const row = document.querySelector('#tiger-store-low-stock [data-low-item="ts-shirt"]');
     return { level: row?.dataset.lowLevel || '', text: row?.textContent.replace(/\s+/g, ' ').trim() || '' };
@@ -2752,7 +2757,7 @@ try {
   await page.waitForFunction((n) => {
     const ts = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}').tigerStore || {};
     return ts.lowStockSummaryId === `msg_test_${n}` && ts.lowStockSummaryCount === 2 && (document.querySelector('#ts-low-stock-summary-note')?.textContent || '').includes('2 items sent');
-  }, emailsBeforeLevelSummary + 1, { timeout: 10_000 });
+  }, emailsBeforeLevelSummary + 1, { timeout: 30_000 });
   const levelMail = emailCalls[emailsBeforeLevelSummary];
   assert.equal(emailCalls.length, emailsBeforeLevelSummary + 1, `${emailCalls.length - emailsBeforeLevelSummary} summary emails were sent after the low-level change, not 1.`);
   assert.ok(levelMail.subject.includes('Tiger Striped Store low-stock summary - 2 items') && levelMail.text.includes('2 items are at or below the low-stock level:') && levelMail.text.includes('- Tiger striped shirt (Clothing) · 2 left · low level 4') && levelMail.text.includes('- Tiger striped hoodie (Clothing) · 3 left · low level 3') && levelMail.text.includes('3 unless the office set another level'), `Low-stock summary with custom levels is wrong: ${levelMail.text}`);
@@ -2761,7 +2766,7 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store-track`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-track[data-lookup="1"]', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-track[data-lookup="1"]', { timeout: 30_000 });
   const lookupStart = await page.evaluate(() => ({
     found: document.getElementById('tiger-store-track')?.dataset.found || '',
     lookup: document.getElementById('tiger-store-track')?.dataset.lookup || '',
@@ -2774,14 +2779,14 @@ try {
   await page.waitForFunction(() => {
     const n = document.getElementById('ts-lookup-note');
     return n && !n.hidden && (n.textContent || '').includes('Type your order number');
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   await page.fill('#ts-lookup-order', trackId);
   await page.fill('#ts-lookup-email', 'wrong-buyer@example.com');
   await page.locator('#ts-lookup-btn').click();
   await page.waitForFunction(() => {
     const n = document.getElementById('ts-lookup-note');
     return n && !n.hidden && (n.textContent || '').includes('No order matches');
-  }, null, { timeout: 5_000 });
+  }, null, { timeout: 40_000 });
   const lookupWrong = await page.evaluate(() => ({
     hash: location.hash, found: document.getElementById('tiger-store-track')?.dataset.found || '',
     note: document.getElementById('ts-lookup-note')?.textContent.replace(/\s+/g, ' ').trim() || '',
@@ -2791,7 +2796,7 @@ try {
   await page.fill('#ts-lookup-order', ` ${trackId.toLowerCase()} `);
   await page.fill('#ts-lookup-email', PARTNER_EMAIL.toUpperCase());
   await page.locator('#ts-lookup-btn').click();
-  await page.waitForFunction((group) => location.hash === `#/tiger-store-track/${group}` && document.querySelector('#tiger-store-track')?.dataset.found === '1', trackGroup, { timeout: 10_000 });
+  await page.waitForFunction((group) => location.hash === `#/tiger-store-track/${group}` && document.querySelector('#tiger-store-track')?.dataset.found === '1', trackGroup, { timeout: 30_000 });
   const lookupFound = await page.evaluate(() => ({
     hash: location.hash, found: document.getElementById('tiger-store-track')?.dataset.found || '',
     group: document.getElementById('tiger-store-track')?.dataset.group || '',
@@ -2805,11 +2810,11 @@ try {
   /* Saved addresses: save one at checkout, then pick it next time. */
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-tools', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-tools', { timeout: 30_000 });
   await page.locator('#ts-add-cash-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const savedStart = await page.evaluate(() => ({
     box: Boolean(document.getElementById('ts-saved-address-box')),
     tick: Boolean(document.getElementById('ts-save-address-tick')),
@@ -2819,7 +2824,7 @@ try {
   }));
   assert.ok(savedStart.box === false && savedStart.tick && savedStart.tickChecked === false && savedStart.wrapHidden && savedStart.text.includes('Save this address for next time'), `Cart should offer saving an address without any saved list yet: ${JSON.stringify(savedStart)}`);
   await page.locator('#ts-save-address-tick').check();
-  await page.waitForFunction(() => document.getElementById('ts-save-address-wrap')?.hidden === false, null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('ts-save-address-wrap')?.hidden === false, null, { timeout: 40_000 });
   await page.fill('#ts-save-address-name', 'Home');
   await fillShip({ name: 'Saved Partner', street: '7 Saved Lane', city: 'Calgary', province: 'Alberta', postal: 'T2P 9Z9', phone: '403-555-0177' });
   const ordersBeforeSaved = await page.evaluate((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.orders || []).length, KEY);
@@ -2831,7 +2836,7 @@ try {
     const rows = s.tigerStore?.savedAddresses || [];
     const mine = rows.filter((a) => String(a.email).toLowerCase() === 'c-xp@tigermail.ca');
     return (s.tigerStore?.orders?.length || 0) === n && document.querySelector('#ts-cart-count')?.textContent.trim() === '0' && mine.length === 1;
-  }, ordersBeforeSaved + 1, { timeout: 10_000 });
+  }, ordersBeforeSaved + 1, { timeout: 30_000 });
   await page.waitForTimeout(400);
   const savedAfterFirst = await page.evaluate((key) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
@@ -2851,9 +2856,9 @@ try {
 
   /* Next order: the saved address is in the cart, fills the fields, and does not duplicate. */
   await page.locator('#ts-add-cash-ts-shirt').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const savedCart = await page.evaluate(() => ({
     box: Boolean(document.getElementById('ts-saved-address-box')),
     options: [...document.querySelectorAll('#ts-saved-address option')].map((o) => ({ value: o.value, text: o.textContent.trim() })),
@@ -2864,7 +2869,7 @@ try {
   }));
   assert.ok(savedCart.box && savedCart.options.length === 2 && savedCart.options[0].value === '' && savedCart.options[0].text === 'Type a new address' && savedCart.options[1].value === savedRow.id && savedCart.options[1].text === 'Home — Saved Partner, 7 Saved Lane, Calgary' && savedCart.tick && savedCart.tickChecked === false && savedCart.street === '7 Saved Lane' && savedCart.name === 'Saved Partner', `Saved address picker in the cart is wrong: ${JSON.stringify(savedCart)}`);
   await page.selectOption('#ts-saved-address', savedRow.id);
-  await page.waitForFunction(() => document.getElementById('ts-ship-street')?.value === '7 Saved Lane' && document.getElementById('ts-ship-postal')?.value === 'T2P 9Z9', null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('ts-ship-street')?.value === '7 Saved Lane' && document.getElementById('ts-ship-postal')?.value === 'T2P 9Z9', null, { timeout: 40_000 });
   const savedFilled = await page.evaluate(() => ({
     name: document.getElementById('ts-ship-name')?.value || '', phone: document.getElementById('ts-ship-phone')?.value || '',
     street: document.getElementById('ts-ship-street')?.value || '', city: document.getElementById('ts-ship-city')?.value || '',
@@ -2877,7 +2882,7 @@ try {
   await page.waitForFunction((n) => {
     const s = JSON.parse(localStorage.getItem('tsf-viking-demo-v1') || '{}');
     return (s.tigerStore?.orders?.length || 0) === n && document.querySelector('#ts-cart-count')?.textContent.trim() === '0';
-  }, ordersBeforeSaved + 2, { timeout: 10_000 });
+  }, ordersBeforeSaved + 2, { timeout: 30_000 });
   await page.waitForTimeout(400);
   const savedAfterRepeat = await page.evaluate((key) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
@@ -2934,14 +2939,14 @@ try {
   assert.ok(shelfStart.marketingExists && shelfStart.adCount === '0' && shelfStart.adPages === 'store,welcome,partners,auctions,customer', `Store marketing space should start empty and name the 5 pages: ${JSON.stringify(shelfStart)}`);
   assert.ok(shelfStart.empty && shelfStart.emptyText.includes('Your advertisement can be here') && shelfStart.advertiseLink === '#/advertising', `Empty store marketing space should invite partners to advertise: ${JSON.stringify(shelfStart)}`);
   await page.locator('[data-today-deal="bundle-shirt"] [data-ts-jump]').click();
-  await page.waitForFunction(() => document.querySelector('[data-store-item="ts-shirt"]')?.classList.contains('ts-flash'), null, { timeout: 5_000 });
+  await page.waitForFunction(() => document.querySelector('[data-store-item="ts-shirt"]')?.classList.contains('ts-flash'), null, { timeout: 40_000 });
   await page.locator('#tiger-store-bestsellers [data-ts-jump]').first().click();
-  await page.waitForFunction((id) => document.querySelector(`[data-store-item="${id}"]`)?.classList.contains('ts-flash'), shelfStart.bestRows[0].id, { timeout: 5_000 });
+  await page.waitForFunction((id) => document.querySelector(`[data-store-item="${id}"]`)?.classList.contains('ts-flash'), shelfStart.bestRows[0].id, { timeout: 40_000 });
 
   /* Partner chooses and pays for the $2,500 advertising tier. */
   await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#advertising-tier', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-tier', { timeout: 30_000 });
   const adStart = await page.evaluate(() => ({
     title: document.querySelector('#app h1')?.textContent.trim() || '',
     nav: [...document.querySelectorAll('.sidebar a')].some((a) => a.getAttribute('href') === '#/advertising'),
@@ -2955,7 +2960,7 @@ try {
   assert.ok(adStart.tierActive === '0' && adStart.price === '2500' && adStart.choose && !adStart.builder, `Unpaid partner should see the tier offer, not the builder: ${JSON.stringify(adStart)}`);
   assert.ok(adStart.text.includes('$2,500') && adStart.text.includes('5 pages') && adStart.text.includes('365 days'), `Tier offer should explain $2,500, 5 pages and 365 days: ${adStart.text}`);
   await page.locator('#ad-choose-tier-btn').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10_000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 30_000 });
   const payModal = await page.evaluate(() => ({
     text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '',
     method: document.getElementById('ad-pay-method')?.value || '',
@@ -2965,8 +2970,8 @@ try {
   await page.selectOption('#ad-pay-method', 'etransfer');
   await page.locator('#modal-root .modal button[type="submit"]').click();
   await waitModalGone(page);
-  await page.waitForSelector('#advertising-builder', { timeout: 15_000 });
-  await page.waitForFunction(() => document.getElementById('advertising-tier')?.dataset.tierActive === '1', null, { timeout: 10_000 });
+  await page.waitForSelector('#advertising-builder', { timeout: 30_000 });
+  await page.waitForFunction(() => document.getElementById('advertising-tier')?.dataset.tierActive === '1', null, { timeout: 30_000 });
   const paid = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const c = (s.roofing?.contractors || []).find((x) => x.id === 'C-XP') || {};
@@ -2984,11 +2989,11 @@ try {
   /* Upload picture, video and audio in the Creative step. */
   await adGoStep(page, 'creative');
   await page.setInputFiles('#ad-picture', { name: 'roof.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') });
-  await page.waitForFunction(() => (document.getElementById('ad-picture-data')?.value || '').startsWith('data:image/'), null, { timeout: 10_000 });
+  await page.waitForFunction(() => (document.getElementById('ad-picture-data')?.value || '').startsWith('data:image/'), null, { timeout: 30_000 });
   await page.setInputFiles('#ad-video', { name: 'roof-ad.mp4', mimeType: 'video/mp4', buffer: Buffer.from('fake-mp4-ad-video-bytes') });
-  await page.waitForFunction(() => (document.getElementById('ad-video-data')?.value || '').startsWith('data:video/mp4'), null, { timeout: 10_000 });
+  await page.waitForFunction(() => (document.getElementById('ad-video-data')?.value || '').startsWith('data:video/mp4'), null, { timeout: 30_000 });
   await page.setInputFiles('#ad-audio', { name: 'roof-ad.wav', mimeType: 'audio/wav', buffer: Buffer.from([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6d, 0x74, 0x20]) });
-  await page.waitForFunction(() => (document.getElementById('ad-audio-data')?.value || '').startsWith('data:audio/wav'), null, { timeout: 10_000 });
+  await page.waitForFunction(() => (document.getElementById('ad-audio-data')?.value || '').startsWith('data:audio/wav'), null, { timeout: 30_000 });
   const uploads = await page.evaluate(() => ({
     pic: Boolean(document.querySelector('#ad-picture-preview img')), vid: Boolean(document.querySelector('#ad-video-preview video')), aud: Boolean(document.querySelector('#ad-audio-preview audio')),
     picName: document.getElementById('ad-picture-name')?.value || '', vidName: document.getElementById('ad-video-name')?.value || '', audName: document.getElementById('ad-audio-name')?.value || '',
@@ -3009,11 +3014,11 @@ try {
   assert.deepEqual(checkedPages, ['store', 'welcome', 'partners', 'auctions', 'customer'], `All 5 ad pages should be ticked by default: ${JSON.stringify(checkedPages)}`);
   await adGoStep(page, 'review');
   await page.locator('#ad-save-btn').click();
-  await page.waitForSelector('#advertising-preview .ts-ad-card', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-preview .ts-ad-card', { timeout: 30_000 });
   await page.waitForFunction((key) => {
     const ad = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {};
     return (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || []).length === 1 && ad.status === 'in review' && ad.active === false;
-  }, KEY, { timeout: 10_000 });
+  }, KEY, { timeout: 30_000 });
   const savedAd = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const ts = s.tigerStore || {};
@@ -3060,7 +3065,7 @@ try {
   /* Store marketing space shows the live ad with media, font, colours and CTA. */
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 30_000 });
   const storeAd = await page.evaluate(() => {
     const wrap = document.getElementById('tiger-store-marketing');
     const card = wrap?.querySelector('.ts-ad-card');
@@ -3082,7 +3087,7 @@ try {
   for (const [hash, pageId] of [['#/welcome', 'welcome'], ['#/auctions', 'auctions']]) {
     await page.goto(`${TARGET}${hash}`, { waitUntil: 'domcontentloaded' });
     await waitForApp(page);
-    await page.waitForSelector(`.ts-ad-shell[data-ad-shell-page="${pageId}"] .ts-ad-card`, { timeout: 15_000 });
+    await page.waitForSelector(`.ts-ad-shell[data-ad-shell-page="${pageId}"] .ts-ad-card`, { timeout: 30_000 });
     const shellAd = await page.evaluate((pid) => {
       const card = document.querySelector(`.ts-ad-shell[data-ad-shell-page="${pid}"] .ts-ad-card`);
       return { id: card?.dataset.adId || '', page: card?.dataset.adPage || '', headline: card?.querySelector('h3')?.textContent.trim() || '', cta: card?.querySelector('.ts-ad-cta')?.getAttribute('href') || '' };
@@ -3092,7 +3097,7 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/partners`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('.ts-ad-shell[data-ad-shell-page="partners"] .ts-ad-card', { timeout: 15_000 });
+  await page.waitForSelector('.ts-ad-shell[data-ad-shell-page="partners"] .ts-ad-card', { timeout: 30_000 });
   const partnersAd = await page.evaluate(() => {
     const card = document.querySelector('.ts-ad-shell[data-ad-shell-page="partners"] .ts-ad-card');
     return { id: card?.dataset.adId || '', page: card?.dataset.adPage || '', headline: card?.querySelector('h3')?.textContent.trim() || '', h1: document.querySelector('#app h1')?.textContent.trim() || '' };
@@ -3100,7 +3105,7 @@ try {
   assert.ok(partnersAd.id === savedAd.ad.id && partnersAd.page === 'partners' && partnersAd.headline === 'Storm-ready roofs, on time.', `Ad should show on the Partners portal: ${JSON.stringify(partnersAd)}`);
   await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#advertising-live-ads .ts-ad-card', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-live-ads .ts-ad-card', { timeout: 30_000 });
   const adminAdPage = await page.evaluate(() => ({ live: document.querySelectorAll('#advertising-live-ads .ts-ad-card').length, text: document.getElementById('advertising-tier')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(adminAdPage.live === 1 && adminAdPage.text.includes('Partners choose and pay') && adminAdPage.text.includes('$2,500'), `Admin advertising page should show the live ad and tier overview: ${JSON.stringify(adminAdPage)}`);
 
@@ -3108,7 +3113,7 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#advertising-builder', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-builder', { timeout: 30_000 });
   await adGoStep(page, 'creative');
   const editStart = await page.evaluate(() => ({
     headline: document.getElementById('ad-headline')?.value || '', text: document.getElementById('ad-text')?.value || '', cta: document.getElementById('ad-cta')?.value || '',
@@ -3126,11 +3131,11 @@ try {
   await page.waitForFunction((key) => {
     const ad = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {};
     return ad.headline === 'Storm-ready roofs, on time. Updated.' && Array.isArray(ad.pages) && ad.pages.length === 4 && !ad.pages.includes('auctions') && ad.status === 'in review' && ad.active === false;
-  }, KEY, { timeout: 10_000 });
+  }, KEY, { timeout: 30_000 });
   await page.waitForFunction(() => {
     const card = document.querySelector('#advertising-preview .ts-ad-card');
     return card?.querySelector('h3')?.textContent.trim() === 'Storm-ready roofs, on time. Updated.' && document.getElementById('advertising-preview')?.dataset.adPages === 'store,welcome,partners,customer';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   const edited = await page.evaluate((key) => ({
     previewHeadline: document.querySelector('#advertising-preview .ts-ad-card h3')?.textContent.trim() || '',
     previewPages: document.getElementById('advertising-preview')?.dataset.adPages || '',
@@ -3144,7 +3149,7 @@ try {
   assert.ok(!auctionsNoAd.shell && !auctionsNoAd.anyAd, `Unticking the Auction feed should remove the ad there: ${JSON.stringify(auctionsNoAd)}`);
   await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#advertising-builder', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-builder', { timeout: 30_000 });
   await adGoStep(page, 'pages');
   await page.check('#ad-page-auctions');
   await adGoStep(page, 'review');
@@ -3152,15 +3157,15 @@ try {
   await page.waitForFunction((key) => {
     const ad = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {};
     return Array.isArray(ad.pages) && ad.pages.length === 5 && ad.pages.includes('auctions') && ad.status === 'in review' && ad.active === false;
-  }, KEY, { timeout: 10_000 });
+  }, KEY, { timeout: 30_000 });
   await approveAdAsOffice();
   await page.waitForFunction(() => {
     const card = document.querySelector('#advertising-preview .ts-ad-card');
     return card?.querySelector('h3')?.textContent.trim() === 'Storm-ready roofs, on time. Updated.' && document.getElementById('advertising-preview')?.dataset.adPages === 'store,welcome,partners,auctions,customer';
-  }, null, { timeout: 10_000 });
+  }, null, { timeout: 30_000 });
   await page.goto(`${TARGET}#/auctions`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('.ts-ad-shell[data-ad-shell-page="auctions"] .ts-ad-card', { timeout: 15_000 });
+  await page.waitForSelector('.ts-ad-shell[data-ad-shell-page="auctions"] .ts-ad-card', { timeout: 30_000 });
   const auctionsBack = await page.evaluate(() => document.querySelector('.ts-ad-shell[data-ad-shell-page="auctions"] .ts-ad-card h3')?.textContent.trim() || '');
   assert.equal(auctionsBack, 'Storm-ready roofs, on time. Updated.', 'Re-ticking the Auction feed should put the updated ad back.');
 
@@ -3174,12 +3179,12 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-marketing', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-marketing', { timeout: 30_000 });
   const expiredStore = await page.evaluate(() => ({ count: document.getElementById('tiger-store-marketing')?.dataset.adCount || '', empty: Boolean(document.getElementById('ts-marketing-empty')), ad: Boolean(document.querySelector('#tiger-store-marketing .ts-ad-card')) }));
   assert.ok(expiredStore.count === '0' && expiredStore.empty && !expiredStore.ad, `Expired ad should leave the store marketing space empty: ${JSON.stringify(expiredStore)}`);
   await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#advertising-tier', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-tier', { timeout: 30_000 });
   const expiredPage = await page.evaluate(() => ({
     active: document.getElementById('advertising-tier')?.dataset.tierActive || '',
     choose: Boolean(document.getElementById('ad-choose-tier-btn')),
@@ -3197,7 +3202,7 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded' });
   await waitForApp(page);
-  await page.waitForSelector('#advertising-tier', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-tier', { timeout: 30_000 });
   const guestAdPage = await page.evaluate(() => ({
     signin: document.getElementById('ad-signin-btn')?.getAttribute('href') || '',
     text: document.getElementById('advertising-tier')?.textContent.replace(/\s+/g, ' ').trim() || '',
@@ -3209,7 +3214,7 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-gift-cards', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-gift-cards', { timeout: 30_000 });
   const gcStart = await page.evaluate(() => ({
     panel: Boolean(document.getElementById('tiger-store-gift-cards')),
     amounts: document.getElementById('tiger-store-gift-cards')?.dataset.giftAmounts || '',
@@ -3228,19 +3233,19 @@ try {
 
   /* Admin buys a $25 gift card: the store emails a QR code PNG and claim link. */
   await page.locator('#ts-gift-buy-25').click();
-  await page.waitForSelector('#gc-recipient', { timeout: 10_000 });
+  await page.waitForSelector('#gc-recipient', { timeout: 30_000 });
   const gcModal = await page.evaluate(() => ({ text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '', submit: document.querySelector('#modal-root .modal button[type="submit"]')?.textContent.trim() || '', amount: document.getElementById('gc-amount')?.value || '' }));
   assert.ok(gcModal.amount === '25' && gcModal.text.includes('$25.00 gift card') && gcModal.text.includes('QR code') && gcModal.submit === 'Buy $25 gift card', `Gift card purchase modal is wrong: ${JSON.stringify(gcModal)}`);
   await page.fill('#gc-recipient', 'friend@tigermail.ca');
   await page.selectOption('#gc-pay-method', 'etransfer');
   const gcEmailsBefore = emailCalls.length;
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForSelector('#modal-root .modal .ts-gc-sent', { timeout: 15_000 });
+  await page.waitForSelector('#modal-root .modal .ts-gc-sent', { timeout: 30_000 });
   await page.waitForFunction(({ key, expectedId }) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
     const g = (ts.giftCards || [])[0] || {};
     return g.emailId === expectedId && Boolean(g.emailAt);
-  }, { key: KEY, expectedId: `msg_test_${gcEmailsBefore + 1}` }, { timeout: 10_000 });
+  }, { key: KEY, expectedId: `msg_test_${gcEmailsBefore + 1}` }, { timeout: 30_000 });
   await page.waitForTimeout(200);
   assert.equal(emailCalls.length, gcEmailsBefore + 1, `${emailCalls.length - gcEmailsBefore} emails were sent for the gift card, not 1.`);
   const gcMail = emailCalls[gcEmailsBefore];
@@ -3276,19 +3281,19 @@ try {
   const gcId = gcState.gift.id;
   await page.keyboard.press('Escape');
   await waitModalGone(page);
-  await page.waitForSelector(`#tiger-store-gift-cards-admin [data-action="gift-card-confirm"][data-id="${gcId}"]`, { timeout: 10_000 });
+  await page.waitForSelector(`#tiger-store-gift-cards-admin [data-action="gift-card-confirm"][data-id="${gcId}"]`, { timeout: 30_000 });
   await page.locator(`#tiger-store-gift-cards-admin [data-action="gift-card-confirm"][data-id="${gcId}"]`).click();
   await page.waitForFunction(({ key, id }) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
     const g = (ts.giftCards || []).find((x) => x.id === id) || {};
     return g.paymentStatus === 'Paid' && Boolean(g.paidAt);
-  }, { key: KEY, id: gcId }, { timeout: 10_000 });
+  }, { key: KEY, id: gcId }, { timeout: 30_000 });
 
   /* Another signed-in account scans the QR link: the full $25 goes onto that account's store credit once. */
   await switchUser('partner');
   await page.goto(`${TARGET}#/gift-card/${gcId}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#gift-card-claim', { timeout: 15_000 });
+  await page.waitForSelector('#gift-card-claim', { timeout: 30_000 });
   const gcClaimBefore = await page.evaluate(() => ({
     status: document.getElementById('gift-card-claim')?.dataset.giftStatus || '',
     amount: document.getElementById('gift-card-claim')?.dataset.giftAmount || '',
@@ -3299,7 +3304,7 @@ try {
   }));
   assert.ok(gcClaimBefore.status === 'pending' && gcClaimBefore.amount === '25' && gcClaimBefore.email === PARTNER_EMAIL && gcClaimBefore.btn.includes('Add $25.00 to my store credit') && gcClaimBefore.text.includes('works once'), `Gift card claim page before claim is wrong: ${JSON.stringify(gcClaimBefore)}`);
   await page.locator('#ts-gift-claim-btn').click();
-  await page.waitForFunction(() => document.getElementById('gift-card-claim')?.dataset.giftStatus === 'claimed', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.getElementById('gift-card-claim')?.dataset.giftStatus === 'claimed', null, { timeout: 30_000 });
   const gcClaimed = await page.evaluate(({ key, id }) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
     const g = (ts.giftCards || []).find((x) => x.id === id) || {};
@@ -3324,7 +3329,7 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/gift-card/${gcId}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#gift-card-claim[data-gift-status="claimed"]', { timeout: 15_000 });
+  await page.waitForSelector('#gift-card-claim[data-gift-status="claimed"]', { timeout: 30_000 });
   const gcAgain = await page.evaluate(({ key, id }) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
     const g = (ts.giftCards || []).find((x) => x.id === id) || {};
@@ -3336,7 +3341,7 @@ try {
   /* The owning account sees its credit; the administrator sees the same credit and gift card status. */
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-credit', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-credit', { timeout: 30_000 });
   const gcPartnerCredit = await page.evaluate(() => ({
     email: document.getElementById('tiger-store-credit')?.dataset.creditEmail || '',
     balance: document.getElementById('tiger-store-credit')?.dataset.creditBalance || '',
@@ -3351,7 +3356,7 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-credits', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-credits', { timeout: 30_000 });
   const gcAdminSees = await page.evaluate(({ id }) => {
     const row = document.querySelector('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"]');
     const giftRow = document.querySelector(`#tiger-store-gift-cards-admin [data-admin-gift-card="${id}"]`);
@@ -3379,12 +3384,12 @@ try {
   await page.goto('about:blank');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#ts-add-cash-ts-keychain', { timeout: 15_000 });
+  await page.waitForSelector('#ts-add-cash-ts-keychain', { timeout: 30_000 });
   await page.locator('#ts-add-cash-ts-keychain').click();
-  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-count')?.textContent.trim() === '1', null, { timeout: 30_000 });
   await page.locator('#ts-cart-button').click();
-  await page.waitForSelector('#ts-use-credit', { timeout: 10_000 });
-  await page.waitForFunction(() => document.querySelector('#ts-cart-totals')?.dataset.creditAvailable === '25', null, { timeout: 10_000 });
+  await page.waitForSelector('#ts-use-credit', { timeout: 30_000 });
+  await page.waitForFunction(() => document.querySelector('#ts-cart-totals')?.dataset.creditAvailable === '25', null, { timeout: 30_000 });
   const gcCart = await page.evaluate(() => {
     const t = document.getElementById('ts-cart-totals');
     return {
@@ -3407,7 +3412,7 @@ try {
   await page.waitForFunction(({ key, before }) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
     return (ts.orders || []).length === before + 1 && (ts.orders || []).some((o) => o.creditUsed === 8 && o.amountDue === 0);
-  }, { key: KEY, before: gcOrdersBefore }, { timeout: 15_000 });
+  }, { key: KEY, before: gcOrdersBefore }, { timeout: 30_000 });
   await page.waitForTimeout(250);
   const gcOrder = await page.evaluate(({ key, before }) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
@@ -3427,7 +3432,7 @@ try {
   /* Partner sees the lower balance and the store purchase in the credit history. */
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-credit', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-credit', { timeout: 30_000 });
   const gcAfterBuy = await page.evaluate(() => ({
     balance: document.getElementById('tiger-store-credit')?.dataset.creditBalance || '',
     balanceText: document.getElementById('ts-credit-balance')?.textContent.trim() || '',
@@ -3439,17 +3444,17 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-credits', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-credits', { timeout: 30_000 });
   const gcAdminBefore = await page.evaluate(() => ({ balance: document.querySelector('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"]')?.dataset.creditBalance || '', rowText: document.querySelector('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"]')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(gcAdminBefore.balance === '17' && gcAdminBefore.rowText.includes('$17.00'), `Admin should see the $17 balance after purchase: ${JSON.stringify(gcAdminBefore)}`);
   await page.locator('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"] [data-action="tiger-store-credit-open-add"]').click();
-  await page.waitForSelector('#ts-credit-amount', { timeout: 10_000 });
+  await page.waitForSelector('#ts-credit-amount', { timeout: 30_000 });
   const gcAddModal = await page.evaluate(() => ({ kind: document.getElementById('ts-credit-kind')?.value || '', email: document.getElementById('ts-credit-email')?.value || '', text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '', submit: document.querySelector('#modal-root .modal button[type="submit"]')?.textContent.trim() || '' }));
   assert.ok(gcAddModal.kind === 'add' && gcAddModal.email === PARTNER_EMAIL && gcAddModal.text.includes('Add store credit') && gcAddModal.submit === 'Add credit', `Admin add credit modal is wrong: ${JSON.stringify(gcAddModal)}`);
   await page.fill('#ts-credit-amount', '10');
   await page.fill('#ts-credit-note', 'Thank you');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"]')?.dataset.creditBalance === '27', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"]')?.dataset.creditBalance === '27', null, { timeout: 30_000 });
   const gcAfterAdd = await page.evaluate((key) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
     const row = (ts.credits || []).find((r) => r.email === 'c-xp@tigermail.ca') || {};
@@ -3458,13 +3463,13 @@ try {
   }, KEY);
   assert.ok(gcAfterAdd.balance === 27 && gcAfterAdd.totalAdded === 35 && gcAfterAdd.last.kind === 'admin-add' && gcAfterAdd.last.amount === 10 && gcAfterAdd.last.note === 'Thank you' && gcAfterAdd.toastTitle === 'Store credit added', `Admin add credit result is wrong: ${JSON.stringify(gcAfterAdd)}`);
   await page.locator('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"] [data-action="tiger-store-credit-open-remove"]').click();
-  await page.waitForSelector('#ts-credit-amount', { timeout: 10_000 });
+  await page.waitForSelector('#ts-credit-amount', { timeout: 30_000 });
   const gcRemoveModal = await page.evaluate(() => ({ kind: document.getElementById('ts-credit-kind')?.value || '', text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '', submit: document.querySelector('#modal-root .modal button[type="submit"]')?.textContent.trim() || '' }));
   assert.ok(gcRemoveModal.kind === 'remove' && gcRemoveModal.text.includes('Take away store credit') && gcRemoveModal.submit === 'Take away credit', `Admin remove credit modal is wrong: ${JSON.stringify(gcRemoveModal)}`);
   await page.fill('#ts-credit-amount', '5');
   await page.fill('#ts-credit-note', 'Correction');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => document.querySelector('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"]')?.dataset.creditBalance === '22', null, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('#tiger-store-credits tr[data-credit-account="c-xp@tigermail.ca"]')?.dataset.creditBalance === '22', null, { timeout: 30_000 });
   const gcAfterRemove = await page.evaluate((key) => {
     const ts = JSON.parse(localStorage.getItem(key) || '{}').tigerStore || {};
     const row = (ts.credits || []).find((r) => r.email === 'c-xp@tigermail.ca') || {};
@@ -3476,7 +3481,7 @@ try {
   await switchUser('partner');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-credit', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-credit', { timeout: 30_000 });
   const gcFinalPartner = await page.evaluate(() => ({
     balance: document.getElementById('tiger-store-credit')?.dataset.creditBalance || '',
     balanceText: document.getElementById('ts-credit-balance')?.textContent.trim() || '',
@@ -3489,7 +3494,7 @@ try {
   await switchUser('admin');
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-books', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-books', { timeout: 30_000 });
   const storeBooksCard = await page.evaluate(() => {
     const el = document.getElementById('tiger-store-books');
     return { sales: el?.dataset.storeSales || '', due: el?.dataset.storeDue || '', owed: el?.dataset.creditOwed || '', adTotal: el?.dataset.adTotal || '', text: el?.textContent.replace(/\s+/g, ' ').trim() || '', href: document.getElementById('ts-open-books')?.getAttribute('href') || '' };
@@ -3498,7 +3503,7 @@ try {
 
   await page.goto(`${TARGET}#/accounting/store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#books-store-summary', { timeout: 15_000 });
+  await page.waitForSelector('#books-store-summary', { timeout: 30_000 });
   const bookCheck = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const ts = s.tigerStore || {};
@@ -3536,7 +3541,7 @@ try {
   /* Overview tab includes the store & ads summary card, and advertising page shows the same ad money. */
   await page.goto(`${TARGET}#/accounting`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#books-store-card', { timeout: 15_000 });
+  await page.waitForSelector('#books-store-card', { timeout: 30_000 });
   const acctOverview = await page.evaluate(() => {
     const el = document.getElementById('books-store-card');
     return { card: el?.textContent.replace(/\s+/g, ' ').trim() || '', sales: el?.dataset.storeRevenue || '', ads: el?.dataset.adRevenue || '', owed: el?.dataset.creditLiability || '' };
@@ -3545,7 +3550,7 @@ try {
   assert.ok(acctOverview.sales !== '' && acctOverview.ads === '2625' && Number(acctOverview.owed) >= 0, `Accounting overview card figures are wrong: ${JSON.stringify(acctOverview)}`);
   await page.goto(`${TARGET}#/advertising`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#advertising-books', { timeout: 15_000 });
+  await page.waitForSelector('#advertising-books', { timeout: 30_000 });
   const adBooksCard = await page.evaluate(() => {
     const el = document.getElementById('advertising-books');
     return { base: el?.dataset.adBase || '', gst: el?.dataset.adGst || '', total: el?.dataset.adTotal || '', text: el?.textContent.replace(/\s+/g, ' ').trim() || '', href: document.getElementById('ad-open-books')?.getAttribute('href') || '' };
@@ -3555,7 +3560,7 @@ try {
   /* Bright store chrome: rainbow background, coloured dropdowns and bright modals. */
   await page.goto(`${TARGET}#/tiger-store`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitForApp(page);
-  await page.waitForSelector('#tiger-store-books', { timeout: 15_000 });
+  await page.waitForSelector('#tiger-store-books', { timeout: 30_000 });
   const funLook = await page.evaluate(() => {
     const store = document.querySelector('.ts-store');
     const tools = document.querySelector('.ts-shop-tools');

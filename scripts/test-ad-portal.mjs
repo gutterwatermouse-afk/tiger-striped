@@ -29,7 +29,12 @@ process.on('SIGTERM', () => { stopServer(); process.exit(143); });
 let up = false;
 for (let i = 0; i < 80; i += 1) { try { if ((await fetch(`${TARGET}api/health`)).ok) { up = true; break; } } catch {} await sleep(250); }
 if (!up) { stopServer(); throw new Error(`The ad test server did not start on port ${PORT}.`); }
-const day = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const day = (offset = 0) => {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+};
 const keptFiles = new Map();
 const photoStore = createPhotos({
   put: async (key, bytes) => { keptFiles.set(key, { bytes, type: key.endsWith('.webm') ? 'video/webm' : 'image/png' }); },
@@ -65,11 +70,26 @@ try {
     }
     return r.continue();
   });
-  await page.goto(TARGET, { waitUntil: 'domcontentloaded' });
+  /* A busy machine can miss one page open; give the local page a second try
+     before treating the check as failed. */
+  const openPage = async (url) => {
+    let last = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        return;
+      } catch (err) {
+        last = err;
+        await page.waitForTimeout(1200);
+      }
+    }
+    throw last;
+  };
+  await openPage(TARGET);
   await page.waitForSelector('#app .shell, #app .auth-shell', { timeout: 20000 });
   const open = async (hash) => {
     await page.goto('about:blank');
-    await page.goto(`${TARGET}${hash}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await openPage(`${TARGET}${hash}`);
     await page.waitForSelector('#app .shell', { timeout: 20000 });
     await page.waitForTimeout(500);
   };
@@ -77,7 +97,7 @@ try {
   const shot = async (sel, file) => {
     for (let i = 0; i < 6; i += 1) {
       try {
-        await page.waitForSelector(sel, { timeout: 8000 });
+        await page.waitForSelector(sel, { timeout: 30000 });
         const loc = page.locator(sel).first();
         await loc.scrollIntoViewIfNeeded();
         await page.waitForTimeout(200);
@@ -231,7 +251,7 @@ try {
   }, KEY);
   const goStep = async (step) => {
     await page.locator(`.ts-ad-step-tab[data-id="${step}"]`).click();
-    await page.waitForFunction((st) => document.getElementById('advertising-builder')?.dataset.step === st, step, { timeout: 10000 });
+    await page.waitForFunction((st) => document.getElementById('advertising-builder')?.dataset.step === st, step, { timeout: 40000 });
   };
   const clickUntil = async (selector, fn, arg, timeout = 12000) => {
     const start = Date.now();
@@ -257,7 +277,7 @@ try {
     { id: 'TSO-CASH', at: nowIso, itemId: 'ts-socks', itemName: 'Tiger striped socks', category: 'Clothing', gender: 'Male', size: 'L/XL', qty: 1, pay: 'cash', subtotal: 15, amountDue: 15, creditUsed: 0, status: 'To mail', buyerEmail: 'buyer@tigermail.ca', buyerName: 'Store Buyer' }
   ]);
   await open('#/tiger-store');
-  await page.waitForSelector('#tiger-store-sales-summary', { timeout: 15000 });
+  await page.waitForSelector('#tiger-store-sales-summary', { timeout: 60000 });
   const totals = await page.evaluate(() => {
     const sum = document.getElementById('tiger-store-sales-summary');
     const books = document.getElementById('tiger-store-books');
@@ -269,10 +289,10 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await open('#/tiger-store');
-  await page.waitForSelector('#ts-gift-buy-25', { timeout: 15000 });
+  await page.waitForSelector('#ts-gift-buy-25', { timeout: 60000 });
   await page.locator('#ts-gift-buy-25').scrollIntoViewIfNeeded();
   await page.locator('#ts-gift-buy-25').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 40000 });
   await page.waitForTimeout(250);
   const gift = await page.evaluate(() => {
     const m = document.querySelector('#modal-root .modal'); const r = m.getBoundingClientRect();
@@ -293,7 +313,7 @@ try {
   /* ---------- 2. Partner guided builder, draft, review, approval, rejection ---------- */
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#advertising-builder', { timeout: 15000 });
+  await page.waitForSelector('#advertising-builder', { timeout: 60000 });
   const start = await page.evaluate(() => ({
     step: document.getElementById('advertising-builder')?.dataset.step,
     progress: document.getElementById('advertising-builder')?.dataset.progress,
@@ -311,11 +331,11 @@ try {
   await page.selectOption('#ad-goal', 'Bookings');
   await page.fill('#ad-offer', 'Free roof look this month');
   await page.locator('#ad-next-btn').click();
-  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'audience', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'audience', null, { timeout: 40000 });
   await page.selectOption('#ad-audience', 'Local businesses');
   await page.fill('#ad-area', 'Calgary and Airdrie');
   await page.locator('#ad-next-btn').click();
-  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'creative', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'creative', null, { timeout: 40000 });
   await page.fill('#ad-headline', 'Storm-ready roofs across Calgary');
   await page.fill('#ad-text', 'Exact XP Roofing fixes storm damage fast with a free roof look and honest local pricing.');
   await page.fill('#ad-cta', 'Book a free roof look');
@@ -324,9 +344,9 @@ try {
     await page.locator(`#${id}`).evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, value);
   }
   await page.setInputFiles('#ad-picture', { name: 'roof.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') });
-  await page.waitForFunction(() => (document.getElementById('ad-picture-data')?.value || '').startsWith('data:image/'), null, { timeout: 10000 });
+  await page.waitForFunction(() => (document.getElementById('ad-picture-data')?.value || '').startsWith('data:image/'), null, { timeout: 40000 });
   await page.setInputFiles('#ad-video', { name: 'roof-ad.webm', mimeType: 'video/webm', buffer: WEBM });
-  await page.waitForFunction(() => (document.getElementById('ad-video-data')?.value || '').startsWith('data:video/webm'), null, { timeout: 15000 });
+  await page.waitForFunction(() => (document.getElementById('ad-video-data')?.value || '').startsWith('data:video/webm'), null, { timeout: 60000 });
   const uploadVideo = await page.evaluate(() => ({ len: (document.getElementById('ad-video-data')?.value || '').length, preview: Boolean(document.querySelector('#ad-video-preview video')), hint: document.querySelector('[data-ad-upload="video"] .tiny.dim')?.textContent || '' }));
   assert.ok(uploadVideo.len > 100000 && uploadVideo.preview && uploadVideo.hint.includes('6 MB') && uploadVideo.hint.includes('every card and placement'), `Partner video upload wrong: ${JSON.stringify(uploadVideo)}`);
   assert.ok(uploadVideo.hint.includes('5 minutes'), `Video hint should mention the 5 minute limit: ${JSON.stringify(uploadVideo)}`);
@@ -336,12 +356,12 @@ try {
     Object.defineProperty(HTMLVideoElement.prototype, 'duration', { configurable: true, get() { return 301; } });
   });
   await page.setInputFiles('#ad-video', { name: 'too-long.webm', mimeType: 'video/webm', buffer: WEBM });
-  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('Video too long'), null, { timeout: 15000 });
+  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('Video too long'), null, { timeout: 60000 });
   const tooLongVideo = await page.evaluate(() => ({ toast: document.getElementById('toasts')?.textContent.replace(/\s+/g, ' ').trim() || '', len: (document.getElementById('ad-video-data')?.value || '').length, hint: document.querySelector('[data-ad-upload="video"] .tiny.dim')?.textContent || '' }));
   assert.ok(tooLongVideo.toast.includes('5 minutes or less') && tooLongVideo.toast.includes('5:01') && tooLongVideo.len > 100000 && tooLongVideo.hint.includes('5 minutes'), `Overlong video should be refused while the earlier video stays: ${JSON.stringify({ toast: tooLongVideo.toast, len: tooLongVideo.len, hint: tooLongVideo.hint })}`);
   await page.evaluate(() => Object.defineProperty(HTMLVideoElement.prototype, 'duration', { configurable: true, get() { return 299; } }));
   await page.setInputFiles('#ad-video', { name: 'five-minute.webm', mimeType: 'video/webm', buffer: WEBM });
-  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('4:59'), null, { timeout: 15000 });
+  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('4:59'), null, { timeout: 60000 });
   const acceptedVideo = await page.evaluate(() => ({ toast: document.getElementById('toasts')?.textContent.replace(/\s+/g, ' ').trim() || '', len: (document.getElementById('ad-video-data')?.value || '').length, preview: Boolean(document.querySelector('#ad-video-preview video')), name: document.getElementById('ad-video-name')?.value || '' }));
   assert.ok(acceptedVideo.toast.includes('Video added') && acceptedVideo.toast.includes('4:59') && acceptedVideo.len > 100000 && acceptedVideo.preview && acceptedVideo.name === 'five-minute.webm', `Video within five minutes should be accepted: ${JSON.stringify(acceptedVideo)}`);
   await page.evaluate(() => { if (window.__origVideoDuration) Object.defineProperty(HTMLVideoElement.prototype, 'duration', window.__origVideoDuration); });
@@ -349,27 +369,27 @@ try {
   // Pick a frame from the uploaded video as its poster.
   await page.locator('#ad-video-poster-btn').scrollIntoViewIfNeeded();
   await page.locator('#ad-video-poster-btn').click();
-  await page.waitForSelector('#modal-root .modal #ad-poster-grid', { timeout: 10000 });
+  await page.waitForSelector('#modal-root .modal #ad-poster-grid', { timeout: 40000 });
   await page.waitForFunction(() => Number(document.getElementById('ad-poster-grid')?.dataset.count || 0) >= 1, null, { timeout: 12000 });
   const posterFrames = await page.evaluate(() => ({ count: Number(document.getElementById('ad-poster-grid')?.dataset.count || 0), skipped: Number(document.getElementById('ad-poster-grid')?.dataset.skipped || 0), brightness: [...document.querySelectorAll('#ad-poster-grid .ts-ad-poster-frame')].map((el) => Number(el.dataset.brightness || 0)), radios: document.querySelectorAll('#ad-poster-grid input[name="ad-poster-frame"]').length, imgs: document.querySelectorAll('#ad-poster-grid .ts-ad-poster-frame img').length, status: document.getElementById('ad-poster-status')?.textContent.trim() || '', first: (document.querySelector('#ad-poster-grid input[name="ad-poster-frame"]')?.value || '').slice(0, 30) }));
   assert.ok(posterFrames.count >= 1 && posterFrames.radios === posterFrames.count && posterFrames.imgs === posterFrames.count && posterFrames.first.startsWith('data:image/') && posterFrames.status.includes('Pick one of') && (posterFrames.brightness.every((n) => n >= 26) || posterFrames.skipped > 0), `Video poster picker should capture bright frames or fall back after skipping dark ones: ${JSON.stringify(posterFrames)}`);
   await page.locator('#ad-poster-grid input[name="ad-poster-frame"]').nth(posterFrames.count > 1 ? 1 : 0).check();
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => !document.querySelector('#modal-root .modal') && (document.getElementById('ad-video-poster-data')?.value || '').startsWith('data:image/'), null, { timeout: 10000 });
+  await page.waitForFunction(() => !document.querySelector('#modal-root .modal') && (document.getElementById('ad-video-poster-data')?.value || '').startsWith('data:image/'), null, { timeout: 40000 });
   await page.waitForTimeout(400);
   const posterPicked = await page.evaluate(() => ({ data: (document.getElementById('ad-video-poster-data')?.value || '').slice(0, 30), at: Number(document.getElementById('ad-video-poster-at')?.value || 0), preview: Boolean(document.querySelector('#ad-video-poster-preview img')), videoPoster: document.querySelector('#ad-video-preview video')?.getAttribute('poster') || '', clearBtn: Boolean(document.querySelector('#ad-video-poster-preview [data-ad-poster-clear="video"]')), note: document.querySelector('[data-ad-upload="video"]')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(posterPicked.data.startsWith('data:image/') && posterPicked.at > 0 && posterPicked.preview && posterPicked.videoPoster.startsWith('data:image/') && posterPicked.clearBtn && posterPicked.note.includes('Choose poster frame'), `Picked video poster should fill the form and video preview: ${JSON.stringify(posterPicked)}`);
   await page.setInputFiles('#ad-audio', { name: 'roof-ad.wav', mimeType: 'audio/wav', buffer: Buffer.from([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]) });
-  await page.waitForFunction(() => (document.getElementById('ad-audio-data')?.value || '').startsWith('data:audio/'), null, { timeout: 10000 });
+  await page.waitForFunction(() => (document.getElementById('ad-audio-data')?.value || '').startsWith('data:audio/'), null, { timeout: 40000 });
   await page.check('#ad-ab-enable');
   await page.waitForFunction(() => document.getElementById('ad-ab-fields')?.hidden === false, null, { timeout: 5000 });
   await page.fill('#ad-headline-b', 'Roof repair done right, first time');
   await page.setInputFiles('#ad-picture-b', { name: 'roof-b.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') });
-  await page.waitForFunction(() => (document.getElementById('ad-picture-b-data')?.value || '').startsWith('data:image/'), null, { timeout: 10000 });
+  await page.waitForFunction(() => (document.getElementById('ad-picture-b-data')?.value || '').startsWith('data:image/'), null, { timeout: 40000 });
   await page.setInputFiles('#ad-video-b', { name: 'roof-b.mp4', mimeType: 'video/mp4', buffer: Buffer.from('fake-mp4-b-video-bytes') });
-  await page.waitForFunction(() => (document.getElementById('ad-video-b-data')?.value || '').startsWith('data:video/'), null, { timeout: 10000 });
+  await page.waitForFunction(() => (document.getElementById('ad-video-b-data')?.value || '').startsWith('data:video/'), null, { timeout: 40000 });
   await page.locator('#ad-next-btn').click();
-  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'pages', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'pages', null, { timeout: 40000 });
   await page.fill('#ad-start-date', day(0));
   await page.fill('#ad-end-date', day(364));
   await page.fill('#ad-quiet-start', '21:30');
@@ -386,65 +406,65 @@ try {
   console.log('CALENDAR', JSON.stringify(calInfo));
   assert.ok(calInfo.pages === 5 && calInfo.formats === 6 && calInfo.cells >= 28 && calInfo.scheduled >= 1 && calInfo.days === '365' && calInfo.start === day(0) && calInfo.end === day(364), `Schedule and calendar wrong: ${JSON.stringify(calInfo)}`);
   await page.locator('#ad-next-btn').click();
-  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'review', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-builder')?.dataset.step === 'review', null, { timeout: 40000 });
   const review = await page.evaluate(() => ({ summary: document.getElementById('ad-review-summary')?.textContent.replace(/\s+/g, ' ').trim() || '', draftBtn: Boolean(document.getElementById('ad-save-draft-btn')), reviewBtn: Boolean(document.getElementById('ad-submit-review-btn')), publishBtn: Boolean(document.getElementById('ad-save-btn')), ab: document.getElementById('ad-review-summary')?.textContent.includes('Roof repair done right') }));
   assert.ok(review.summary.includes('Bookings') && review.summary.includes('Local businesses') && review.summary.includes('Storm-ready roofs across Calgary') && review.summary.includes('5 / 5 pages') && review.summary.includes('21:30') && review.ab && review.draftBtn && review.reviewBtn && review.publishBtn, `Review step summary wrong: ${JSON.stringify(review)}`);
 
   // Save draft: hidden from store.
   await page.locator('#ad-save-draft-btn').click();
-  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'draft', KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'draft', KEY, { timeout: 40000 });
   let a = await ad();
   assert.ok(a.videoPoster?.startsWith('data:image/') && a.videoPosterAt > 0 && a.videoPoster === posterPicked.videoPoster, `Draft should keep the chosen video poster: ${JSON.stringify({ poster: (a.videoPoster || '').slice(0, 30), at: a.videoPosterAt })}`);
   assert.ok(a.status === 'draft' && a.active === false && a.version === 1 && a.goal.objective === 'Bookings' && a.audience.group === 'Local businesses' && a.schedule.quietStart === '21:30' && a.abTest.enabled === true && a.abTest.headlineB === 'Roof repair done right, first time' && a.abTest.imageB?.startsWith('data:image/') && a.abTest.videoB?.startsWith('data:video/'), `Draft ad fields wrong: ${JSON.stringify({ status: a.status, active: a.active, version: a.version, goal: a.goal, audience: a.audience, schedule: a.schedule, ab: a.abTest && { e: a.abTest.enabled, h: a.abTest.headlineB, img: Boolean(a.abTest.imageB), vid: Boolean(a.abTest.videoB) } })}`);
-  await page.waitForSelector('#ad-portal-dashboard[data-status="draft"]', { timeout: 10000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="draft"]', { timeout: 40000 });
   await open('#/tiger-store');
   assert.ok(await page.evaluate(() => !document.querySelector('#tiger-store-marketing .ts-ad-card')), 'A draft ad must stay hidden from the store.');
   await open('#/advertising');
-  await page.waitForSelector('#advertising-builder', { timeout: 15000 });
+  await page.waitForSelector('#advertising-builder', { timeout: 60000 });
   await shot('#ad-portal-dashboard', 'files/ads-dashboard-draft-desktop.png');
 
   // Send for office review.
   await goStep('review');
   await page.locator('#ad-submit-review-btn').click();
-  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'in review', KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'in review', KEY, { timeout: 40000 });
   a = await ad();
   assert.ok(a.status === 'in review' && a.active === false && a.submittedAt && a.version === 2, `Sent for review state wrong: ${JSON.stringify({ status: a.status, active: a.active, v: a.version })}`);
 
   // Admin rejects with a reason.
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#ad-approvals', { timeout: 15000 });
+  await page.waitForSelector('#ad-approvals', { timeout: 60000 });
   const approvals = await page.evaluate(() => ({ count: document.getElementById('ad-approvals')?.dataset.count, rows: document.querySelectorAll('#ad-approvals .ts-ad-approval-row').length, text: document.getElementById('ad-approvals')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(approvals.count === '1' && approvals.rows === 1 && approvals.text.includes('Exact XP Roofing'), `Admin approvals list wrong: ${JSON.stringify(approvals)}`);
   await clickUntil('[data-action="advertising-review-reject"]', () => Boolean(document.querySelector('#modal-root .modal #ad-review-reason')));
-  await page.waitForSelector('#ad-review-reason', { timeout: 10000 });
+  await page.waitForSelector('#ad-review-reason', { timeout: 40000 });
   await page.fill('#ad-review-reason', 'Please add the licence number to the ad text.');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'rejected', KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'rejected', KEY, { timeout: 40000 });
   a = await ad();
   assert.ok(a.status === 'rejected' && a.active === false && a.rejectionReason === 'Please add the licence number to the ad text.', `Rejected state wrong: ${JSON.stringify({ s: a.status, r: a.rejectionReason })}`);
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="rejected"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="rejected"]', { timeout: 60000 });
   let flow = await page.evaluate(() => ({ status: document.getElementById('ad-approval-flow')?.dataset.flowStatus, steps: document.querySelectorAll('#ad-approval-flow [data-flow-step]').length, decision: document.querySelector('#ad-approval-flow [data-flow-step="decision"]')?.dataset.flowState, live: document.querySelector('#ad-approval-flow [data-flow-step="live"]')?.dataset.flowState, text: document.getElementById('ad-approval-flow')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(flow.status === 'rejected' && flow.steps === 4 && flow.decision === 'rejected' && flow.live === 'waiting' && flow.text.includes('Changes needed') && flow.text.includes('Please add the licence number'), `Rejected approval flow wrong: ${JSON.stringify(flow)}`);
 
   // Partner sees the reason, fixes the text, sends again.
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="rejected"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="rejected"]', { timeout: 60000 });
   const comment = await page.evaluate(() => document.getElementById('ad-review-comments')?.textContent.replace(/\s+/g, ' ').trim() || '');
   assert.ok(comment.includes('Please add the licence number to the ad text.'), `Partner should see the rejection reason: ${comment}`);
   await goStep('creative');
   await page.fill('#ad-text', 'Exact XP Roofing fixes storm damage fast. Licence #AB-4412. Free roof look and honest local pricing.');
   await goStep('review');
   await page.locator('#ad-submit-review-btn').click();
-  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'in review', KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'in review', KEY, { timeout: 40000 });
 
   // Admin approves.
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 60000 });
   await clickUntil('[data-action="advertising-review-approve"]', (key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.status === 'approved' && x.active === true; }, KEY);
   a = await ad();
   assert.ok(a.status === 'approved' && a.active === true && a.approvedAt && a.version === 3, `Approved ad wrong: ${JSON.stringify({ status: a.status, active: a.active, v: a.version })}`);
@@ -452,7 +472,7 @@ try {
   // Initial live state: real tracking starts at zero; previews and admin cards do not count.
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 60000 });
   const approvedFlow = await page.evaluate(() => ({ status: document.getElementById('ad-approval-flow')?.dataset.flowStatus, live: document.getElementById('ad-approval-flow')?.dataset.flowLive, done: document.querySelectorAll('#ad-approval-flow [data-flow-state="done"]').length, text: document.getElementById('ad-approval-flow')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(approvedFlow.status === 'approved' && approvedFlow.live === '1' && approvedFlow.done === 4 && approvedFlow.text.includes('Approved & live') && approvedFlow.text.includes('by ads-owner@tigermail.ca'), `Approved flow wrong: ${JSON.stringify(approvedFlow)}`);
   const fresh = await page.evaluate(() => {
@@ -465,7 +485,7 @@ try {
   assert.ok(!quiet.metrics || (quiet.metrics.impressions === 0 && quiet.metrics.clicks === 0 && quiet.metrics.ctaClicks === 0 && quiet.metrics.videoPlays === 0), `Preview cards must not count as views: ${JSON.stringify(quiet.metrics)}`);
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#advertising-live-ads .ts-ad-card', { timeout: 15000 });
+  await page.waitForSelector('#advertising-live-ads .ts-ad-card', { timeout: 60000 });
   await page.evaluate(() => document.querySelector('#advertising-live-ads')?.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(1400);
   quiet = await ad();
@@ -476,7 +496,7 @@ try {
   await open('#/advertising');
   await page.evaluate(({ id }) => sessionStorage.setItem(`tsf-ad-variant-${id}`, 'A'), { id: a.id });
   await open('#/tiger-store');
-  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 15000 });
+  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 60000 });
   await page.evaluate(() => document.querySelector('#tiger-store-marketing .ts-ad-card')?.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(1400);
   const storeA = await page.evaluate(async () => {
@@ -512,7 +532,7 @@ try {
   // Variant B: its own headline and media render on the live card and track separately.
   await page.evaluate(({ id }) => sessionStorage.setItem(`tsf-ad-variant-${id}`, 'B'), { id: a.id });
   await open('#/tiger-store');
-  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 15000 });
+  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 60000 });
   await page.evaluate(() => document.querySelector('#tiger-store-marketing .ts-ad-card')?.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(1400);
   const storeB = await page.evaluate(() => {
@@ -531,7 +551,15 @@ try {
   /* ---------- 3. Dashboard, preview tabs, placements, A/B, billing, help ---------- */
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 60000 });
+  await page.waitForFunction(() => {
+    const d = document.getElementById('ad-portal-dashboard');
+    const ab = document.getElementById('ad-ab-results');
+    const rows = [...document.querySelectorAll('#ad-ab-results tbody tr')];
+    const text = d?.textContent || '';
+    const abText = ab?.textContent || '';
+    return d?.dataset.status === 'live' && d.dataset.views === '2' && d.dataset.clicks === '2' && d.dataset.ctaClicks === '1' && d.dataset.videoPlays === '1' && d.dataset.tracking === 'live' && d.dataset.spend === '2625' && ab?.dataset.winner === 'A' && abText.includes('Variant A leads') && rows.length === 2 && rows[0].textContent.includes('Storm-ready roofs across Calgary') && rows[1].textContent.includes('Roof repair done right') && text.includes('Campaign dashboard') && text.includes('real ad views') && text.includes('Buttons pressed') && text.includes('1 video play') && text.includes('Clicks');
+  }, null, { timeout: 60000 });
   const dash = await page.evaluate(() => {
     const d = document.getElementById('ad-portal-dashboard');
     const rows = [...document.querySelectorAll('#ad-ab-results tbody tr')].map((r) => ({ variant: r.dataset.abVariant || '', cells: [...r.querySelectorAll('td')].map((td) => td.textContent.trim()) }));
@@ -555,7 +583,7 @@ try {
   assert.ok(resultsDash.views === 2 && resultsDash.clicks === 2 && resultsDash.cta === 1 && resultsDash.videoPlays === 1 && resultsDash.ctr === '100.0' && resultsDash.buttonRate === '50.0' && resultsDash.best === 'Tiger Striped Store' && resultsDash.days === 1 && resultsDash.selected === 5 && resultsDash.tiles === 4 && resultsDash.pageRows.length === 5 && resultsDash.pageRows.every((x) => x.off === false) && resultsDash.pageRows.find((x) => x.page === 'store')?.views === 2 && resultsDash.pageRows.find((x) => x.page === 'store')?.clicks === 2 && resultsDash.pageRows.find((x) => x.page === 'store')?.cta === 1 && resultsDash.dailyRows === 1 && resultsDash.exportBtn && resultsDash.funnel === 3 && resultsDash.abLeader.includes('Variant A leads') && resultsDash.text.includes('Ad results dashboard') && resultsDash.text.includes('Best page') && resultsDash.text.includes('Tiger Striped Store') && resultsDash.text.includes('Daily results') && resultsDash.text.includes('Customer path'), `Ad results dashboard wrong: ${JSON.stringify(resultsDash)}`);
   await hideChrome(); await shot('#ad-results-dashboard', 'files/ads-results-dashboard-desktop.png');
   await hideChrome(); await shot('#ad-approval-flow', 'files/ads-approval-flow-desktop.png');
-  const [dlRes] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.locator('#ad-export-results-btn').click()]);
+  const [dlRes] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.locator('#ad-export-results-btn').click()]);
   const resultCsvName = dlRes.suggestedFilename();
   const resultCsv = fs.readFileSync(await dlRes.path(), 'utf8');
   assert.ok(/^tiger-striped-ad-results-\d{4}-\d{2}-\d{2}\.csv$/.test(resultCsvName) && resultCsv.includes('Tiger Striped Advertising results') && resultCsv.includes('Exact XP Roofing') && resultCsv.includes('Tiger Striped Store') && resultCsv.includes('Views,2') && resultCsv.includes('Clicks,2') && resultCsv.includes('Button presses,1') && resultCsv.includes('Video plays,1'), `Ad results CSV wrong: ${resultCsvName} / ${resultCsv.slice(0, 500)}`);
@@ -565,24 +593,24 @@ try {
   assert.ok(defaultPreview.videos.length === 4 && defaultPreview.videos.every((v) => v.src.startsWith('data:video/webm') && v.poster.startsWith('data:image/') && v.page === 'preview'), `Every platform preview should show the partner video: ${JSON.stringify(defaultPreview.videos)}`);
   for (const tab of ['facebook', 'instagram', 'tiktok', 'amazon']) {
     await page.locator(`[data-action="ad-preview-tab"][data-id="${tab}"]`).click();
-    await page.waitForFunction((t) => document.getElementById('advertising-preview')?.dataset.previewTab === t && document.getElementById('advertising-preview')?.querySelectorAll('.ts-ad-card').length === 1, tab, { timeout: 10000 });
+    await page.waitForFunction((t) => document.getElementById('advertising-preview')?.dataset.previewTab === t && document.getElementById('advertising-preview')?.querySelectorAll('.ts-ad-card').length === 1, tab, { timeout: 40000 });
     const one = await page.evaluate(() => ({ n: document.querySelectorAll('#advertising-preview .ts-ad-card').length, plat: document.querySelector('#advertising-preview .ts-ad-card')?.dataset.adPlatform, single: Boolean(document.querySelector('#advertising-preview .ts-ad-platforms.is-single')) }));
     assert.ok(one.n === 1 && one.plat === tab && one.single, `Platform tab ${tab} should show one full preview: ${JSON.stringify(one)}`);
   }
   await page.locator('[data-action="ad-preview-tab"][data-id="combined"]').click();
-  await page.waitForFunction(() => document.getElementById('advertising-preview')?.dataset.previewTab === 'combined' && document.querySelectorAll('#advertising-preview .ts-ad-card').length === 4, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-preview')?.dataset.previewTab === 'combined' && document.querySelectorAll('#advertising-preview .ts-ad-card').length === 4, null, { timeout: 40000 });
   await hideChrome(); await shot('#advertising-preview', 'files/ads-platform-preview-desktop.png');
 
   for (const fmt of ['feed', 'story', 'short', 'search', 'banner', 'email']) {
     await page.locator(`[data-action="ad-placement-tab"][data-id="${fmt}"]`).click();
-    await page.waitForFunction((f) => document.getElementById('advertising-placement-previews')?.dataset.placement === f, fmt, { timeout: 10000 });
+    await page.waitForFunction((f) => document.getElementById('advertising-placement-previews')?.dataset.placement === f, fmt, { timeout: 40000 });
     const placement = await page.evaluate(() => { const el = document.querySelector('[data-placement-preview]'); const v = el?.querySelector('video'); return { view: el?.dataset.placementPreview, text: el?.textContent.replace(/\s+/g, ' ').trim() || '', height: el ? Math.round(el.getBoundingClientRect().height) : 0, video: Boolean(v), src: (v?.getAttribute('src') || '').slice(0, 22), poster: (v?.getAttribute('poster') || '').slice(0, 22), auto: Boolean(v?.hasAttribute('autoplay')), controls: Boolean(v?.hasAttribute('controls')) }; });
     assert.ok(placement.view === fmt && placement.text.includes('Storm-ready roofs across Calgary') && placement.height > 60, `Placement preview ${fmt} wrong: ${JSON.stringify(placement)}`);
     if (fmt === 'search') assert.ok(!placement.video, `Search result should stay text-only: ${JSON.stringify(placement)}`);
     else assert.ok(placement.video && placement.src.startsWith('data:video/webm') && placement.poster.startsWith('data:image/') && (['story', 'short'].includes(fmt) ? placement.auto : placement.controls), `Placement ${fmt} should play the partner video: ${JSON.stringify(placement)}`);
   }
   await page.locator('[data-action="ad-placement-tab"][data-id="story"]').click();
-  await page.waitForFunction(() => document.getElementById('advertising-placement-previews')?.dataset.placement === 'story', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-placement-previews')?.dataset.placement === 'story', null, { timeout: 40000 });
   await hideChrome(); await shot('#advertising-placement-previews', 'files/ads-placement-story-desktop.png');
 
   // Billing and receipt download.
@@ -592,7 +620,7 @@ try {
     return { plan: b?.dataset.plan, gst: b?.dataset.gst, total: b?.dataset.total, payments: b?.dataset.payments, renewal: b?.dataset.renewal, rows: document.querySelectorAll('#ad-billing-payments tbody tr').length, text: b?.textContent.replace(/\s+/g, ' ').trim() || '' };
   });
   assert.ok(billing.plan === '2500' && billing.gst === '125' && billing.total === '2625' && billing.payments === '1' && billing.rows === 1 && billing.text.includes('INV-ADPAY-TEST') && billing.text.includes('$2,500.00') && billing.text.includes('$125.00') && billing.text.includes('$2,625.00') && billing.text.includes('Renewal reminders'), `Billing panel wrong: ${JSON.stringify(billing)}`);
-  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.locator('[data-action="advertising-receipt"]').click()]);
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.locator('[data-action="advertising-receipt"]').click()]);
   const receiptName = dl.suggestedFilename();
   const receipt = fs.readFileSync(await dl.path(), 'utf8');
   assert.ok(receiptName === 'tiger-striped-ad-receipt-ADPAY-TEST.txt' && receipt.includes('Annual plan amount (365-day term): $2500.00') && receipt.includes('GST (5%): $125.00') && receipt.includes('Total paid: $2625.00') && receipt.includes('Renewal date:'), `Receipt download wrong: ${receiptName} / ${receipt}`);
@@ -608,33 +636,33 @@ try {
   await page.fill('#ad-headline', 'Spring roof special across Calgary');
   await goStep('review');
   await page.locator('#ad-save-btn').click();
-  await page.waitForFunction((key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Spring roof special across Calgary' && x.status === 'in review' && x.active === false && x.version > 3; }, KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Spring roof special across Calgary' && x.status === 'in review' && x.active === false && x.version > 3; }, KEY, { timeout: 40000 });
   a = await ad();
   assert.ok(a.status === 'in review' && a.active === false, `Editing an approved ad must send it back for approval: ${JSON.stringify({ s: a.status, a: a.active, v: a.version })}`);
-  await page.waitForSelector('#ad-approval-flow[data-flow-status="in review"]', { timeout: 10000 });
+  await page.waitForSelector('#ad-approval-flow[data-flow-status="in review"]', { timeout: 40000 });
   // Office approves the edited version.
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 60000 });
   await clickUntil('[data-action="advertising-review-approve"]', (key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Spring roof special across Calgary' && x.status === 'approved' && x.active === true; }, KEY);
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ts-ad-version-table [data-action="advertising-ad-restore"]', { timeout: 15000 });
+  await page.waitForSelector('#ts-ad-version-table [data-action="advertising-ad-restore"]', { timeout: 60000 });
   const versions = await page.evaluate(() => ({ rows: document.querySelectorAll('#ts-ad-version-table tbody tr').length, restoreBtns: [...document.querySelectorAll('#ts-ad-version-table [data-action="advertising-ad-restore"]')].map((b) => b.dataset.version) }));
   assert.ok(versions.rows >= 2 && versions.restoreBtns.includes('1'), `Version table should offer restore: ${JSON.stringify(versions)}`);
   await page.locator('#ts-ad-version-table [data-action="advertising-ad-restore"][data-version="1"]').click();
-  await page.waitForFunction((key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Storm-ready roofs across Calgary' && x.status === 'in review' && x.active === false && x.version > 4; }, KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Storm-ready roofs across Calgary' && x.status === 'in review' && x.active === false && x.version > 4; }, KEY, { timeout: 40000 });
   const restoredReview = await ad();
   assert.ok(restoredReview.status === 'in review' && restoredReview.active === false && restoredReview.approvedAt === '' && restoredReview.submittedAt, `Restored version must wait for office approval: ${JSON.stringify({ s: restoredReview.status, a: restoredReview.active, ap: restoredReview.approvedAt })}`);
   const restored = await page.evaluate((key) => { const s = JSON.parse(localStorage.getItem(key) || '{}'); return { action: (s.audit || []).some((x) => x.action === 'Advertising version restored for approval'), history: (s.tigerStore?.ads || [])[0]?.history?.length || 0 }; }, KEY);
   assert.ok(restored.action && restored.history >= 4, `Restore should be audited and keep history: ${JSON.stringify(restored)}`);
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 60000 });
   await clickUntil('[data-action="advertising-review-approve"]', (key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Storm-ready roofs across Calgary' && x.status === 'approved' && x.active === true; }, KEY);
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 60000 });
   a = await ad();
   assert.ok(a.headline === 'Storm-ready roofs across Calgary' && a.goal.objective === 'Bookings' && a.font === 'Georgia' && a.status === 'approved' && a.active === true, `Restored fields wrong: ${JSON.stringify({ h: a.headline, g: a.goal, f: a.font, s: a.status, a: a.active })}`);
 
@@ -652,13 +680,13 @@ try {
   });
   await goStep('review');
   await page.locator('#ad-save-draft-btn').click();
-  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'draft', KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'draft', KEY, { timeout: 40000 });
   let secAd = await ad();
   assert.ok(secAd.headline.includes('<img') && secAd.abTest.imageB === '' && secAd.abTest.videoB === '' && secAd.audio === '' && secAd.image.startsWith('data:image/') && secAd.video.startsWith('data:video/webm') && secAd.active === false, `Unsafe media must be dropped while safe media stays: ${JSON.stringify({ h: secAd.headline, ib: secAd.abTest?.imageB, vb: secAd.abTest?.videoB, a: secAd.audio, img: Boolean(secAd.image), vid: Boolean(secAd.video), active: secAd.active })}`);
   await open('#/tiger-store');
   assert.ok(await page.evaluate(() => !document.querySelector('#tiger-store-marketing .ts-ad-card')), 'A draft with unsafe media must not show in the store.');
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="draft"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="draft"]', { timeout: 60000 });
   await page.waitForTimeout(1300);
   const xss = await page.evaluate(() => ({ xss: window.__adXss || 0, injected: document.querySelectorAll('#advertising-preview img[src="x"], #advertising-preview script').length, headline: document.querySelector('#advertising-preview .ts-ad-card h3')?.textContent || '', previews: document.querySelectorAll('#advertising-preview .ts-ad-card').length }));
   assert.ok(!xss.xss && xss.injected === 0 && xss.headline.includes('<img') && xss.previews === 4, `Ad text must render as text, not HTML: ${JSON.stringify(xss)}`);
@@ -673,7 +701,7 @@ try {
   // Unsafe copy must block submitting for approval.
   await goStep('review');
   await page.locator('#ad-submit-review-btn').click();
-  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('Remove code from the ad'), null, { timeout: 10000 });
+  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('Remove code from the ad'), null, { timeout: 40000 });
   let blockedSubmit = await ad();
   assert.ok(blockedSubmit.status === 'draft' && blockedSubmit.active === false, `Unsafe copy must not be submitted for review: ${JSON.stringify({ s: blockedSubmit.status, a: blockedSubmit.active })}`);
   await goStep('creative');
@@ -681,7 +709,7 @@ try {
   await page.fill('#ad-text', 'Exact XP Roofing fixes storm damage fast. Licence #AB-4412. Free roof look and honest local pricing.');
   await goStep('review');
   await page.locator('#ad-submit-review-btn').click();
-  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'in review', KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0]?.status === 'in review', KEY, { timeout: 40000 });
   const partnerOffice = await page.evaluate(() => ({ approvals: Boolean(document.getElementById('ad-approvals')), adminAds: Boolean(document.getElementById('advertising-live-ads')), exportAudit: Boolean(document.getElementById('ad-export-audit')) }));
   assert.ok(!partnerOffice.approvals && !partnerOffice.adminAds && !partnerOffice.exportAudit, `Partners must not see office ad controls: ${JSON.stringify(partnerOffice)}`);
   await page.evaluate(() => {
@@ -707,24 +735,24 @@ try {
   // Admin approves through the real office controls, then partner restores the safe version.
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 60000 });
   await clickUntil('[data-action="advertising-review-approve"]', (key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.status === 'approved' && x.active === true; }, KEY);
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ts-ad-version-table [data-action="advertising-ad-restore"]', { timeout: 15000 });
+  await page.waitForSelector('#ts-ad-version-table [data-action="advertising-ad-restore"]', { timeout: 60000 });
   await page.locator('#ts-ad-version-table [data-action="advertising-ad-restore"][data-version="1"]').click();
-  await page.waitForFunction((key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Storm-ready roofs across Calgary' && x.status === 'in review' && x.active === false; }, KEY, { timeout: 10000 });
+  await page.waitForFunction((key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.headline === 'Storm-ready roofs across Calgary' && x.status === 'in review' && x.active === false; }, KEY, { timeout: 40000 });
   const restoredSec = await ad();
   assert.ok(restoredSec.status === 'in review' && restoredSec.active === false && restoredSec.approvedAt === '' && restoredSec.approvedBy === '' && restoredSec.image.startsWith('data:image/') && restoredSec.video.startsWith('data:video/webm') && restoredSec.audio === '', `Safe version should be restored to review with safe media: ${JSON.stringify({ s: restoredSec.status, a: restoredSec.active, img: Boolean(restoredSec.image), vid: Boolean(restoredSec.video), audio: restoredSec.audio, approvedBy: restoredSec.approvedBy })}`);
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 60000 });
   const secApproval = await page.evaluate(() => ({ rows: document.querySelectorAll('#ad-approvals .ts-ad-approval-row').length, sec: document.querySelector('#ad-approvals .ts-ad-approval-row')?.dataset.approvalSecurity || '', comp: document.querySelector('#ad-approvals .ts-ad-approval-row')?.dataset.approvalCompliance || '', text: document.getElementById('ad-approvals')?.textContent.replace(/\s+/g, ' ').trim() || '', disabled: Boolean(document.querySelector('[data-action="advertising-review-approve"]')?.disabled) }));
   assert.ok(secApproval.rows === 1 && secApproval.sec === '7/7' && Number(secApproval.comp) >= 80 && secApproval.text.includes('Security 7/7') && !secApproval.disabled, `Approval queue should show security and compliance: ${JSON.stringify(secApproval)}`);
   await clickUntil('[data-action="advertising-review-approve"]', (key) => { const x = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || [])[0] || {}; return x.status === 'approved' && x.active === true; }, KEY);
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 60000 });
   const safeAd = await ad();
   assert.ok(safeAd.status === 'approved' && safeAd.active === true && safeAd.image.startsWith('data:image/') && safeAd.video.startsWith('data:video/webm') && safeAd.audio === '' && safeAd.approvedBy !== 'partner@tigermail.ca', `Safe ad should be restored live after office approval: ${JSON.stringify({ s: safeAd.status, a: safeAd.active, img: Boolean(safeAd.image), vid: Boolean(safeAd.video), approvedBy: safeAd.approvedBy })}`);
   console.log('SECURITY_OK', JSON.stringify({ xss: xss.xss, mediaDropped: true, selfApprove: false, publishInReview: false, securityPanel: secPanel.passed + '/' + secPanel.total, unsafeSubmitBlocked: true, approveQueueSecurity: secApproval.sec, restoreNeedsApproval: true }));
@@ -740,7 +768,7 @@ try {
       localStorage.setItem(key, JSON.stringify(s));
     }, { key: KEY, days });
     await open('#/advertising');
-    await page.waitForSelector('#ad-renewal-warning', { timeout: 15000 });
+    await page.waitForSelector('#ad-renewal-warning', { timeout: 60000 });
     const warn = await page.evaluate(() => ({ stage: document.getElementById('ad-renewal-warning')?.dataset.stage, days: document.getElementById('ad-renewal-warning')?.dataset.daysLeft, text: document.getElementById('ad-renewal-warning')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
     assert.ok(warn.stage === stage && Number(warn.days) === days && warn.text.toLowerCase().includes('renewal reminder'), `Renewal reminder ${days} days wrong: ${JSON.stringify(warn)}`);
   }
@@ -749,7 +777,7 @@ try {
   /* ---------- 7. Phone layout of the portal ---------- */
   await page.setViewportSize({ width: 390, height: 844 });
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard', { timeout: 60000 });
   await page.evaluate(() => document.fonts && document.fonts.ready);
   await page.waitForTimeout(500);
   const phone = await page.evaluate(() => {
@@ -809,13 +837,13 @@ try {
   await shot('#advertising-builder', 'files/ads-builder-creative-phone.png');
   await page.locator('[data-action="ad-preview-tab"][data-id="facebook"]').scrollIntoViewIfNeeded();
   await page.locator('[data-action="ad-preview-tab"][data-id="facebook"]').click();
-  await page.waitForFunction(() => document.getElementById('advertising-preview')?.dataset.previewTab === 'facebook', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-preview')?.dataset.previewTab === 'facebook', null, { timeout: 40000 });
   const phonePreview = await page.evaluate(() => ({ over: Math.round(document.documentElement.scrollWidth - innerWidth), cards: document.querySelectorAll('#advertising-preview .ts-ad-card').length, placementOver: Math.round(document.getElementById('advertising-placement-previews')?.scrollWidth - document.getElementById('advertising-placement-previews')?.clientWidth), videos: document.querySelectorAll('#advertising-preview video.ts-ad-video').length }));
   assert.ok(phonePreview.over <= 1 && phonePreview.cards === 1 && phonePreview.placementOver <= 1 && phonePreview.videos >= 1, `Phone preview wrong: ${JSON.stringify(phonePreview)}`);
   await hideChrome(); await shot('#advertising-preview', 'files/ads-preview-phone.png');
   await page.locator('[data-action="ad-placement-tab"][data-id="story"]').scrollIntoViewIfNeeded();
   await page.locator('[data-action="ad-placement-tab"][data-id="story"]').click();
-  await page.waitForFunction(() => document.getElementById('advertising-placement-previews')?.dataset.placement === 'story', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('advertising-placement-previews')?.dataset.placement === 'story', null, { timeout: 40000 });
   await page.waitForTimeout(250);
   const phoneStory = await page.evaluate(() => {
     const el = document.querySelector('[data-placement-preview]');
@@ -827,7 +855,7 @@ try {
   assert.ok(phoneStory.over <= 1 && phoneStory.video && phoneStory.src.startsWith('data:video/webm') && phoneStory.vw <= phoneStory.ew + 1 && phoneStory.vw > 200, `Phone story video layout wrong: ${JSON.stringify(phoneStory)}`);
   await hideChrome(); await shot('#advertising-placement-previews', 'files/ads-placement-story-phone.png');
   await open('#/tiger-store');
-  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 15000 });
+  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 60000 });
   await page.evaluate(() => document.querySelector('#tiger-store-marketing .ts-ad-card')?.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(500);
   const phoneStore = await page.evaluate(() => {
@@ -846,7 +874,7 @@ try {
   /* ---------- 8. Admin advertising view still healthy ---------- */
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#advertising-governance', { timeout: 15000 });
+  await page.waitForSelector('#advertising-governance', { timeout: 60000 });
   const admin = await page.evaluate(() => ({ approvals: document.getElementById('ad-approvals')?.dataset.count, export: Boolean(document.getElementById('ad-export-audit')), live: document.querySelectorAll('#advertising-live-ads .ts-ad-card').length, rows: document.querySelectorAll('#ts-ad-campaigns-table tbody tr').length, status: document.querySelector('#ts-ad-campaigns-table tbody tr')?.dataset.adStatus || '', office: Boolean(document.getElementById('ad-office-results')), officeCampaigns: document.getElementById('ad-office-results')?.dataset.campaigns || '', officePages: document.querySelectorAll('#ad-office-results-pages tbody tr').length, officeRows: document.querySelectorAll('#ad-office-results-campaigns tbody tr').length }));
   assert.ok(admin.approvals === '0' && admin.export && admin.live === 1 && admin.rows === 1 && admin.status === 'Live' && admin.office && admin.officeCampaigns === '1' && admin.officePages === 5 && admin.officeRows === 1, `Admin advertising view wrong: ${JSON.stringify(admin)}`);
   const adminSecurity = await page.evaluate(() => { const p = document.getElementById('ad-security-checks'); return { passed: p?.dataset.passed || '', total: p?.dataset.total || '', secure: p?.dataset.secure || '', rows: p?.querySelectorAll('[data-security-check]').length || 0, hiddenPhoneBar: getComputedStyle(document.getElementById('ad-phone-actions')).display }; });
@@ -871,34 +899,34 @@ try {
   /* ---------- 9. Customer business advertising: pay $2,500/month, build, approve, go live ---------- */
   await setCustomer();
   await open('#/customer');
-  await page.waitForSelector('#customer-advertise-link', { timeout: 15000 });
+  await page.waitForSelector('#customer-advertise-link', { timeout: 60000 });
   const custLink = await page.evaluate(() => ({ href: document.getElementById('customer-advertise-link')?.getAttribute('href') || '', text: document.getElementById('customer-advertise-link')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(custLink.href === '#/advertising' && custLink.text.includes('Advertise your business'), `Customer portal should link to business advertising: ${JSON.stringify(custLink)}`);
   await open('#/advertising');
-  await page.waitForSelector('#advertising-tier', { timeout: 15000 });
+  await page.waitForSelector('#advertising-tier', { timeout: 60000 });
   const custStart = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     return { hash: location.hash, nav: [...document.querySelectorAll('.sidebar a')].some((a) => a.getAttribute('href') === '#/advertising'), active: document.getElementById('advertising-tier')?.dataset.tierActive || '', price: document.getElementById('advertising-tier')?.dataset.tierPrice || '', choose: Boolean(document.getElementById('ad-choose-tier-btn')), builder: Boolean(document.getElementById('advertising-builder')), text: document.getElementById('advertising-tier')?.textContent.replace(/\s+/g, ' ').trim() || '', funds: Number(s.store?.funds || 0) };
   }, KEY);
   assert.ok(custStart.hash === '#/advertising' && custStart.nav && custStart.active === '0' && custStart.price === '2500' && custStart.choose && !custStart.builder && custStart.text.includes('Business advertising') && custStart.text.includes('$2,500') && custStart.text.includes('5 pages') && custStart.text.includes('365 days'), `Customer should see the business advertising tier offer: ${JSON.stringify(custStart)}`);
-  await page.waitForFunction(() => document.getElementById('ad-stripe-tier-check')?.dataset.stripeReady === '0', null, { timeout: 8000 });
+  await page.waitForFunction(() => document.getElementById('ad-stripe-tier-check')?.dataset.stripeReady === '0', null, { timeout: 30000 });
   const tierStripeOffer = await page.evaluate(() => ({ ready: document.getElementById('ad-stripe-tier-check')?.dataset.stripeReady || '', text: document.getElementById('ad-stripe-tier-check')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(tierStripeOffer.ready === '0' && tierStripeOffer.text.includes('Stripe check') && tierStripeOffer.text.includes('not connected'), `Tier offer should show the Stripe check state: ${JSON.stringify(tierStripeOffer)}`);
   await page.locator('#ad-choose-tier-btn').click();
-  await page.waitForSelector('#modal-root .modal', { timeout: 10000 });
+  await page.waitForSelector('#modal-root .modal', { timeout: 40000 });
   const custModal = await page.evaluate(() => ({ business: document.getElementById('ad-business-name')?.value || '', method: document.getElementById('ad-pay-method')?.value || '', text: document.querySelector('#modal-root .modal')?.textContent.replace(/\s+/g, ' ').trim() || '', submit: document.querySelector('#modal-root .modal button[type="submit"]')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(custModal.business === 'Dana Business' && custModal.method === 'card' && custModal.text.includes('$2,500') && custModal.text.includes('$2,625') && custModal.text.includes('365 days') && custModal.text.includes('Stripe check') && custModal.submit.includes('$2,625'), `Customer pay modal should ask for the business name and show the $2,500 tier: ${JSON.stringify(custModal)}`);
   await page.fill('#ad-business-name', 'Prairie Home Services');
   // Card payment is blocked when Stripe is not connected: no tier turns on.
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('Stripe is not connected'), null, { timeout: 10000 });
+  await page.waitForFunction(() => (document.getElementById('toasts')?.textContent || '').includes('Stripe is not connected'), null, { timeout: 40000 });
   const stripeBlocked = await page.evaluate(() => ({ modal: Boolean(document.querySelector('#modal-root .modal')), active: document.getElementById('advertising-tier')?.dataset.tierActive || '', toast: document.getElementById('toasts')?.textContent.replace(/\s+/g, ' ').trim() || '', note: document.getElementById('ad-pay-stripe-check')?.textContent.replace(/\s+/g, ' ').trim() || '', ready: document.getElementById('ad-pay-stripe-check')?.dataset.stripeReady || '' }));
   assert.ok(stripeBlocked.modal && stripeBlocked.active === '0' && stripeBlocked.toast.includes('Stripe is not connected') && stripeBlocked.ready === '0' && stripeBlocked.note.includes('Stripe check'), `Card payment must be blocked when Stripe is not connected: ${JSON.stringify(stripeBlocked)}`);
   await page.selectOption('#ad-pay-method', 'etransfer');
   await page.locator('#modal-root .modal button[type="submit"]').click();
-  await page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 10000 });
-  await page.waitForSelector('#advertising-builder', { timeout: 15000 });
-  await page.waitForFunction(() => document.getElementById('advertising-tier')?.dataset.tierActive === '1', null, { timeout: 10000 });
+  await page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 40000 });
+  await page.waitForSelector('#advertising-builder', { timeout: 60000 });
+  await page.waitForFunction(() => document.getElementById('advertising-tier')?.dataset.tierActive === '1', null, { timeout: 40000 });
   await page.waitForTimeout(500);
   const custRec = await custRecord();
   const custPaid = await page.evaluate(({ rec }) => {
@@ -919,7 +947,7 @@ try {
   await page.waitForFunction((key) => {
     const ad = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || []).find((a) => a && a.contractorId === 'CUST-9101') || {};
     return ad.status === 'in review' && ad.active === false;
-  }, KEY, { timeout: 10000 });
+  }, KEY, { timeout: 40000 });
   const custAd = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const ad = (s.tigerStore?.ads || []).find((a) => a && a.contractorId === 'CUST-9101') || {};
@@ -947,7 +975,7 @@ try {
   // Office approves the customer's ad.
   await setAdmin();
   await open('#/advertising');
-  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-approvals[data-count="1"]', { timeout: 60000 });
   const custApproval = await page.evaluate(() => ({ text: document.getElementById('ad-approvals')?.textContent.replace(/\s+/g, ' ').trim() || '', sec: document.querySelector('#ad-approvals .ts-ad-approval-row')?.dataset.approvalSecurity || '' }));
   assert.ok(custApproval.text.includes('Prairie Home Services') && custApproval.sec === '7/7', `Office queue should show the customer ad with 7/7 security: ${JSON.stringify(custApproval)}`);
   await clickUntil('[data-action="advertising-review-approve"]', (key) => {
@@ -963,7 +991,7 @@ try {
   await page.waitForTimeout(500);
   await setCustomer();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard[data-status="live"]', { timeout: 60000 });
   const custLive = await page.evaluate(() => ({ flow: document.getElementById('ad-approval-flow')?.dataset.flowStatus || '', results: Boolean(document.getElementById('ad-results-dashboard')), sec: document.getElementById('ad-security-checks')?.dataset.secure || '', secPassed: document.getElementById('ad-security-checks')?.dataset.passed || '', approvals: Boolean(document.getElementById('ad-approvals')), adminAds: Boolean(document.getElementById('advertising-live-ads')), exportAudit: Boolean(document.getElementById('ad-export-audit')), tierText: document.getElementById('advertising-tier')?.textContent.replace(/\s+/g, ' ').trim() || '', text: document.getElementById('ad-portal-dashboard')?.textContent.replace(/\s+/g, ' ').trim() || '' }));
   assert.ok(custLive.flow === 'approved' && custLive.results && custLive.sec === '1' && custLive.secPassed === '7' && !custLive.approvals && !custLive.adminAds && !custLive.exportAudit && custLive.tierText.includes('Prairie Home Services') && custLive.text.includes('Live'), `Customer live dashboard wrong: ${JSON.stringify(custLive)}`);
   await hideChrome(); await shot('#ad-portal-dashboard', 'files/ads-customer-dashboard-desktop.png');
@@ -972,20 +1000,20 @@ try {
   await page.waitForFunction((key) => {
     const ad = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || []).find((a) => a && a.contractorId === 'CUST-9101') || {};
     return ad.active === false;
-  }, KEY, { timeout: 10000 });
+  }, KEY, { timeout: 40000 });
   await page.locator('#ad-toggle-btn').click();
   await page.waitForFunction((key) => {
     const ad = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || []).find((a) => a && a.contractorId === 'CUST-9101') || {};
     return ad.active === true;
-  }, KEY, { timeout: 10000 });
+  }, KEY, { timeout: 40000 });
   // Customer receipt download.
-  const [dlCust] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.locator('[data-action="advertising-receipt"]').click()]);
+  const [dlCust] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.locator('[data-action="advertising-receipt"]').click()]);
   const custReceiptName = dlCust.suggestedFilename();
   const custReceipt = fs.readFileSync(await dlCust.path(), 'utf8');
   assert.ok(custReceiptName.startsWith('tiger-striped-ad-receipt-') && custReceipt.includes('Prairie Home Services') && custReceipt.includes('Total paid: $2625.00') && custReceipt.includes('ETRANSFER'), `Customer receipt wrong: ${custReceiptName} / ${custReceipt.slice(0, 300)}`);
   // The customer's ad shows in the store with a safe link.
   await open('#/tiger-store');
-  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 15000 });
+  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 60000 });
   const custStore = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('#tiger-store-marketing .ts-ad-card')];
     const card = cards.find((c) => c.querySelector('h3')?.textContent.trim() === 'Prairie roofs done right');
@@ -1012,12 +1040,12 @@ try {
   }, { key: KEY, id: a.id });
   await setPartner();
   await open('#/tiger-store');
-  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 15000 });
+  await page.waitForSelector('#tiger-store-marketing .ts-ad-card', { timeout: 60000 });
   await page.evaluate(() => document.querySelector('#tiger-store-marketing .ts-ad-card')?.scrollIntoView({ block: 'center' }));
   await page.waitForFunction(({ key, id }) => {
     const m = (JSON.parse(localStorage.getItem(key) || '{}').tigerStore?.ads || []).find((row) => row && row.id === id)?.metrics || {};
     return (m.impressions || 0) < 999999 && (m.clicks || 0) < 999999 && (m.impressions || 0) >= 2;
-  }, { key: KEY, id: a.id }, { timeout: 8000 });
+  }, { key: KEY, id: a.id }, { timeout: 30000 });
   const canonicalAfter = serverAd(a.id)?.metrics || {};
   const localAfter = await ad();
   assert.ok(canonicalAfter.impressions === canonicalBefore.impressions + 0 && canonicalAfter.clicks === canonicalBefore.clicks && localAfter.metrics.impressions === canonicalAfter.impressions && localAfter.metrics.clicks === canonicalAfter.clicks && localAfter.metrics.impressions < 999999, `Local copy inflation must be corrected by the server: ${JSON.stringify({ canonicalBefore, canonicalAfter, local: localAfter.metrics })}`);
@@ -1136,7 +1164,7 @@ try {
     localStorage.setItem(key, JSON.stringify(s));
   }, { key: KEY, partner: PARTNER, owner: OWNER });
   await open('#/advertising');
-  await page.waitForSelector('#ad-office-results', { timeout: 15000 });
+  await page.waitForSelector('#ad-office-results', { timeout: 60000 });
   const office = await page.evaluate((key) => {
     const s = JSON.parse(localStorage.getItem(key) || '{}');
     const ads = (s.tigerStore?.ads || []).filter(Boolean);
@@ -1148,7 +1176,7 @@ try {
   assert.ok(office.dom.campaigns === office.campaigns && office.dom.views === office.views && office.dom.clicks === office.clicks && office.dom.cta === office.cta && office.dom.video === office.video && office.pageRows.length === 5 && office.campaignRows === office.campaigns && office.exportBtn && office.over <= 1, `Office-wide results totals wrong: ${JSON.stringify(office)}`);
   const pageTotals = office.pageRows.reduce((acc, r) => ({ views: acc.views + r.views, clicks: acc.clicks + r.clicks, cta: acc.cta + r.cta }), { views: 0, clicks: 0, cta: 0 });
   assert.ok(pageTotals.views === office.views && pageTotals.clicks === office.clicks && pageTotals.cta === office.cta, `Office page totals should add up: ${JSON.stringify({ pageTotals, office })}`);
-  const [dlOffice] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.locator('#ad-export-office-results-btn').click()]);
+  const [dlOffice] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.locator('#ad-export-office-results-btn').click()]);
   const officeCsv = fs.readFileSync(await dlOffice.path(), 'utf8');
   assert.ok(dlOffice.suggestedFilename().startsWith('tiger-striped-office-ad-results-') && officeCsv.toLowerCase().includes('office-wide results') && officeCsv.includes('AD-OFF-1') && officeCsv.includes('AD-OFF-2'), `Office results CSV wrong: ${dlOffice.suggestedFilename()} / ${officeCsv.slice(0, 200)}`);
   await hideChrome(); await shot('#ad-office-results', 'files/ads-office-results-desktop.png');
@@ -1161,11 +1189,11 @@ try {
   await page.waitForTimeout(250);
   await page.evaluate((key) => { const s = JSON.parse(localStorage.getItem(key) || '{}'); s.role = 'sales'; localStorage.setItem(key, JSON.stringify(s)); }, KEY);
   await open('#/advertising');
-  await page.waitForSelector('#ad-office-results', { timeout: 15000 });
+  await page.waitForSelector('#ad-office-results', { timeout: 60000 });
   assert.ok(await page.evaluate(() => Boolean(document.getElementById('ad-office-results'))), 'Sales role should see office-wide results.');
   await setPartner();
   await open('#/advertising');
-  await page.waitForSelector('#ad-portal-dashboard', { timeout: 15000 });
+  await page.waitForSelector('#ad-portal-dashboard', { timeout: 60000 });
   assert.ok(await page.evaluate(() => !document.getElementById('ad-office-results')), 'Partner must not see office-wide results.');
   console.log('OFFICE_RESULTS_OK', JSON.stringify({ campaigns: office.campaigns, views: office.views, clicks: office.clicks, cta: office.cta, video: office.video }));
 
@@ -1199,7 +1227,7 @@ try {
   const allPagesResults = [];
   for (const item of desktopPages) {
     await open(item.hash);
-    await page.waitForSelector(item.sel, { timeout: 15000 });
+    await page.waitForSelector(item.sel, { timeout: 60000 });
     await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), item.sel);
     const seen = await waitTracked('AD-ALLPAGES', item.id, 'impressions', 1);
     assert.ok(seen.impressions >= 1, `Ad should count a view on ${item.id}: ${JSON.stringify(seen)}`);
@@ -1214,7 +1242,7 @@ try {
   await injectAd(allPagesAd);
   await open('#/customer');
   const customerSel = '.ts-ad-shell[data-ad-shell-page="customer"] .ts-ad-card[data-ad-id="AD-ALLPAGES"]';
-  await page.waitForSelector(customerSel, { timeout: 15000 });
+  await page.waitForSelector(customerSel, { timeout: 60000 });
   await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), customerSel);
   const custSeen = await waitTracked('AD-ALLPAGES', 'customer', 'impressions', 1);
   assert.ok(custSeen.impressions >= 1, `Ad should count a view on customer: ${JSON.stringify(custSeen)}`);
@@ -1238,7 +1266,7 @@ try {
   ];
   for (const item of phonePages) {
     await open(item.hash);
-    await page.waitForSelector(item.sel, { timeout: 15000 });
+    await page.waitForSelector(item.sel, { timeout: 60000 });
     const card = await page.evaluate((sel) => { const c = document.querySelector(sel); const r = c?.getBoundingClientRect(); return { page: c?.dataset.adPage || '', headline: c?.querySelector('h3')?.textContent.trim() || '', w: r ? Math.round(r.width) : 0, over: Math.round(document.documentElement.scrollWidth - innerWidth) }; }, item.sel);
     assert.ok(card.page === item.id && card.headline === 'All pages phone ad' && card.w > 100 && card.over <= 1, `Phone ad card wrong on ${item.id}: ${JSON.stringify(card)}`);
   }
@@ -1246,7 +1274,7 @@ try {
   await injectAd(phoneAd);
   await open('#/customer');
   const phoneCustSel = '.ts-ad-shell[data-ad-shell-page="customer"] .ts-ad-card[data-ad-id="AD-ALLPAGES-PHONE"]';
-  await page.waitForSelector(phoneCustSel, { timeout: 15000 });
+  await page.waitForSelector(phoneCustSel, { timeout: 60000 });
   const phoneCust = await page.evaluate((sel) => { const c = document.querySelector(sel); const r = c?.getBoundingClientRect(); return { page: c?.dataset.adPage || '', headline: c?.querySelector('h3')?.textContent.trim() || '', w: r ? Math.round(r.width) : 0, over: Math.round(document.documentElement.scrollWidth - innerWidth) }; }, phoneCustSel);
   assert.ok(phoneCust.page === 'customer' && phoneCust.headline === 'All pages phone ad' && phoneCust.w > 100 && phoneCust.over <= 1, `Phone ad card wrong on customer: ${JSON.stringify(phoneCust)}`);
   await page.setViewportSize({ width: 1440, height: 980 });

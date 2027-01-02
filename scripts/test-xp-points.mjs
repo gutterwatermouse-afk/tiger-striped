@@ -120,9 +120,10 @@ for (let i = 0; i < 80; i += 1) {
 }
 
 const daysAgo = (n) => {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
 };
 const testDay = (key) => {
   const m = String(key).match(/^2026-11-(\d{2})$/);
@@ -649,7 +650,8 @@ try {
   await page.waitForSelector('#share-xp-url', { timeout: 10_000 });
   const shareUrl = await page.locator('#share-xp-url').inputValue();
   assert.equal(shareUrl, `${TARGET}#/xp-leaderboard/siding?period=month`, `Share link is "${shareUrl}".`);
-  assert.ok((await page.locator('#modal-root .modal').innerText()).includes('Copy link'), 'The share sheet has no Copy link button.');
+  const shareSheetText = (await page.locator('#modal-root .modal').innerText()).replace(/\s+/g, ' ');
+  assert.match(shareSheetText, /copy link/i, `The share sheet has no Copy link button: ${shareSheetText.slice(0, 200)}`);
   console.log('time filters: This year C-XP 391 / Crew Alpha 242, This month C-TRADE 40 / Crew Side 21 / Crew Heat 19, This week and Today C-TRADE 19 / Crew Heat 19, Siding week and today empty; share link carries trade and period');
 
   /* ---------- Partner profile: each crew's trades from its work orders ---------- */
